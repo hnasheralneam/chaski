@@ -1,0 +1,14 @@
+{
+  "name": "session_read",
+  "description": "Read a contiguous sequence range of raw events from a session.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "session_id": { "type": "string", "description": "Session UUID" },
+      "start_seq": { "type": "integer", "description": "Inclusive start seq" },
+      "end_seq": { "type": "integer", "description": "Inclusive end seq" }
+    },
+    "required": ["session_id", "start_seq", "end_seq"]
+  },
+  "handler": "builtin"
+}

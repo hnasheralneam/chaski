@@ -1,0 +1,14 @@
+{
+  "name": "wiki_edit",
+  "description": "Replace exact old_string with new_string in a present-tense wiki page. Keep pages strictly current-state.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "slug": { "type": "string", "description": "Wiki page slug without .md extension" },
+      "old_string": { "type": "string", "description": "Exact text to replace" },
+      "new_string": { "type": "string", "description": "Replacement text" }
+    },
+    "required": ["slug", "old_string", "new_string"]
+  },
+  "handler": "builtin"
+}

@@ -1,0 +1,66 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type Notification struct {
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
+	Seq       int64  `json:"seq,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// Listen subscribes to Postgres LISTEN/NOTIFY on chaski_events until ctx is canceled.
+func (s *Store) Listen(ctx context.Context, onNotify func(Notification)) {
+	backoff := 200 * time.Millisecond
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := s.listenOnce(ctx, onNotify)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+				if backoff < 5*time.Second {
+					backoff *= 2
+				}
+			}
+		} else {
+			backoff = 200 * time.Millisecond
+		}
+	}
+}
+
+func (s *Store) listenOnce(ctx context.Context, onNotify func(Notification)) error {
+	conn, err := pgx.Connect(ctx, s.dsn)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+
+	if _, err := conn.Exec(ctx, "LISTEN "+NotifyChannel); err != nil {
+		return err
+	}
+
+	for {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		var note Notification
+		if err := json.Unmarshal([]byte(n.Payload), &note); err == nil {
+			onNotify(note)
+		}
+	}
+}

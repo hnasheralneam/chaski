@@ -1,0 +1,12 @@
+{
+  "name": "wiki_read",
+  "description": "Read a wiki page by slug from workspace/wiki.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "slug": { "type": "string", "description": "Wiki page slug without .md extension" }
+    },
+    "required": ["slug"]
+  },
+  "handler": "builtin"
+}

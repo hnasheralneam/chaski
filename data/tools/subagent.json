@@ -1,0 +1,14 @@
+{
+  "name": "subagent",
+  "description": "Run an isolated child agent loop with clean context and return its final report.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "task": { "type": "string", "description": "Clear task prompt for the subagent" },
+      "model_alias": { "type": "string", "description": "Model alias (fast or main, default fast)" },
+      "max_steps": { "type": "integer", "description": "Maximum tool-loop steps (default 20)" }
+    },
+    "required": ["task"]
+  },
+  "handler": "builtin"
+}

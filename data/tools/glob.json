@@ -1,0 +1,13 @@
+{
+  "name": "glob",
+  "description": "Find files matching a glob pattern in the workspace.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "pattern": { "type": "string", "description": "Glob pattern (supports **)" },
+      "path": { "type": "string", "description": "Optional base directory" }
+    },
+    "required": ["pattern"]
+  },
+  "handler": "builtin"
+}

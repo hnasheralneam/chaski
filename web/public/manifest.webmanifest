@@ -1,0 +1,8 @@
+{
+  "name": "Chaski",
+  "short_name": "Chaski",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F1416",
+  "theme_color": "#0F1416"
+}

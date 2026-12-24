@@ -1,0 +1,12 @@
+{
+  "name": "web_read",
+  "description": "Fetch a web page as clean markdown via Firecrawl.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "url": { "type": "string", "description": "URL to scrape" }
+    },
+    "required": ["url"]
+  },
+  "handler": "builtin"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "read",
+  "description": "Read a file with line numbers. Supports optional 1-based offset and line limit.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "File path relative to workspace or absolute" },
+      "offset": { "type": "integer", "description": "1-based starting line number" },
+      "limit": { "type": "integer", "description": "Maximum number of lines to return" }
+    },
+    "required": ["path"]
+  },
+  "handler": "builtin"
+}

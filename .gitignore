@@ -1,0 +1,14 @@
+# Binaries & build artifacts
+chaski
+/bin/
+web/dist/
+web/node_modules/
+
+# Secrets & local state
+data/.env
+data/workspace/.chaski/
+data/workspace/wiki/.git/
+
+# OS & editor files
+.DS_Store
+*.swp

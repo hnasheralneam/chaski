@@ -1,0 +1,14 @@
+{
+  "name": "pi_agent",
+  "description": "Delegate a coding task to Pi CLI in RPC mode inside a directory and return the summary and git diff.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "prompt": { "type": "string", "description": "Coding task instruction for Pi" },
+      "cwd": { "type": "string", "description": "Working directory for Pi (defaults to workspace)" },
+      "model_alias": { "type": "string", "description": "Optional model alias (defaults to code)" }
+    },
+    "required": ["prompt"]
+  },
+  "handler": "builtin"
+}

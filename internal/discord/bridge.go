@@ -1,0 +1,297 @@
+package discord
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"chaski/internal/agent"
+	"chaski/internal/config"
+	"chaski/internal/store"
+
+	"github.com/bwmarrin/discordgo"
+	"github.com/google/uuid"
+)
+
+type Bridge struct {
+	cfg   *config.Config
+	store *store.Store
+	agent *agent.Manager
+	dg    *discordgo.Session
+	msg   Messenger
+
+	mu      sync.Mutex
+	editors map[uuid.UUID]*StreamEditor
+	pending map[string]string // sessionID -> Discord messageID with ⏳ reaction
+}
+
+func New(cfg *config.Config, st *store.Store, mgr *agent.Manager) (*Bridge, error) {
+	dg, err := discordgo.New("Bot " + cfg.Discord.BotToken)
+	if err != nil {
+		return nil, err
+	}
+	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent | discordgo.IntentsGuilds
+	b := &Bridge{
+		cfg:     cfg,
+		store:   st,
+		agent:   mgr,
+		dg:      dg,
+		msg:     &discordMessenger{dg: dg},
+		editors: make(map[uuid.UUID]*StreamEditor),
+		pending: make(map[string]string),
+	}
+	dg.AddHandler(b.onMessageCreate)
+	dg.AddHandler(b.onInteractionCreate)
+	return b, nil
+}
+
+func (b *Bridge) Start(ctx context.Context) error {
+	if err := b.dg.Open(); err != nil {
+		return err
+	}
+	b.registerCommands()
+	go b.watchEvents(ctx)
+	go b.watchStreams(ctx)
+	go func() {
+		<-ctx.Done()
+		_ = b.dg.Close()
+	}()
+	return nil
+}
+
+func (b *Bridge) registerCommands() {
+	if b.dg.State == nil || b.dg.State.User == nil {
+		return
+	}
+	cmds := []*discordgo.ApplicationCommand{
+		{Name: "interrupt", Description: "Interrupt the active run in this thread", Options: []*discordgo.ApplicationCommandOption{
+			{Type: discordgo.ApplicationCommandOptionString, Name: "prompt", Description: "New instruction", Required: true},
+		}},
+		{Name: "stop", Description: "Stop the active run in this thread"},
+		{Name: "compact", Description: "Compact session context in this thread"},
+	}
+	for _, c := range cmds {
+		_, _ = b.dg.ApplicationCommandCreate(b.dg.State.User.ID, "", c)
+	}
+}
+
+// isAllowedScope enforces guild-only scope bound strictly to DISCORD_CHANNEL_ID and its child threads.
+func isAllowedScope(guildID, channelID, parentID, configuredChannelID string) bool {
+	if guildID == "" || configuredChannelID == "" {
+		return false
+	}
+	return channelID == configuredChannelID || parentID == configuredChannelID
+}
+
+func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
+	if m.Author == nil || m.Author.Bot || m.GuildID == "" {
+		return
+	}
+	ch, err := s.State.Channel(m.ChannelID)
+	if err != nil {
+		ch, err = s.Channel(m.ChannelID)
+		if err != nil {
+			return
+		}
+	}
+	if !isAllowedScope(m.GuildID, m.ChannelID, ch.ParentID, b.cfg.Discord.ChannelID) {
+		return
+	}
+
+	ctx := context.Background()
+	content := strings.TrimSpace(m.Content)
+	if content == "" {
+		return
+	}
+
+	// Top-level message in DISCORD_CHANNEL_ID starts a new session + thread.
+	if m.ChannelID == b.cfg.Discord.ChannelID {
+		header, err := config.LoadSnapshot(b.cfg.Workspace.ConfigDir)
+		if err != nil {
+			return
+		}
+		thread, err := s.MessageThreadStartComplex(m.ChannelID, m.ID, &discordgo.ThreadStart{
+			Name:                trimThreadName(content),
+			AutoArchiveDuration: 1440,
+		})
+		if err != nil {
+			return
+		}
+		sess, err := b.store.CreateSession(ctx, trimThreadName(content), b.cfg.LiteLLM.DefaultAlias, b.cfg.Workspace.Path, header)
+		if err != nil {
+			return
+		}
+		_ = b.store.LinkDiscordThread(ctx, sess.ID, m.ID, thread.ID)
+		b.agent.Queue(sess.ID, content, "discord")
+		return
+	}
+
+	// Child thread message routes to the linked session.
+	sess, err := b.store.GetSessionByDiscordThread(ctx, m.ChannelID)
+	if err != nil {
+		return
+	}
+	if strings.HasPrefix(content, "!interrupt") {
+		prompt := strings.TrimSpace(strings.TrimPrefix(content, "!interrupt"))
+		if prompt != "" {
+			b.agent.Interrupt(sess.ID, prompt, "discord")
+		} else {
+			b.agent.Stop(sess.ID)
+		}
+		return
+	}
+	if b.agent.Actor(sess.ID).IsBusy() {
+		_ = s.MessageReactionAdd(m.ChannelID, m.ID, "⏳")
+		b.mu.Lock()
+		b.pending[sess.ID.String()] = m.ChannelID + ":" + m.ID
+		b.mu.Unlock()
+	}
+	b.agent.Queue(sess.ID, content, "discord")
+}
+
+func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if i.GuildID == "" || i.Type != discordgo.InteractionApplicationCommand {
+		return
+	}
+	sess, err := b.store.GetSessionByDiscordThread(context.Background(), i.ChannelID)
+	if err != nil {
+		return
+	}
+	name := i.ApplicationCommandData().Name
+	reply := "Done."
+	switch name {
+	case "stop":
+		b.agent.Stop(sess.ID)
+		reply = "Stopped active run."
+	case "compact":
+		go func() { _ = b.agent.Compact(context.Background(), sess.ID) }()
+		reply = "Compacting session..."
+	case "interrupt":
+		opts := i.ApplicationCommandData().Options
+		if len(opts) > 0 {
+			b.agent.Interrupt(sess.ID, opts[0].StringValue(), "discord")
+			reply = "Interrupted active run."
+		}
+	}
+	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{Content: reply},
+	})
+}
+
+func (b *Bridge) watchEvents(ctx context.Context) {
+	b.store.Listen(ctx, func(n store.Notification) {
+		id, err := uuid.Parse(n.SessionID)
+		if err != nil {
+			return
+		}
+		sess, err := b.store.GetSession(ctx, id)
+		if err != nil {
+			return
+		}
+
+		// Web -> Discord auto-thread creation.
+		if n.Type == "session_created" && sess.DiscordThreadID == nil {
+			starter, err := b.dg.ChannelMessageSend(b.cfg.Discord.ChannelID, fmt.Sprintf("**%s** — session started from Web", sess.Title))
+			if err != nil {
+				return
+			}
+			thread, err := b.dg.MessageThreadStartComplex(b.cfg.Discord.ChannelID, starter.ID, &discordgo.ThreadStart{
+				Name:                trimThreadName(sess.Title),
+				AutoArchiveDuration: 1440,
+			})
+			if err == nil {
+				_ = b.store.LinkDiscordThread(ctx, sess.ID, starter.ID, thread.ID)
+			}
+			return
+		}
+
+		if sess.DiscordThreadID == nil {
+			return
+		}
+		if n.Type == "session_updated" {
+			_, _ = b.dg.ChannelEditComplex(*sess.DiscordThreadID, &discordgo.ChannelEdit{Name: trimThreadName(sess.Title)})
+			return
+		}
+		if n.Type == "event" && n.Kind == store.KindUserMessage {
+			events, err := b.store.ReadEventsRange(ctx, id, n.Seq, n.Seq)
+			if err == nil && len(events) == 1 && events[0].Source == "web" {
+				var p struct{ Content string `json:"content"` }
+				if json.Unmarshal(events[0].Payload, &p) == nil && p.Content != "" {
+					_, _ = b.msg.Send(*sess.DiscordThreadID, "**Web:** "+p.Content)
+				}
+			}
+		}
+	})
+}
+
+func (b *Bridge) watchStreams(ctx context.Context) {
+	ch, unsub := b.agent.Subscribe()
+	defer unsub()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-ch:
+			id, err := uuid.Parse(ev.SessionID)
+			if err != nil {
+				continue
+			}
+			switch ev.Type {
+			case "assistant_delta":
+				b.mu.Lock()
+				ed := b.editors[id]
+				if ed == nil {
+					if sess, err := b.store.GetSession(ctx, id); err == nil && sess.DiscordThreadID != nil {
+						ed = NewStreamEditor(b.msg, *sess.DiscordThreadID)
+						b.editors[id] = ed
+					}
+				}
+				b.mu.Unlock()
+				if ed != nil {
+					ed.Append(ev.Delta)
+				}
+			case "session_status":
+				if ev.Status == "running" {
+					b.clearPendingReaction(ev.SessionID)
+				}
+				if ev.Status == "idle" {
+					b.mu.Lock()
+					ed := b.editors[id]
+					delete(b.editors, id)
+					b.mu.Unlock()
+					if ed != nil {
+						ed.Finish()
+					}
+				}
+			}
+		}
+	}
+}
+
+func (b *Bridge) clearPendingReaction(sessionID string) {
+	b.mu.Lock()
+	ref, ok := b.pending[sessionID]
+	delete(b.pending, sessionID)
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	parts := strings.SplitN(ref, ":", 2)
+	if len(parts) == 2 {
+		_ = b.dg.MessageReactionRemove(parts[0], parts[1], "⏳", "@me")
+	}
+}
+
+func trimThreadName(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	if s == "" {
+		return "New Session"
+	}
+	if len(s) > 90 {
+		return s[:90]
+	}
+	return s
+}

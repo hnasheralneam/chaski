@@ -1,0 +1,93 @@
+#!/usr/bin/env sh
+set -eu
+
+# Override with your GitHub repository ("owner/repo") before hosting, or pass via env:
+#   curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
+REPO="${CHASKI_REPO:-hnasheralneam/chaski}"
+VERSION="${CHASKI_VERSION:-latest}"
+INSTALL_DIR="${CHASKI_INSTALL_DIR:-/usr/local/bin}"
+
+if [ -z "$REPO" ]; then
+  echo "error: CHASKI_REPO is not set. Set CHASKI_REPO=owner/repo or edit REPO in install.sh." >&2
+  exit 1
+fi
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "error: required command not found: $1" >&2
+    exit 1
+  fi
+}
+
+need_cmd uname
+need_cmd mktemp
+need_cmd chmod
+need_cmd mv
+
+if command -v curl >/dev/null 2>&1; then
+  DOWNLOADER="curl"
+elif command -v wget >/dev/null 2>&1; then
+  DOWNLOADER="wget"
+else
+  echo "error: curl or wget is required" >&2
+  exit 1
+fi
+
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+
+case "$OS" in
+  linux|darwin) ;;
+  *)
+    echo "error: unsupported OS: $OS" >&2
+    exit 1
+    ;;
+esac
+
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  arm64|aarch64) ARCH="arm64" ;;
+  *)
+    echo "error: unsupported architecture: $ARCH" >&2
+    exit 1
+    ;;
+esac
+
+ASSET="chaski-${OS}-${ARCH}"
+if [ "$VERSION" = "latest" ]; then
+  URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+else
+  URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET}"
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+TMP_BIN="${TMP_DIR}/chaski"
+
+echo "Downloading ${URL}..."
+if [ "$DOWNLOADER" = "curl" ]; then
+  curl -fsSL "$URL" -o "$TMP_BIN"
+else
+  wget -qO "$TMP_BIN" "$URL"
+fi
+
+chmod +x "$TMP_BIN"
+
+if [ ! -d "$INSTALL_DIR" ]; then
+  mkdir -p "$INSTALL_DIR"
+fi
+
+if [ -w "$INSTALL_DIR" ]; then
+  mv "$TMP_BIN" "${INSTALL_DIR}/chaski"
+elif command -v sudo >/dev/null 2>&1; then
+  sudo mv "$TMP_BIN" "${INSTALL_DIR}/chaski"
+else
+  FALLBACK_DIR="${HOME}/.local/bin"
+  mkdir -p "$FALLBACK_DIR"
+  mv "$TMP_BIN" "${FALLBACK_DIR}/chaski"
+  INSTALL_DIR="$FALLBACK_DIR"
+  echo "note: ${INSTALL_DIR} was used because /usr/local/bin is not writable and sudo is unavailable."
+fi
+
+echo "Installed chaski to ${INSTALL_DIR}/chaski"
+echo "Run: chaski --home ./data"

@@ -1,0 +1,15 @@
+{
+  "name": "edit",
+  "description": "Replace a literal old_string with new_string in a file. Fails if old_string is ambiguous unless replace_all is true.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "File path relative to workspace or absolute" },
+      "old_string": { "type": "string", "description": "Exact text to replace" },
+      "new_string": { "type": "string", "description": "Replacement text" },
+      "replace_all": { "type": "boolean", "description": "Replace all occurrences instead of requiring uniqueness" }
+    },
+    "required": ["path", "old_string", "new_string"]
+  },
+  "handler": "builtin"
+}

@@ -1,0 +1,44 @@
+server:
+  listen_addr: ":8085"
+  auth_token: "${AUTH_TOKEN}"
+
+database:
+  dsn: "${DATABASE_URL}"
+
+workspace:
+  path: "./workspace"
+  config_dir: "."
+
+litellm:
+  base_url: "https://litellm.dawgsec.com"
+  api_key: "${LITELLM_API_KEY}"
+  default_alias: "main"
+  models:
+    main:
+      model: "qwen4-35b-a3b"
+      context_window: 262144
+    fast:
+      model: "nemochonk-nano"
+      context_window: 262144
+    code:
+      model: "qwen4-35b-a3b"
+      context_window: 262144
+
+compaction:
+  threshold: 0.75
+  keep_recent_turns: 4
+  prune_min_bytes: 2048
+
+search:
+  searxng_url: "${SEARXNG_URL}"
+  firecrawl_url: "${FIRECRAWL_URL}"
+  firecrawl_api_key: "${FIRECRAWL_API_KEY}"
+
+pi:
+  binary: "pi"
+  provider: "litellm"
+  model_alias: "code"
+
+discord:
+  bot_token: "${DISCORD_BOT_TOKEN}"
+  channel_id: "${DISCORD_CHANNEL_ID}"

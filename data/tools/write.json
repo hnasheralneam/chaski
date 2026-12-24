@@ -1,0 +1,13 @@
+{
+  "name": "write",
+  "description": "Create a new file or overwrite an existing file previously read via read.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "File path relative to workspace or absolute" },
+      "content": { "type": "string", "description": "Full file content to write" }
+    },
+    "required": ["path", "content"]
+  },
+  "handler": "builtin"
+}

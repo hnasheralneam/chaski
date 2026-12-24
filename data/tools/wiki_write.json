@@ -1,0 +1,13 @@
+{
+  "name": "wiki_write",
+  "description": "Create or rewrite a present-tense wiki page in workspace/wiki. Never write dated logs or historical narratives.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "slug": { "type": "string", "description": "Wiki page slug without .md extension" },
+      "content": { "type": "string", "description": "Full present-tense markdown content" }
+    },
+    "required": ["slug", "content"]
+  },
+  "handler": "builtin"
+}

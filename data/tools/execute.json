@@ -1,0 +1,16 @@
+{
+  "name": "execute",
+  "description": "Run a bash command in the workspace, or poll a background job by job_id.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "command": { "type": "string", "description": "Shell command to execute via bash -lc" },
+      "cwd": { "type": "string", "description": "Optional working directory" },
+      "timeout_sec": { "type": "integer", "description": "Timeout in seconds (default 60)" },
+      "run_in_background": { "type": "boolean", "description": "Start asynchronously and return a job_id" },
+      "job_id": { "type": "string", "description": "Poll status and output of a background job" }
+    },
+    "required": []
+  },
+  "handler": "builtin"
+}
