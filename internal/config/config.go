@@ -1,13 +1,11 @@
 package config
 
 import (
-	"bufio"
 	"cmp"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -30,8 +28,17 @@ type Config struct {
 	// Approvals replaces DefaultApprovals when the key is present, even if the list is empty.
 	Approvals *[]ApprovalRule `yaml:"approvals"`
 
-	// ExtraTools adds tools discovered at run time, such as MCP servers', to new snapshots.
+	// ExtraTools adds tools discovered at run time, such as MCP servers and plugins, to new snapshots.
 	ExtraTools func() []ToolSpec `yaml:"-"`
+	// PluginApprovals supplies the enabled plugins' approval rules that apply to a tool.
+	PluginApprovals func(ToolSpec) []ApprovalRule `yaml:"-"`
+	// PluginSecrets supplies secret values declared by plugins for redaction from tool output.
+	PluginSecrets func() []string `yaml:"-"`
+	// PluginContext returns an optional context line listing enabled plugin skills.
+	PluginContext func() string `yaml:"-"`
+
+	// OnSettings is called after the live settings change.
+	OnSettings func() `yaml:"-"`
 
 	path       string
 	sessionsMu sync.RWMutex
@@ -58,6 +65,8 @@ type LiteLLMConfig struct {
 	APIKey       string                 `yaml:"api_key"`
 	DefaultAlias string                 `yaml:"default_alias"`
 	Models       map[string]ModelConfig `yaml:"models"`
+	// Fallbacks are the aliases to try, in order, when a session's model fails.
+	Fallbacks []string `yaml:"fallbacks,omitempty"`
 }
 
 type ModelConfig struct {
@@ -76,6 +85,8 @@ type CompactionConfig struct {
 
 type AgentConfig struct {
 	MaxSteps int `yaml:"max_steps"`
+	// AutoContinue goes on past MaxSteps while the plan has unfinished items and is moving.
+	AutoContinue bool `yaml:"auto_continue"`
 }
 
 type SessionsConfig struct {
@@ -113,36 +124,6 @@ type UIConfig struct {
 }
 
 var secretEnv = []string{"DATABASE_URL", "LITELLM_API_KEY", "AUTH_TOKEN", "DISCORD_BOT_TOKEN", "FIRECRAWL_API_KEY"}
-
-// LoadDotEnv populates unset environment variables from a .env file if present.
-func LoadDotEnv(path string) error {
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		k = strings.TrimSpace(k)
-		v = strings.Trim(strings.TrimSpace(v), `"'`)
-		if _, exists := os.LookupEnv(k); !exists {
-			_ = os.Setenv(k, v)
-		}
-	}
-	return sc.Err()
-}
 
 // LoadFromHome resolves config, .env, tools, and workspace relative to a single CHASKI_HOME directory.
 func LoadFromHome(home string) (*Config, error) {
@@ -185,10 +166,16 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
 
-	expanded := os.ExpandEnv(string(raw))
 	var cfg Config
-	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	if !doc.IsZero() {
+		expandEnv(&doc)
+		if err := doc.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("parse config %s: %w", path, err)
+		}
 	}
 
 	if cfg.Server.ListenAddr == "" {
@@ -238,7 +225,7 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	}
 	if cfg.Approvals != nil {
 		for _, r := range *cfg.Approvals {
-			if err := r.validate(); err != nil {
+			if err := r.Validate(); err != nil {
 				return nil, err
 			}
 		}
@@ -250,6 +237,21 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	return &cfg, nil
 }
 
+// expandEnv fills in ${NAME} after parsing, so that a secret with a quote or backslash in it is still taken literally.
+func expandEnv(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode {
+		if v := os.ExpandEnv(n.Value); v != n.Value {
+			n.Value = v
+			if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
+				n.Tag = "" // an unquoted value can be a number or a switch
+			}
+		}
+	}
+	for _, c := range n.Content {
+		expandEnv(c)
+	}
+}
+
 func resolveRelative(baseDir, p string) string {
 	if filepath.IsAbs(p) {
 		return filepath.Clean(p)
@@ -257,7 +259,7 @@ func resolveRelative(baseDir, p string) string {
 	return filepath.Clean(filepath.Join(baseDir, p))
 }
 
-// ResolveModel returns the ModelConfig for an alias or gateway model name, falling back to DefaultAlias.
+// ResolveModel returns the ModelConfig for an alias or gateway model name. An empty alias means DefaultAlias.
 func (c *Config) ResolveModel(alias string) (string, ModelConfig, error) {
 	c.sessionsMu.RLock()
 	defer c.sessionsMu.RUnlock()
@@ -278,6 +280,33 @@ func (c *Config) ResolveModel(alias string) (string, ModelConfig, error) {
 	}
 	m.ContextWindow = c.contextWindowLocked(m)
 	return alias, m, nil
+}
+
+// SessionModel resolves the model a stored session uses. A model that has since been removed gives way to DefaultAlias,
+// so that changing the configured models never strands older sessions.
+func (c *Config) SessionModel(alias string) (string, ModelConfig, error) {
+	if got, m, err := c.ResolveModel(alias); err == nil {
+		return got, m, nil
+	}
+	return c.ResolveModel("")
+}
+
+// FallbackModels returns the models that can take over from the given gateway model, in order.
+func (c *Config) FallbackModels(model string) []ModelConfig {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	seen := map[string]bool{model: true}
+	var out []ModelConfig
+	for _, alias := range c.LiteLLM.Fallbacks {
+		m, ok := c.LiteLLM.Models[alias]
+		if !ok || seen[m.Model] {
+			continue
+		}
+		seen[m.Model] = true
+		m.ContextWindow = c.contextWindowLocked(m)
+		out = append(out, m)
+	}
+	return out
 }
 
 // fallbackContext applies while the gateway has not said how much a model can take.

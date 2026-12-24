@@ -23,9 +23,13 @@ func (s *Store) Listen(ctx context.Context, onNotify func(Notification)) {
 		if ctx.Err() != nil {
 			return
 		}
+		started := time.Now()
 		err := s.listenOnce(ctx, onNotify)
 		if ctx.Err() != nil {
 			return
+		}
+		if time.Since(started) > time.Minute {
+			backoff = 200 * time.Millisecond // that connection worked for a while
 		}
 		if err != nil {
 			select {
@@ -36,8 +40,6 @@ func (s *Store) Listen(ctx context.Context, onNotify func(Notification)) {
 					backoff *= 2
 				}
 			}
-		} else {
-			backoff = 200 * time.Millisecond
 		}
 	}
 }

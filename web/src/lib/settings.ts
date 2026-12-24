@@ -8,9 +8,13 @@ export interface ApprovalRule {
 export interface Settings {
   default_alias: string;
   models: Record<string, { model: string; /** 0 uses the limit the gateway reports. */ context_window: number; text_only: boolean }>;
+  /** Aliases to try, in order, when a session's model fails. */
+  fallbacks: string[];
   pi_model_alias: string;
   auto_title_mode: 'start' | 'completion' | 'off';
   max_steps: number;
+  /** Go on past max_steps while the plan has unfinished items. */
+  auto_continue: boolean;
   compaction_threshold: number;
   keep_recent_turns: number;
   prune_min_bytes: number;
@@ -54,9 +58,11 @@ export interface ModelRow {
 export interface Draft {
   models: ModelRow[];
   defaultAlias: string;
+  fallbacks: string[];
   piAlias: string;
   titles: Settings['auto_title_mode'];
   maxSteps: string;
+  autoContinue: boolean;
   thresholdPct: string;
   keepTurns: string;
   pruneBytes: string;
@@ -70,9 +76,11 @@ export interface Draft {
 export const toDraft = (s: Settings): Draft => ({
   models: Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b)).map(([alias, m], key) => ({ key, alias, model: m.model, contextWindow: m.context_window ? String(m.context_window) : '', textOnly: m.text_only })),
   defaultAlias: s.default_alias,
+  fallbacks: s.fallbacks ?? [],
   piAlias: s.pi_model_alias,
   titles: s.auto_title_mode,
   maxSteps: String(s.max_steps),
+  autoContinue: s.auto_continue,
   thresholdPct: String(Math.round(s.compaction_threshold * 1000) / 10),
   keepTurns: String(s.keep_recent_turns),
   pruneBytes: String(s.prune_min_bytes),
@@ -82,6 +90,12 @@ export const toDraft = (s: Settings): Draft => ({
   autoMemory: s.auto_memory,
   showThinking: s.show_thinking,
 });
+
+/** Takes over settings changed elsewhere, keeping the fields edited here since they were last saved. */
+export function rebase(draft: Draft, saved: Draft, next: Draft): Draft {
+  const edited = (Object.keys(draft) as (keyof Draft)[]).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(saved[k]));
+  return { ...next, ...Object.fromEntries(edited.map((k) => [k, draft[k]])) };
+}
 
 export function toSettings(d: Draft): Settings {
   const whole = (label: string, text: string) => {
@@ -100,9 +114,11 @@ export function toSettings(d: Draft): Settings {
   return {
     models,
     default_alias: d.defaultAlias.trim(),
+    fallbacks: d.fallbacks.map((a) => a.trim()).filter((a) => Object.hasOwn(models, a)),
     pi_model_alias: d.piAlias.trim(),
     auto_title_mode: d.titles,
     max_steps: whole('Steps per turn', d.maxSteps),
+    auto_continue: d.autoContinue,
     compaction_threshold: pct / 100,
     keep_recent_turns: whole('Recent turns to keep', d.keepTurns),
     prune_min_bytes: whole('Shorten tool results over', d.pruneBytes),

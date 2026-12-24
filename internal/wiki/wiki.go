@@ -124,10 +124,11 @@ func (m *Manager) History(slug string, limit int) ([]Commit, error) {
 	}
 	args := []string{"log", fmt.Sprintf("-n%d", limit), "--pretty=format:%H\t%aI\t%s"}
 	if slug != "" {
-		if _, err := m.pagePath(slug); err != nil {
+		p, err := m.pagePath(slug)
+		if err != nil {
 			return nil, err
 		}
-		args = append(args, "--", slug+".md")
+		args = append(args, "--", filepath.Base(p))
 	}
 	out, err := m.git(args...)
 	if err != nil || strings.TrimSpace(out) == "" {
@@ -186,7 +187,9 @@ func (m *Manager) commit(msg string) error {
 }
 
 func (m *Manager) git(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	// The user's own signing and hooks would block or reject these automatic commits. In a container, the folder can
+	// belong to another user.
+	cmd := exec.Command("git", append([]string{"-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*"}, args...)...)
 	cmd.Dir = m.dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

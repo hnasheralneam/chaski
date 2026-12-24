@@ -26,6 +26,8 @@ export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: 
   const [saving, setSaving] = useState(false);
   const set = (change: Partial<Timing>) => setTiming((t) => ({ ...t, ...change }));
   const { repeat } = timing;
+  // The task's own model may have been removed since, or share its name with another alias.
+  const choices = model && !models.includes(model) ? [...models, model] : models;
 
   const save = async () => {
     setSaving(true);
@@ -67,9 +69,9 @@ export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: 
             {repeat === 'custom' && <TextField fullWidth size="small" label="Cron schedule" value={timing.cron} helperText="Minute, hour, day, month, weekday." onChange={(e) => set({ cron: e.target.value })} />}
             {['daily', 'weekdays', 'weekly', 'monthly'].includes(repeat) && <TextField fullWidth size="small" type="time" label="Time" value={timing.time} onChange={(e) => e.target.value && set({ time: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />}
           </Stack>
-          <TextField select fullWidth size="small" label="Model" value={models.includes(model) ? model : ''} onChange={(e) => setModel(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <TextField select fullWidth size="small" label="Model" value={model} onChange={(e) => setModel(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
             <MenuItem value="">Default model</MenuItem>
-            {models.map((m) => <MenuItem key={m} value={m}>{modelLabels[m] ?? m}</MenuItem>)}
+            {choices.map((m) => <MenuItem key={m} value={m}>{modelLabels[m] ?? m}</MenuItem>)}
           </TextField>
           {error && <Typography role="alert" variant="body2" color="error">{error}</Typography>}
         </Stack>

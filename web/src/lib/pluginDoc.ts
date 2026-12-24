@@ -1,0 +1,80 @@
+import type { Scheme, Tokens } from '../theme/m3';
+
+const CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+export function themeVars(c: Tokens): Record<string, string> {
+  return {
+    '--bg': c.surface,
+    '--canvas': c.canvas,
+    '--surface': c.surfaceContainerLow,
+    '--surface-high': c.surfaceContainerHigh,
+    '--surface-highest': c.surfaceContainerHighest,
+    '--fg': c.onSurface,
+    '--muted': c.onSurfaceVariant,
+    '--primary': c.primary,
+    '--on-primary': c.onPrimary,
+    '--primary-container': c.primaryContainer,
+    '--on-primary-container': c.onPrimaryContainer,
+    '--accent': c.tertiary,
+    '--error': c.error,
+    '--border': c.outlineVariant,
+    '--outline': c.outline,
+  };
+}
+
+function baseCss(scheme: Scheme, c: Tokens): string {
+  const vars = Object.entries(themeVars(c)).map(([k, v]) => `${k}:${v};`).join('');
+  return `:root{color-scheme:${scheme};${vars}}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"Google Sans Flex","Roboto",system-ui,sans-serif;font-size:14px;line-height:1.5;}
+body{padding:16px 20px;}
+button{font:inherit;color:inherit;background:var(--surface-high);border:1px solid var(--border);border-radius:999px;padding:6px 14px;cursor:pointer;}
+button.primary{background:var(--primary);color:var(--on-primary);border-color:transparent;}
+button:hover{filter:brightness(1.06);}
+button:disabled{opacity:.5;cursor:default;}
+input,textarea,select{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 12px;}
+a{color:var(--primary);}`;
+}
+
+const bridge = (frameId: string) => `<script>(function(){
+var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null);
+function send(type,data){parent.postMessage(Object.assign({type:'chaski-plugin-'+type,frameId:frameId},data),'*');}
+window.addEventListener('message',function(e){
+  var d=e.data;if(e.source!==parent||!d||d.frameId!==frameId)return;
+  if(d.type==='chaski-plugin-theme'){
+    var r=document.documentElement;
+    r.style.colorScheme=d.scheme;
+    Object.keys(d.vars).forEach(function(k){r.style.setProperty(k,d.vars[k]);});
+  }else if(d.type==='chaski-plugin-result'&&pending[d.reqId]){
+    var p=pending[d.reqId];delete pending[d.reqId];
+    if(d.error!==undefined)p.reject(new Error(d.error));else p.resolve(d.result);
+  }
+});
+document.addEventListener('click',function(e){
+  var a=e.target.closest&&e.target.closest('a[href]'),url=a&&a.getAttribute('href');
+  if(!e.defaultPrevented&&/^https?:/i.test(url||'')){e.preventDefault();send('link',{url:url});}
+});
+window.addEventListener('keydown',function(e){
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();send('palette');}
+});
+window.chaski={
+  call:function(action,args){
+    return new Promise(function(resolve,reject){
+      var reqId=++seq;pending[reqId]={resolve:resolve,reject:reject};
+      send('call',{reqId:reqId,action:String(action),args:args===undefined?{}:args});
+    });
+  },
+  openChat:function(prompt,title){send('chat',{prompt:String(prompt||''),title:title?String(title):''});},
+  toast:function(message){send('toast',{message:String(message||'')});},
+  reload:function(){send('reload');}
+};
+})();</script>`;
+
+/**
+ * The document of a plugin's frame. The policy, theme, and bridge come before everything the plugin wrote, so nothing
+ * in it can run ahead of them. The parser merges a later <html>, <head>, or <body> tag into the document.
+ */
+export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens): string {
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId)}${html}`;
+}

@@ -118,7 +118,7 @@ func TestCustomExecTool(t *testing.T) {
 		Command:    []string{"./bin/echo_tool.sh"},
 		TimeoutSec: 5,
 	}
-	out, err := RunExecTool(context.Background(), ws, cfgDir, spec, json.RawMessage(`{"name":"chaski"}`))
+	out, err := RunExecTool(context.Background(), ws, cfgDir, spec, json.RawMessage(`{"name":"chaski"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

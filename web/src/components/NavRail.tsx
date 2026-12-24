@@ -10,8 +10,10 @@ import UsageIcon from '@mui/icons-material/BarChart';
 import MoreIcon from '@mui/icons-material/MoreHoriz';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import { m3Tokens, motion, rounded } from '../theme/m3';
+import { pluginIcon } from '../lib/pluginIcons';
+import type { PluginSummary } from '../types';
 
-export type View = 'chat' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings';
+export type View = 'chat' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings' | 'plugin';
 
 /** Where work happens, then what is only visited now and then. Keywords help the command palette find them. */
 const WORK = [
@@ -30,7 +32,9 @@ const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
 
 interface RailProps {
   view: View;
-  onNavigate: (view: View) => void;
+  pluginId: string | null;
+  plugins: PluginSummary[];
+  onNavigate: (view: View, id?: string | null) => void;
   onNew: () => void;
   onSearch: () => void;
 }
@@ -55,10 +59,11 @@ function RailItem({ label, Icon, selected, onClick }: { label: string; Icon: typ
   );
 }
 
-export function NavRail({ view, onNavigate, onNew, onSearch }: RailProps) {
+export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch }: RailProps) {
   const items = (group: typeof DESTINATIONS) => group.map((d) => (
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
   ));
+  const uiPlugins = plugins.filter((p) => p.enabled && p.has_ui);
   return (
     <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
       <Tooltip title="New session" placement="right">
@@ -70,6 +75,14 @@ export function NavRail({ view, onNavigate, onNew, onSearch }: RailProps) {
         <span><RailItem label="Search" Icon={SearchIcon} onClick={onSearch} /></span>
       </Tooltip>
       {items(WORK)}
+      {uiPlugins.length > 0 && (
+        <>
+          <Box sx={{ width: 32, height: '1px', bgcolor: m3Tokens.outlineVariant, my: 0.25, flexShrink: 0 }} />
+          {uiPlugins.map((p) => (
+            <RailItem key={p.id} label={p.nav || p.name} Icon={pluginIcon(p.icon)} selected={view === 'plugin' && pluginId === p.id} onClick={() => onNavigate('plugin', p.id)} />
+          ))}
+        </>
+      )}
       <Box sx={{ flex: 1 }} />
       {items(MANAGE)}
     </Stack>
@@ -84,11 +97,13 @@ interface BarProps extends RailProps {
   onOpenSessions: () => void;
 }
 
-export function BottomBar({ view, onNavigate, onNew, onSearch, onOpenSessions }: BarProps) {
+export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const uiPlugins = plugins.filter((p) => p.enabled && p.has_ui);
+  const inMore = view === 'plugin' || MORE.some((d) => d.view === view);
   return (
     <>
-      <BottomNavigation value={MORE.some((d) => d.view === view) ? 'more' : view} showLabels sx={{ flexShrink: 0, height: 68, bgcolor: m3Tokens.canvas, '& .MuiBottomNavigationAction-root': { color: 'text.secondary', gap: 0.25, minWidth: 0, px: 0.5 }, '& .MuiBottomNavigationAction-root svg': { width: 56, height: 32, p: 0.5, borderRadius: '16px', transition: `background-color ${motion.effects}` }, '& .Mui-selected': { color: 'text.primary' }, '& .Mui-selected svg': { bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }, '& .MuiBottomNavigationAction-root.new svg': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }, '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 12, fontWeight: 600, ...rounded } }}>
+      <BottomNavigation value={inMore ? 'more' : view} showLabels sx={{ flexShrink: 0, height: 68, bgcolor: m3Tokens.canvas, '& .MuiBottomNavigationAction-root': { color: 'text.secondary', gap: 0.25, minWidth: 0, px: 0.5 }, '& .MuiBottomNavigationAction-root svg': { width: 56, height: 32, p: 0.5, borderRadius: '16px', transition: `background-color ${motion.effects}` }, '& .Mui-selected': { color: 'text.primary' }, '& .Mui-selected svg': { bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }, '& .MuiBottomNavigationAction-root.new svg': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }, '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 12, fontWeight: 600, ...rounded } }}>
         <BottomNavigationAction value="chat" label="Sessions" icon={<ChatIcon />} onClick={() => (view === 'chat' ? onOpenSessions() : onNavigate('chat'))} />
         <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />
         <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
@@ -96,6 +111,14 @@ export function BottomBar({ view, onNavigate, onNew, onSearch, onOpenSessions }:
         <BottomNavigationAction value="more" label="More" icon={<MoreIcon />} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
       </BottomNavigation>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        {uiPlugins.map((p) => {
+          const Icon = pluginIcon(p.icon);
+          return (
+            <MenuItem key={p.id} selected={view === 'plugin' && pluginId === p.id} onClick={() => { setAnchor(null); onNavigate('plugin', p.id); }}>
+              <ListItemIcon><Icon fontSize="small" /></ListItemIcon>{p.nav || p.name}
+            </MenuItem>
+          );
+        })}
         {MORE.map(({ view: v, label, Icon }) => (
           <MenuItem key={v} selected={v === view} onClick={() => { setAnchor(null); onNavigate(v); }}>
             <ListItemIcon><Icon fontSize="small" /></ListItemIcon>{label}

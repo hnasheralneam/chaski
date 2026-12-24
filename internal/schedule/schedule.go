@@ -189,7 +189,7 @@ func (s *Service) session(sc store.Schedule) (uuid.UUID, error) {
 	if sc.SessionID != nil {
 		return *sc.SessionID, nil
 	}
-	alias, _, err := s.cfg.ResolveModel(sc.ModelAlias)
+	alias, _, err := s.cfg.SessionModel(sc.ModelAlias)
 	if err != nil {
 		return uuid.Nil, err
 	}

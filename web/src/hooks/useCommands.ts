@@ -7,6 +7,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
+import PinIcon from '@mui/icons-material/PushPinOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import LightIcon from '@mui/icons-material/LightModeOutlined';
 import DarkIcon from '@mui/icons-material/DarkModeOutlined';
@@ -15,15 +16,18 @@ import { exportURL } from '../api';
 import type { Command } from '../components/CommandPalette';
 import { DESTINATIONS, type View } from '../components/NavRail';
 import type { SessionActions } from '../components/SessionMenu';
-import type { Session } from '../types';
+import { pluginIcon } from '../lib/pluginIcons';
+import type { PluginSummary, Session } from '../types';
 
 interface Options {
   view: View;
+  pluginId: string | null;
+  plugins: PluginSummary[];
   /** The session on screen, if any. */
   session: Session | null;
   actions: SessionActions;
   onNew: () => void;
-  onNavigate: (view: View) => void;
+  onNavigate: (view: View, id?: string | null) => void;
   onStop: (id: string) => void;
 }
 
@@ -41,12 +45,17 @@ function download(url: string) {
 }
 
 /** What the command palette can run right now. */
-export function useCommands({ view, session, actions, onNew, onNavigate, onStop }: Options): Command[] {
+export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onStop }: Options): Command[] {
   const { mode, setMode } = useColorScheme();
   const commands: Command[] = [{ id: 'new', group: 'Go to', label: 'New session', keywords: 'chat create start', Icon: AddIcon, run: onNew }];
 
   for (const d of DESTINATIONS) {
     if (d.view !== view) commands.push({ id: `go-${d.view}`, group: 'Go to', label: d.label, keywords: `go to open ${d.keywords}`, Icon: d.Icon, run: () => onNavigate(d.view) });
+  }
+  for (const p of plugins) {
+    if (p.enabled && p.has_ui && !(view === 'plugin' && pluginId === p.id)) {
+      commands.push({ id: `plugin-${p.id}`, group: 'Go to', label: p.name, keywords: `plugin ${p.id} ${p.nav} ${p.description}`, Icon: pluginIcon(p.icon), run: () => onNavigate('plugin', p.id) });
+    }
   }
 
   if (session) {
@@ -60,6 +69,7 @@ export function useCommands({ view, session, actions, onNew, onNavigate, onStop 
       add('reload', 'Reload prompt and tools', 'refresh', RefreshIcon, () => actions.reloadTools(session));
       add('export-md', 'Export as Markdown', 'download save', DownloadIcon, () => download(exportURL(session.id, 'md')));
       add('export-json', 'Export as JSON', 'download save', DownloadIcon, () => download(exportURL(session.id, 'json')));
+      add('pin', session.pinned_at ? 'Unpin session' : 'Pin session to top', 'favorite keep', PinIcon, () => actions.togglePin(session));
       add('archive', session.archived_at ? 'Unarchive session' : 'Archive session', 'hide', session.archived_at ? UnarchiveIcon : ArchiveIcon, () => actions.toggleArchive(session));
       add('delete', 'Delete session', 'remove', DeleteIcon, () => actions.remove(session));
     }

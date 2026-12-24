@@ -2,21 +2,28 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
 	"chaski/internal/config"
+	"chaski/internal/store"
 )
+
+// maxErrorText bounds the output quoted in an error, which skips the size cap for results.
+const maxErrorText = 4000
 
 func withTimeout(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
 	d := time.Duration(seconds) * time.Second
@@ -88,22 +95,51 @@ func (r *Registry) checkJob(ec ExecContext, a executeArgs) (Output, error) {
 	return Output{Text: fmt.Sprintf("job_id=%s status=%s\n%s", job.ID, job.Status(), job.output)}, nil
 }
 
-// RunExecTool executes a custom config/tools/*.json exec handler with JSON stdin and TOOL_ARG_* env vars.
-func RunExecTool(ctx context.Context, workspace, configDir string, spec config.ToolSpec, argsJSON json.RawMessage) (string, error) {
-	timeout := spec.TimeoutSec
-	if timeout <= 0 {
-		timeout = 30
-	}
-	runCtx, cancel := withTimeout(ctx, timeout)
+// RunExecTool runs an exec handler with JSON stdin and TOOL_ARG_* variables, and with a plugin's own variables in env.
+func RunExecTool(ctx context.Context, workspace, configDir string, spec config.ToolSpec, args json.RawMessage, env []string) (string, error) {
+	ctx, cancel := withTimeout(ctx, cmp.Or(max(spec.TimeoutSec, 0), 30))
 	defer cancel()
+	bin, env := execCommand(configDir, spec, args, env)
+	return runProcessGroup(ctx, workspace, env, args, nil, bin, spec.Command[1:]...)
+}
 
+// RunAction runs a plugin tool for the plugin's own UI. Unlike the model, code wants standard output alone, and an
+// error when the command fails.
+func RunAction(ctx context.Context, workspace, configDir string, spec config.ToolSpec, args json.RawMessage, env []string) (string, error) {
+	switch spec.Handler {
+	case "exec":
+	case "http":
+		return RunHTTPTool(ctx, spec, args, env)
+	default:
+		return "", fmt.Errorf("unsupported tool handler %q", spec.Handler)
+	}
+	ctx, cancel := withTimeout(ctx, cmp.Or(max(spec.TimeoutSec, 0), 30))
+	defer cancel()
+	bin, env := execCommand(configDir, spec, args, env)
+	stdout, stderr := &tailBuffer{limit: maxCommandOutput}, &tailBuffer{limit: maxErrorText}
+	err := startProcessGroup(ctx, workspace, env, args, stdout, stderr, bin, spec.Command[1:]...)
+	switch {
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("command stopped: %w", context.Cause(ctx))
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		if why := strings.TrimSpace(cmp.Or(strings.TrimSpace(stderr.String()), stdout.String())); why != "" {
+			return "", fmt.Errorf("%s (%w)", store.Truncate(why, maxErrorText), err)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+// execCommand returns the program and environment of an exec handler. Relative programs start at the folder of the
+// tool's JSON file.
+func execCommand(configDir string, spec config.ToolSpec, args json.RawMessage, extra []string) (string, []string) {
 	bin := spec.Command[0]
 	if strings.HasPrefix(bin, "./") || strings.HasPrefix(bin, "../") {
-		bin = filepath.Join(configDir, "tools", bin)
+		bin = filepath.Join(cmp.Or(spec.BaseDir, filepath.Join(configDir, "tools")), bin)
 	}
-	env := os.Environ()
+	env := append(os.Environ(), extra...)
 	var argMap map[string]any
-	if err := json.Unmarshal(argsJSON, &argMap); err == nil {
+	if err := json.Unmarshal(args, &argMap); err == nil {
 		for k, v := range argMap {
 			switch val := v.(type) {
 			case string, float64, bool:
@@ -111,25 +147,29 @@ func RunExecTool(ctx context.Context, workspace, configDir string, spec config.T
 			}
 		}
 	}
-	return runProcessGroup(runCtx, workspace, env, argsJSON, nil, bin, spec.Command[1:]...)
+	return bin, env
 }
 
-func RunHTTPTool(ctx context.Context, spec config.ToolSpec, argsJSON json.RawMessage) (string, error) {
-	timeout := spec.TimeoutSec
-	if timeout <= 0 {
-		timeout = 30
-	}
-	runCtx, cancel := withTimeout(ctx, timeout)
+// RunHTTPTool posts the arguments to an http handler's URL. ${NAME} in a plugin's URL stands for a variable in env.
+func RunHTTPTool(ctx context.Context, spec config.ToolSpec, args json.RawMessage, env []string) (string, error) {
+	ctx, cancel := withTimeout(ctx, cmp.Or(max(spec.TimeoutSec, 0), 30))
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(runCtx, http.MethodPost, spec.URL, bytes.NewReader(argsJSON))
+	target := spec.URL
+	if spec.PluginID != "" {
+		var err error
+		if target, err = expandVars(target, env); err != nil {
+			return "", err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(args))
 	if err != nil {
-		return "", err
+		return "", withoutURL(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", withoutURL(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCommandOutput))
@@ -137,12 +177,42 @@ func RunHTTPTool(ctx context.Context, spec config.ToolSpec, argsJSON json.RawMes
 		return "", err
 	}
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("http tool status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf("http tool status %d: %s", resp.StatusCode, store.Truncate(strings.TrimSpace(string(body)), maxErrorText))
 	}
 	return string(body), nil
 }
 
-func runProcessGroup(ctx context.Context, dir string, env []string, stdin []byte, onOutput func(string), name string, args ...string) (string, error) {
+var varPattern = regexp.MustCompile(`\$\{(\w+)\}`)
+
+// expandVars leaves other uses of $ alone, since they are common in query strings.
+func expandVars(text string, env []string) (string, error) {
+	var missing string
+	out := varPattern.ReplaceAllStringFunc(text, func(ref string) string {
+		name := ref[2 : len(ref)-1]
+		for _, kv := range env {
+			if k, v, _ := strings.Cut(kv, "="); k == name {
+				return v
+			}
+		}
+		missing = cmp.Or(missing, name)
+		return ""
+	})
+	if missing != "" {
+		return "", fmt.Errorf("%s is not set, or not listed under env in plugin.json", missing)
+	}
+	return out, nil
+}
+
+// withoutURL drops the address from an HTTP error, because it may contain a token.
+func withoutURL(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("http tool request failed: %w", ue.Err)
+	}
+	return err
+}
+
+// startProcessGroup runs a command to its end and kills everything it started when ctx ends.
+func startProcessGroup(ctx context.Context, dir string, env []string, stdin []byte, stdout, stderr io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = env
@@ -153,20 +223,23 @@ func runProcessGroup(ctx context.Context, dir string, env []string, stdin []byte
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	// A process left behind with "&" keeps the output pipe open; do not wait for it once the command itself exits.
 	cmd.WaitDelay = time.Second
-	out := &tailBuffer{limit: maxCommandOutput, onWrite: onOutput}
-	cmd.Stdout, cmd.Stderr = out, out
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd.Run()
+}
 
-	err := cmd.Run()
+// runProcessGroup returns standard output and errors as one text, with a failing exit status noted at its end.
+func runProcessGroup(ctx context.Context, dir string, env []string, stdin []byte, onOutput func(string), name string, args ...string) (string, error) {
+	out := &tailBuffer{limit: maxCommandOutput, onWrite: onOutput}
+	err := startProcessGroup(ctx, dir, env, stdin, out, out, name, args...)
 	text := out.String()
+	exit, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case ctx.Err() != nil:
 		return text, fmt.Errorf("command stopped: %w", context.Cause(ctx))
 	case errors.Is(err, exec.ErrWaitDelay):
 		return text + "\n[A background process is still attached; use run_in_background for long-running commands.]", nil
-	case cmd.ProcessState == nil:
-		return text, err
-	case err != nil:
-		return fmt.Sprintf("%s\n[exit error: %v]", text, err), nil
+	case exited:
+		return fmt.Sprintf("%s\n[exit error: %v]", text, exit), nil
 	}
-	return text, nil
+	return text, err
 }

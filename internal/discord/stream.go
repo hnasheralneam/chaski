@@ -28,7 +28,8 @@ type discordMessenger struct {
 }
 
 func (m *discordMessenger) Send(channelID, content string) (string, error) {
-	msg, err := m.dg.ChannelMessageSend(channelID, content)
+	// Text from a model or a web page must not be able to notify a whole server.
+	msg, err := m.dg.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{Content: content, AllowedMentions: &discordgo.MessageAllowedMentions{}})
 	if err != nil {
 		return "", err
 	}

@@ -33,8 +33,7 @@ func ActiveEvents(events []Event) []Event {
 			out = append(out, ev)
 			continue
 		}
-		var p rewindPayload
-		_ = json.Unmarshal(ev.Payload, &p)
+		p := payloadOf[rewindPayload](&ev)
 		for len(out) > 0 && out[len(out)-1].Seq >= p.FromSeq {
 			out = out[:len(out)-1]
 		}

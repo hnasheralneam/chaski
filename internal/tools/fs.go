@@ -44,6 +44,27 @@ func (f *FileObserver) Get(path string) (FileObservation, bool) {
 	return o, ok
 }
 
+// maxFileSize keeps one call from filling the server's memory.
+const maxFileSize = 64 << 20
+
+// readRegular reads an ordinary file. Devices and pipes can block or never end.
+func readRegular(path string) ([]byte, os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case info.IsDir():
+		return nil, info, fmt.Errorf("%s is a directory; use glob to list files", path)
+	case !info.Mode().IsRegular():
+		return nil, info, fmt.Errorf("%s is not a regular file", path)
+	case info.Size() > maxFileSize:
+		return nil, info, fmt.Errorf("%s is too large (%d MB); use execute to read a part of it", path, info.Size()>>20)
+	}
+	data, err := os.ReadFile(path)
+	return data, info, err
+}
+
 func resolvePath(workspace, p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -84,8 +105,8 @@ func (r *Registry) registerFileTools() {
 	r.Register("read", Typed(r.runRead))
 	r.Register("write", Typed(r.runWrite))
 	r.Register("edit", Typed(r.runEdit))
-	r.Register("glob", Typed(func(_ context.Context, ec ExecContext, a searchArgs) (Output, error) {
-		return Text(runGlob(ec.Workspace, a.Pattern, a.Path))
+	r.Register("glob", Typed(func(ctx context.Context, ec ExecContext, a searchArgs) (Output, error) {
+		return Text(runGlob(ctx, ec.Workspace, a.Pattern, a.Path))
 	}))
 	r.Register("grep", Typed(func(ctx context.Context, ec ExecContext, a searchArgs) (Output, error) {
 		return Text(runGrep(ctx, ec.Workspace, a.Pattern, a.Path, a.Glob))
@@ -94,16 +115,9 @@ func (r *Registry) registerFileTools() {
 
 func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
-	info, err := os.Stat(full)
+	data, info, err := readRegular(full)
 	if err != nil {
 		return Output{}, explainMissingFile(full, err)
-	}
-	if info.IsDir() {
-		return Output{}, fmt.Errorf("%s is a directory; use glob to list files", full)
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		return Output{}, err
 	}
 	ec.Observer.Record(full, info.ModTime(), blobs.Hash(data))
 
@@ -136,7 +150,7 @@ func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Out
 
 func (r *Registry) runWrite(ctx context.Context, ec ExecContext, a writeArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
-	before, err := os.ReadFile(full)
+	before, _, err := readRegular(full)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Output{}, err
@@ -154,18 +168,17 @@ func (r *Registry) runWrite(ctx context.Context, ec ExecContext, a writeArgs) (O
 		return Output{}, err
 	}
 	change, err := r.commitChange(ctx, ec, full, before, []byte(a.Content), exists, 0o644)
-	return Output{Text: fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path), Change: change}, err
+	if err != nil {
+		return Output{}, err
+	}
+	return Output{Text: fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path), Change: change}, nil
 }
 
 func (r *Registry) runEdit(ctx context.Context, ec ExecContext, a editArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
-	info, err := os.Stat(full)
+	data, info, err := readRegular(full)
 	if err != nil {
 		return Output{}, explainMissingFile(full, err)
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		return Output{}, err
 	}
 	if prev, ok := ec.Observer.Get(full); ok && prev.SHA256 != blobs.Hash(data) && !prev.ModTime.Equal(info.ModTime()) {
 		return Output{}, fmt.Errorf("FS_STALE_VERSION: %s changed since last read; re-read before editing", a.Path)
@@ -184,7 +197,10 @@ func (r *Registry) runEdit(ctx context.Context, ec ExecContext, a editArgs) (Out
 	}
 	updated := strings.ReplaceAll(body, a.OldString, a.NewString)
 	change, err := r.commitChange(ctx, ec, full, data, []byte(updated), true, info.Mode().Perm())
-	return Output{Text: fmt.Sprintf("replaced %d occurrence(s) in %s", count, a.Path), Change: change}, err
+	if err != nil {
+		return Output{}, err
+	}
+	return Output{Text: fmt.Sprintf("replaced %d occurrence(s) in %s", count, a.Path), Change: change}, nil
 }
 
 // explainMissingFile names the nearest folder that exists and what is in it, so the model does not guess again.

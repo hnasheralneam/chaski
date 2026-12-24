@@ -3,31 +3,40 @@ import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } fro
 import ChecklistIcon from '@mui/icons-material/ChecklistOutlined';
 import JobIcon from '@mui/icons-material/TerminalOutlined';
 import AgentIcon from '@mui/icons-material/SmartToyOutlined';
+import GoalIcon from '@mui/icons-material/FlagOutlined';
+import PauseIcon from '@mui/icons-material/PauseCircleOutlined';
+import ResumeIcon from '@mui/icons-material/PlayCircleOutlined';
+import ClearIcon from '@mui/icons-material/Close';
 import ChevronIcon from '@mui/icons-material/ExpandLess';
 import DoneIcon from '@mui/icons-material/CheckCircle';
 import StopIcon from '@mui/icons-material/StopCircleOutlined';
 import OpenIcon from '@mui/icons-material/ChevronRight';
 import type { Todo } from '../lib/turns';
 import { m3Tokens, mono, motion } from '../theme/m3';
-import type { Job, Session } from '../types';
+import type { Goal, Job, Session } from '../types';
 
 interface PanelProps {
   label: string;
   summary: string;
   Icon: typeof JobIcon;
+  /** Buttons at the end of the row. */
+  actions?: ReactNode;
   children: ReactNode;
 }
 
-function Panel({ label, summary, Icon, children }: PanelProps) {
+function Panel({ label, summary, Icon, actions, children }: PanelProps) {
   const [open, setOpen] = useState(false);
   return (
     <Box component="section" aria-label={label}>
-      <ButtonBase onClick={() => setOpen(!open)} aria-expanded={open} sx={{ width: '100%', height: 42, gap: 1.25, px: 2, justifyContent: 'flex-start' }}>
+      <Stack direction="row" alignItems="center">
+      <ButtonBase onClick={() => setOpen(!open)} aria-expanded={open} sx={{ flex: 1, minWidth: 0, height: 42, gap: 1.25, px: 2, justifyContent: 'flex-start' }}>
         <Icon sx={{ fontSize: 19, color: m3Tokens.tertiary }} />
         <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0 }}>{label}</Typography>
         <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>{summary}</Typography>
         <ChevronIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(180deg)' : 'none', transition: `transform ${motion.fast}` }} />
       </ButtonBase>
+      {actions && <Box sx={{ flexShrink: 0, pr: 1 }}>{actions}</Box>}
+      </Stack>
       <Collapse in={open} unmountOnExit><Box sx={{ maxHeight: 260, overflow: 'auto', px: 2, pb: 1.5 }}>{children}</Box></Collapse>
     </Box>
   );
@@ -42,6 +51,31 @@ function Dot({ status }: { status: Todo['status'] }) {
     <Box role="img" aria-label={active ? 'In progress' : 'To do'} sx={{ width: 16, height: 21, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
       <Box sx={{ width: 12, height: 12, borderRadius: 9, border: `2px solid ${active ? m3Tokens.primary : m3Tokens.outline}`, ...(active && { bgcolor: m3Tokens.primary, ...pulse }) }} />
     </Box>
+  );
+}
+
+const GOAL_LABEL = { active: 'Goal', paused: 'Goal paused', blocked: 'Goal needs you' };
+
+export function GoalPanel({ goal, onCommand }: { goal?: Goal; onCommand: (command: 'pause' | 'resume' | 'clear') => void }) {
+  if (!goal || goal.status === 'done') return null;
+  const active = goal.status === 'active';
+  const [toggle, ToggleIcon] = active ? (['pause', PauseIcon] as const) : (['resume', ResumeIcon] as const);
+  const toggleLabel = active ? 'Pause the goal' : 'Resume the goal';
+  return (
+    <Panel
+      label={GOAL_LABEL[goal.status]}
+      summary={goal.note || goal.objective}
+      Icon={GoalIcon}
+      actions={(
+        <>
+          <Tooltip title={toggleLabel}><IconButton size="small" aria-label={toggleLabel} onClick={() => onCommand(toggle)}><ToggleIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+          <Tooltip title="Clear the goal"><IconButton size="small" aria-label="Clear the goal" onClick={() => onCommand('clear')}><ClearIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+        </>
+      )}
+    >
+      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{goal.objective}</Typography>
+      <Typography variant="caption" color="text.secondary">Round {goal.rounds} of {goal.max_rounds}{goal.note && `. ${goal.note}`}</Typography>
+    </Panel>
   );
 }
 

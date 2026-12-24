@@ -11,8 +11,11 @@ data/.env
 data/.env.*
 !data/.env.example
 data/backups/
+data/logs/
 data/mcp.json
 data/workspace/
+data/plugins/state.json
+data/plugins/*/state/
 
 # OS & editor files
 .DS_Store

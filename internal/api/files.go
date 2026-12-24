@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime"
@@ -160,6 +161,17 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		path = filepath.Join(sess.WorkspacePath, path)
 	}
 	path = filepath.Clean(path)
+	if tools.Within(sess.WorkspacePath, path) {
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			// Models often leave out the folder of an image they show.
+			if near, _ := tools.NearImage(sess.WorkspacePath, path); near != "" {
+				path = near
+			} else {
+				writeErr(w, http.StatusNotFound, fmt.Errorf("there is no file %s in the session's folder", r.URL.Query().Get("path")))
+				return
+			}
+		}
+	}
 	if !inside(sess.WorkspacePath, path) {
 		list, err := s.changes(r, id)
 		if err != nil {

@@ -10,12 +10,20 @@ litellm:
   base_url: "https://litellm.dawgsec.com"
   api_key: "${LITELLM_API_KEY}"
   default_alias: "qwen4-35b-a3b"
+  # Tried in order when a session's model is busy, missing, or failing.
+  fallbacks:
+    - qwen4-35b-a3b
+    - nemochonk-nano
   # Context sizes come from the gateway. Add context_window to a model to override its own.
   models:
-    qwen4-35b-a3b:
-      model: "qwen4-35b-a3b"
+    deepseek-flash:
+      model: deepseek-flash
+    estel-abliterated:
+      model: estel-abliterated
     nemochonk-nano:
-      model: "nemochonk-nano"
+      model: nemochonk-nano
+    qwen4-35b-a3b:
+      model: qwen4-35b-a3b
 compaction:
   threshold: 0.75
   keep_recent_turns: 4
@@ -33,3 +41,5 @@ discord:
   channel_id: "${DISCORD_CHANNEL_ID}"
 ui:
   show_thinking: true
+sessions:
+  auto_title_mode: start

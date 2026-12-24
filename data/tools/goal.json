@@ -1,0 +1,13 @@
+{
+  "name": "goal",
+  "description": "End the goal the user set for this session. Use it only while you are working in goal rounds: complete once the whole goal is achieved and verified, blocked when you cannot go on without the user.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "status": { "type": "string", "enum": ["complete", "blocked"] },
+      "note": { "type": "string", "description": "With blocked: what stops you and what you need from the user, in one sentence" }
+    },
+    "required": ["status"]
+  },
+  "handler": "builtin"
+}

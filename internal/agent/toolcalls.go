@@ -89,7 +89,7 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 		}
 		text = strings.TrimSpace(text + "\n[Stopped by " + who + " before it finished.]")
 	case err != nil:
-		text = strings.TrimSpace(text + "\nError: " + err.Error())
+		text = strings.TrimSpace(text + "\nError: " + a.mgr.cfg.Redact(err.Error()))
 	}
 	text += a.repeats.note(tc)
 	payload := map[string]any{
@@ -149,6 +149,7 @@ func (a *SessionActor) appendProblem(code, message string, err error) {
 	payload := map[string]any{"message": message, "problem": code}
 	if err != nil {
 		payload["detail"] = store.Truncate(a.mgr.cfg.Redact(err.Error()), 4000)
+		log.Printf("session %s: %s %v", a.sessionID, message, err)
 	}
 	a.record(store.EventInput{Kind: store.KindSystemNotice, Source: "system", Payload: payload, SearchText: message})
 }

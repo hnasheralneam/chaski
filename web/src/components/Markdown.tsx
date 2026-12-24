@@ -1,12 +1,14 @@
-import { isValidElement, memo, useRef, useState, type ReactNode } from 'react';
-import { Box, IconButton, Tooltip } from '@mui/material';
-import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
-import CheckIcon from '@mui/icons-material/Check';
-import ReactMarkdown from 'react-markdown';
+import { isValidElement, memo, useRef, type ReactNode } from 'react';
+import { Box, Stack, Typography } from '@mui/material';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { lineBreaks } from '../lib/lineBreaks';
+import { markdownBlocks } from '../lib/markdownBlocks';
 import { m3Tokens, mono, rounded } from '../theme/m3';
+import { CopyButton } from './CopyButton';
 import { GraphicBlock, type GraphicKind } from './GraphicBlock';
 import { MarkdownImage } from './MarkdownImage';
+import { MarkdownTable } from './MarkdownTable';
 
 const styles = {
   fontSize: 15,
@@ -26,47 +28,30 @@ const styles = {
   '& hr': { border: 0, borderTop: `1px solid ${m3Tokens.outlineVariant}`, my: 2.5 },
   '& code': { fontFamily: mono, fontSize: '0.88em' },
   '& :not(pre) > code': { bgcolor: m3Tokens.surfaceContainerHigh, px: 0.6, py: 0.2, borderRadius: 1.5 },
-  '& table': { display: 'block', overflowX: 'auto', borderCollapse: 'collapse', my: 1.5 },
-  '& th, & td': { textAlign: 'left', px: 1.5, py: 0.75, borderBottom: `1px solid ${m3Tokens.outlineVariant}` },
-  '& th': { fontWeight: 600, color: m3Tokens.onSurfaceVariant },
 } as const;
+
+/** The language a fenced block names, if any. */
+function language(children: ReactNode): string {
+  if (!isValidElement<{ className?: string }>(children)) return '';
+  return (children.props.className || '').split(/\s+/).find((c) => c.startsWith('language-'))?.slice(9) ?? '';
+}
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(ref.current?.innerText || '');
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard access needs a secure context; the text stays selectable.
-    }
-  };
-
   return (
-    <Box sx={{ position: 'relative', my: 1.5 }}>
-      <Box
-        component="pre"
-        ref={ref}
-        sx={{ m: 0, p: 2, pr: 6, borderRadius: 5, overflow: 'auto', bgcolor: m3Tokens.surfaceContainerLow, fontSize: 14, lineHeight: 1.55, tabSize: 4 }}
-      >
-        {children}
-      </Box>
-      <Tooltip title={copied ? 'Copied' : 'Copy'}>
-        <IconButton size="small" aria-label="Copy code" onClick={copy} sx={{ position: 'absolute', top: 8, right: 8, color: 'text.secondary' }}>
-          {copied ? <CheckIcon sx={{ fontSize: 16 }} /> : <CopyIcon sx={{ fontSize: 16 }} />}
-        </IconButton>
-      </Tooltip>
+    <Box sx={{ my: 1.5, borderRadius: 5, overflow: 'hidden', bgcolor: m3Tokens.surfaceContainerLow }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pl: 2, pr: 1, height: 36, bgcolor: m3Tokens.surfaceContainer }}>
+        <Typography variant="caption" fontWeight={600} color="text.secondary">{language(children) || 'text'}</Typography>
+        <CopyButton label="Copy code" text={() => ref.current?.innerText ?? ''} />
+      </Stack>
+      <Box component="pre" ref={ref} sx={{ m: 0, px: 2, py: 1.5, overflow: 'auto', fontSize: 14, lineHeight: 1.55, tabSize: 4 }}>{children}</Box>
     </Box>
   );
 }
 
 function parseGraphic(children: ReactNode): { kind: GraphicKind; code: string } | null {
-  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return null;
-  const classes = (children.props.className || '').split(/\s+/);
-  const lang = classes.find((c) => c.startsWith('language-'))?.slice(9).toLowerCase();
+  if (!isValidElement<{ children?: ReactNode }>(children)) return null;
+  const lang = language(children).toLowerCase();
   const kind: GraphicKind | null = lang === 'svg' ? 'svg' : lang === 'html' || lang === 'htm' ? 'html' : null;
   if (!kind) return null;
   const content = children.props.children;
@@ -75,23 +60,29 @@ function parseGraphic(children: ReactNode): { kind: GraphicKind; code: string } 
   return code.trim() ? { kind, code } : null;
 }
 
+// These stay the same objects, because React builds an element anew when its component is another function.
+const plugins = [remarkGfm, lineBreaks];
+const elements = (streaming: boolean): Components => ({
+  pre: ({ children }) => {
+    const graphic = parseGraphic(children);
+    if (graphic) return <GraphicBlock code={graphic.code} kind={graphic.kind} streaming={streaming} />;
+    return <CodeBlock>{children}</CodeBlock>;
+  },
+  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+  img: MarkdownImage,
+  table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
+});
+const finished = elements(false);
+const growing = elements(true);
+
+const Block = memo(function Block({ text, streaming }: { text: string; streaming: boolean }) {
+  return <ReactMarkdown remarkPlugins={plugins} components={streaming ? growing : finished}>{text}</ReactMarkdown>;
+});
+
 export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return (
     <Box sx={styles}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: ({ children }) => {
-            const graphic = parseGraphic(children);
-            if (graphic) return <GraphicBlock code={graphic.code} kind={graphic.kind} streaming={streaming} />;
-            return <CodeBlock>{children}</CodeBlock>;
-          },
-          a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-          img: MarkdownImage,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+      {(streaming ? markdownBlocks(text) : [text]).map((block, i) => <Block key={i} text={block} streaming={streaming} />)}
     </Box>
   );
 });

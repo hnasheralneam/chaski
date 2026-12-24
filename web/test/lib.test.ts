@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { pluginDoc } from '../src/lib/pluginDoc.ts';
+import { parseRoute } from '../src/lib/route.ts';
+import { rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
+
+const settings: Settings = {
+  fallbacks: [],
+  models: { main: { model: 'big', context_window: 0, text_only: false } },
+  default_alias: 'main', pi_model_alias: 'main', auto_title_mode: 'off', max_steps: 100, auto_continue: false, compaction_threshold: 0.75,
+  keep_recent_turns: 4, prune_min_bytes: 2048, searxng_url: '', firecrawl_url: '', approvals: [], auto_memory: true, show_thinking: false,
+};
+
+test('settings survive a round trip through the form', () => {
+  assert.deepEqual(toSettings(toDraft(settings)), settings);
+});
+
+test('rebase keeps local edits and takes the rest', () => {
+  const saved = toDraft(settings);
+  const draft = { ...saved, maxSteps: '77' };
+  const next = toDraft({ ...settings, max_steps: 50, keep_recent_turns: 9 });
+  const got = rebase(draft, saved, next);
+  assert.equal(got.maxSteps, '77');
+  assert.equal(got.keepTurns, '9');
+});
+
+test('routes', () => {
+  assert.deepEqual(parseRoute('#/plugin/deck'), { view: 'plugin', sessionId: null, pluginId: 'deck' });
+  assert.equal(parseRoute('#/plugin/%E0%A4%A').pluginId, '%E0%A4%A');
+  assert.equal(parseRoute('#/plugin').view, 'chat');
+  assert.equal(parseRoute('#/plugin/').sessionId, null);
+  assert.equal(parseRoute('#/chat/abc').sessionId, 'abc');
+  assert.equal(parseRoute('#/usage').view, 'usage');
+  assert.equal(parseRoute('').view, 'chat');
+});
+
+test('nothing in a plugin page comes before its policy', () => {
+  const colors = new Proxy({}, { get: () => '#000000' }) as Parameters<typeof pluginDoc>[3];
+  for (const html of ['<p>hi</p>', '<!-- <head> --><html><head></head></html>', '<!doctype html><script>x</script><head>', "a $& $1 $' b"]) {
+    const doc = pluginDoc(html, 'f1', 'dark', colors);
+    assert.ok(doc.indexOf('Content-Security-Policy') < doc.indexOf(html), html);
+    assert.ok(doc.endsWith(html), html);
+  }
+});

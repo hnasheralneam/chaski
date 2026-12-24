@@ -24,11 +24,25 @@ export function dayGroup(iso: string, now = new Date()): string {
   return 'Older';
 }
 
+// Building a formatter is slow; using one is not.
+const hourMinute = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+const monthDay = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+
 /** A clock time, with the date when it is not today. */
 export function clock(iso: string): string {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+  const time = hourMinute.format(d);
+  return d.toDateString() === new Date().toDateString() ? time : `${monthDay.format(d)}, ${time}`;
+}
+
+/** How long ago something was, in one word or two. */
+export function ago(iso: string, now = Date.now()): string {
+  const min = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h ago`;
+  const days = Math.floor(min / (24 * 60));
+  return days === 1 ? 'yesterday' : days < 30 ? `${days} days ago` : monthDay.format(new Date(iso));
 }
 
 export function shortPath(path: string, workspace = ''): string {

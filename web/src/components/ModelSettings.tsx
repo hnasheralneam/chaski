@@ -6,6 +6,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { api } from '../api';
 import type { ModelRow } from '../lib/settings';
 import { m3Tokens } from '../theme/m3';
+import { FallbackChain } from './FallbackChain';
 
 interface Props {
   /** Context sizes the gateway reports, by model name. */
@@ -13,13 +14,15 @@ interface Props {
   rows: ModelRow[];
   defaultAlias: string;
   piAlias: string;
+  fallbacks: string[];
   onLimits: (limits: Record<string, number>) => void;
   onRows: (rows: ModelRow[]) => void;
   onDefault: (alias: string) => void;
   onPi: (alias: string) => void;
+  onFallbacks: (chain: string[]) => void;
 }
 
-export function ModelSettings({ limits, rows, defaultAlias, piAlias, onLimits, onRows, onDefault, onPi }: Props) {
+export function ModelSettings({ limits, rows, defaultAlias, piAlias, fallbacks, onLimits, onRows, onDefault, onPi, onFallbacks }: Props) {
   const [querying, setQuerying] = useState(false);
   const [queryStatus, setQueryStatus] = useState('');
   const [queryError, setQueryError] = useState('');
@@ -27,10 +30,16 @@ export function ModelSettings({ limits, rows, defaultAlias, piAlias, onLimits, o
   const patch = (key: number, change: Partial<ModelRow>) => onRows(rows.map((r) => (r.key === key ? { ...r, ...change } : r)));
 
   // Renaming a model key carries along the pickers that point at it.
+  const relink = (from: string, to: string) => {
+    if (!from) return;
+    if (from === defaultAlias) onDefault(to);
+    if (from === piAlias) onPi(to);
+    if (fallbacks.includes(from)) onFallbacks(fallbacks.map((a) => (a === from ? to : a)));
+  };
+
   const rename = (row: ModelRow, alias: string) => {
     patch(row.key, { alias });
-    if (row.alias && row.alias === defaultAlias) onDefault(alias);
-    if (row.alias && row.alias === piAlias) onPi(alias);
+    relink(row.alias, alias);
   };
 
   // Typing a model name automatically populates the key if it is empty or still matches the old model name.
@@ -38,8 +47,7 @@ export function ModelSettings({ limits, rows, defaultAlias, piAlias, onLimits, o
     const syncKey = !row.alias || row.alias === row.model;
     const nextAlias = syncKey ? model.trim() : row.alias;
     patch(row.key, { model, alias: nextAlias });
-    if (syncKey && row.alias && row.alias === defaultAlias) onDefault(nextAlias);
-    if (syncKey && row.alias && row.alias === piAlias) onPi(nextAlias);
+    if (syncKey) relink(row.alias, nextAlias);
   };
 
   const queryEndpoint = async () => {
@@ -125,6 +133,7 @@ export function ModelSettings({ limits, rows, defaultAlias, piAlias, onLimits, o
         {picker('Default for new sessions', defaultAlias, onDefault)}
         {picker('Coding agent (Pi)', piAlias, onPi)}
       </Stack>
+      <FallbackChain chain={fallbacks} models={rows.filter((r) => r.alias).map((r) => ({ alias: r.alias, label: labelFor(r) }))} onChange={onFallbacks} />
     </Stack>
   );
 }

@@ -1,46 +1,67 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, ButtonBase, IconButton, InputBase, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import AttachIcon from '@mui/icons-material/Add';
 import SendIcon from '@mui/icons-material/ArrowUpward';
+import GoalIcon from '@mui/icons-material/FlagOutlined';
 import AsideIcon from '@mui/icons-material/QuestionAnswerOutlined';
 import StopIcon from '@mui/icons-material/Stop';
 import { api } from '../api';
+import { COMMANDS, completions, parseCommand, type CommandName } from '../lib/commands';
+import { clearDraft, readDraft, useDraft, writeDraft, type MessageDraft } from '../lib/drafts';
 import { m3Tokens, motion } from '../theme/m3';
 import type { Attachment } from '../types';
 import { Attachments } from './Attachments';
 
+const COMMAND_ICONS = { btw: AsideIcon, goal: GoalIcon };
+
 export type SendMode = 'queue' | 'interrupt';
 
 interface Props {
+  /** Where the unsent message is kept: the session's ID, or NEW_SESSION. Fixed while mounted. */
+  draftId: string;
   busy: boolean;
+  /** Nothing can be sent for the moment. */
+  locked?: boolean;
   /** Pickers shown next to the attach button. */
   options: ReactNode;
-  onSend: (text: string, mode: SendMode, attachments: Attachment[]) => Promise<boolean>;
+  /** Takes over the message. One that cannot be sent goes back into the draft. */
+  onSend: (text: string, mode: SendMode, attachments: Attachment[]) => Promise<void>;
   onStop: () => void;
   /** Asks a side question; returns whether it was taken. */
   onAside: (question: string) => boolean;
   onError: (e: unknown) => void;
 }
 
-export function Composer({ busy, options, onSend, onStop, onAside, onError }: Props) {
-  const [text, setText] = useState('');
-  const [files, setFiles] = useState<Attachment[]>([]);
+export function Composer({ draftId, busy, locked = false, options, onSend, onStop, onAside, onError }: Props) {
+  const { text, files } = useDraft(draftId);
+  // Changes go through the kept draft, so an upload or a send that finishes after the user moved on still counts.
+  const update = (change: (d: MessageDraft) => Partial<MessageDraft>) => {
+    const before = readDraft(draftId);
+    writeDraft(draftId, { ...before, ...change(before) });
+  };
+  const setText = (value: string) => update(() => ({ text: value }));
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const aside = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
-  const question = aside?.[1]?.trim();
-  const completing = /^\/[a-z]*$/.test(text) && '/btw'.startsWith(text);
-  const canSend = (!aside || Boolean(question)) && Boolean(text.trim() || files.length) && !sending && uploading === 0;
+  // Continue a restored draft at its end.
+  useEffect(() => { const end = field.current?.value.length ?? 0; field.current?.setSelectionRange(end, end); }, []);
+
+  const command = parseCommand(text);
+  const suggested = completions(text);
+  const completing = suggested.length > 0;
+  const shown = completing ? suggested : COMMANDS.filter((c) => c.name === command?.name);
+  const canSend = (!command || Boolean(command.rest)) && Boolean(text.trim() || files.length) && !sending && !locked && uploading === 0;
+
+  const sendLabel = command && { btw: 'Ask on the side', goal: 'Run the goal command' }[command.name];
 
   const attach = async (list: Iterable<File>) => {
     for (const file of list) {
       setUploading((n) => n + 1);
       try {
         const saved = await api.upload(file);
-        setFiles((prev) => [...prev, saved]);
+        update((d) => ({ files: [...d.files, saved] }));
       } catch (e) {
         onError(e);
       }
@@ -48,21 +69,18 @@ export function Composer({ busy, options, onSend, onStop, onAside, onError }: Pr
     }
   };
 
-  const complete = () => { setText('/btw '); field.current?.focus(); };
+  const complete = (name: CommandName) => { setText(`/${name} `); field.current?.focus(); };
 
   const submit = async (mode: SendMode) => {
-    if (completing) { complete(); return; }
+    if (completing) { complete(suggested[0].name); return; }
     if (!canSend) return;
-    if (question) {
-      if (onAside(question)) setText('');
+    if (command?.name === 'btw') {
+      if (onAside(command.rest)) setText('');
       return;
     }
     setSending(true);
-    // The draft stays in the box when sending fails.
-    if (await onSend(text.trim(), mode, files)) {
-      setText('');
-      setFiles([]);
-    }
+    clearDraft(draftId);
+    await onSend(text.trim(), mode, files);
     setSending(false);
   };
 
@@ -70,17 +88,20 @@ export function Composer({ busy, options, onSend, onStop, onAside, onError }: Pr
     <Paper
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={() => setDragging(false)}
-      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } setDragging(false); }}
+      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach([...e.dataTransfer.files]); } setDragging(false); }}
       sx={{ px: 1.25, py: 1.25, borderRadius: '28px', bgcolor: dragging ? m3Tokens.primaryContainer : m3Tokens.surfaceContainer, border: `2px solid ${dragging ? m3Tokens.accent : 'transparent'}`, transition: `border-color ${motion.effects}, background-color ${motion.effects}`, '&:focus-within': { borderColor: m3Tokens.accent } }}
     >
-      {files.length > 0 && <Box sx={{ px: 0.5, pt: 0.5, pb: 1 }}><Attachments items={files} size={72} onRemove={(i) => setFiles((prev) => prev.filter((_, j) => j !== i))} /></Box>}
-      {(completing || aside) && (
-        <ButtonBase onClick={complete} disabled={!completing} sx={{ width: '100%', gap: 1.25, px: 1.25, py: 0.75, mb: 0.5, borderRadius: '14px', justifyContent: 'flex-start', textAlign: 'left', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }}>
-          <AsideIcon sx={{ fontSize: 18 }} />
-          <Typography variant="body2" fontWeight={600}>/btw</Typography>
-          <Typography variant="body2" sx={{ minWidth: 0 }}>Ask on the side. Nothing is interrupted or saved.</Typography>
+      {files.length > 0 && <Box sx={{ px: 0.5, pt: 0.5, pb: 1 }}><Attachments items={files} size={72} onRemove={(i) => update((d) => ({ files: d.files.filter((_, j) => j !== i) }))} /></Box>}
+      {shown.map(({ name, hint }) => {
+        const Icon = COMMAND_ICONS[name];
+        return (
+        <ButtonBase key={name} onClick={() => complete(name)} disabled={!completing} sx={{ width: '100%', gap: 1.25, px: 1.25, py: 0.75, mb: 0.5, borderRadius: '14px', justifyContent: 'flex-start', textAlign: 'left', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }}>
+          <Icon sx={{ fontSize: 18 }} />
+          <Typography variant="body2" fontWeight={600}>/{name}</Typography>
+          <Typography variant="body2" sx={{ minWidth: 0 }}>{hint}</Typography>
         </ButtonBase>
-      )}
+        );
+      })}
       <InputBase
         inputRef={field}
         autoFocus={window.matchMedia('(hover: hover)').matches}
@@ -93,7 +114,7 @@ export function Composer({ busy, options, onSend, onStop, onAside, onError }: Pr
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach([...e.clipboardData.files]); } }}
         inputProps={{ 'aria-label': 'Message' }}
         onKeyDown={(e) => {
-          if (e.key === 'Tab' && !e.shiftKey && completing) { e.preventDefault(); complete(); return; }
+          if (e.key === 'Tab' && !e.shiftKey && completing) { e.preventDefault(); complete(suggested[0].name); return; }
           if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
           if (e.shiftKey && e.altKey) {
             e.preventDefault();
@@ -112,7 +133,7 @@ export function Composer({ busy, options, onSend, onStop, onAside, onError }: Pr
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         {options}
         <Box sx={{ flex: 1 }} />
-        {busy && canSend && !aside && (
+        {busy && canSend && !command && (
           <Tooltip title="Stop the current run and send this now (Shift+Alt+Enter)">
             <Button size="small" color="error" onClick={() => submit('interrupt')}>Interrupt</Button>
           </Tooltip>
@@ -123,10 +144,10 @@ export function Composer({ busy, options, onSend, onStop, onAside, onError }: Pr
           </Tooltip>
         )}
         {(!busy || canSend) && (
-          <Tooltip title={aside ? 'Ask on the side (Enter)' : busy ? 'Queue (Enter)' : 'Send (Enter)'}>
+          <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue (Enter)' : 'Send (Enter)'}>
             <span>
               <IconButton
-                aria-label={aside ? 'Ask on the side' : busy ? 'Queue message' : 'Send message'}
+                aria-label={sendLabel ? sendLabel : busy ? 'Queue message' : 'Send message'}
                 disabled={!canSend}
                 onClick={() => submit('queue')}
                 sx={{ ml: 0.5, width: 56, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&:hover svg': { transform: 'translateY(-2px)' }, '& svg': { transition: `transform ${motion.fast}` }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}

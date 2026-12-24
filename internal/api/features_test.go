@@ -114,6 +114,31 @@ func TestFeatureEndpoints(t *testing.T) {
 		t.Fatalf("svg type = %s", got)
 	}
 	do("GET", "/api/sessions/"+sess+"/file?path=../../../etc/hostname", "", 403)
+
+	// An image is found without its folder; a missing file is not called forbidden.
+	_ = os.Mkdir(filepath.Join(project, "out"), 0o755)
+	_ = os.WriteFile(filepath.Join(project, "out", "hero.png"), buf.Bytes(), 0o644)
+	if got := do("GET", "/api/sessions/"+sess+"/file?path=hero.png", "", 200); got != buf.String() {
+		t.Fatal("the image in a subfolder was not found")
+	}
+	if raw := do("GET", "/api/sessions/"+sess+"/file?path=gone.png", "", 404); !strings.Contains(raw, "no file gone.png") {
+		t.Fatalf("missing file = %s", raw)
+	}
+
+	// Pinned sessions come first, and pinning is not activity.
+	was, _ := st.GetSession(ctx, sid[0].ID)
+	_, _ = st.CreateSession(ctx, store.NewSession{Title: "newer"})
+	do("PATCH", "/api/sessions/"+sess, `{"pinned":true}`, 200)
+	if list, _ := st.ListSessions(ctx, 1); list[0].ID != was.ID || list[0].PinnedAt == nil || !list[0].UpdatedAt.Equal(was.UpdatedAt) {
+		t.Fatalf("pinned list = %+v", list)
+	}
+	if raw := do("PATCH", "/api/sessions/"+sess, `{"pinned":false}`, 200); strings.Contains(raw, "pinned_at") {
+		t.Fatalf("unpinned = %s", raw)
+	}
+	if raw := do("GET", "/api/sessions", "", 200); !strings.Contains(raw, `"approvals":[]`) {
+		t.Fatalf("sessions = %s", raw)
+	}
+	do("GET", "/api/logs", "", 200)
 	do("POST", "/api/sessions/"+sess+"/changes/1/undo", "", 200)
 	do("POST", "/api/sessions/"+sess+"/changes/1/undo", "", 404)
 	if raw, _ := os.ReadFile(path); string(raw) != "old" {

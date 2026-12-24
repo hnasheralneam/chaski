@@ -16,6 +16,17 @@ export interface RequestHeader {
 
 export type ApprovalMode = 'ask' | 'full';
 
+/** What a session works toward on its own, one round after another. */
+export interface Goal {
+  id: string;
+  objective: string;
+  status: 'active' | 'paused' | 'blocked' | 'done';
+  rounds: number;
+  max_rounds: number;
+  /** Why it is paused or blocked. */
+  note?: string;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -36,6 +47,9 @@ export interface Session {
   archived_at?: string;
   /** Set the last time the session was opened; events after it are unread. */
   seen_at?: string;
+  /** Set while the session is kept at the top of the list. */
+  pinned_at?: string;
+  goal?: Goal;
   created_at: string;
   updated_at: string;
 }
@@ -89,6 +103,16 @@ export interface Approval {
   subject: string;
   reason: string;
   created_at: string;
+}
+
+/** An approval as the session list reports it, with the title of its session. */
+export interface PendingApproval extends Approval { title: string }
+
+export interface ServerProblem {
+  time: string;
+  message: string;
+  /** How often it was logged in a row. */
+  count: number;
 }
 
 export interface Job {
@@ -190,6 +214,35 @@ export interface McpStatus {
   tools: string[];
 }
 
+export interface PluginSummary {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  nav: string;
+  has_ui: boolean;
+  has_skill: boolean;
+  enabled: boolean;
+  tools: string[];
+  actions: string[];
+  env: string[];
+  missing_env: string[];
+  /** The plugin works, but not all of it. */
+  warning?: string;
+  error?: string;
+}
+
+export interface PluginUI {
+  id: string;
+  name: string;
+  html: string;
+}
+
+export interface PluginCallResult {
+  text: string;
+  json?: unknown;
+}
+
 export interface TokenStats {
   total_tokens: number;
   surface_tokens: number;
@@ -211,6 +264,8 @@ export interface SessionDetail {
   children: Session[] | null;
   jobs: Job[] | null;
   approvals: Approval[] | null;
+  /** The session still uses an older prompt or tool set than a new one would. */
+  header_outdated: boolean;
 }
 
 export interface SearchHit {

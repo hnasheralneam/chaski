@@ -3,13 +3,15 @@ import { Box, Button, ButtonBase, Chip, Collapse, InputBase, Stack, Typography }
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import { api } from '../api';
 import { m3Tokens, mono, motion, segmented } from '../theme/m3';
-import type { Session, ToolSpec } from '../types';
+import type { PluginSummary, ToolSpec } from '../types';
 import { McpServers } from './McpServers';
 import { Page } from './Page';
+import { PluginsSection } from './PluginsSection';
 
 interface Props {
-  session: Session | null;
-  onReloadTools: (s: Session) => void;
+  plugins: PluginSummary[];
+  onPluginsChange: (plugins: PluginSummary[]) => void;
+  onOpenPlugin: (id: string) => void;
   onError: (e: unknown) => void;
 }
 
@@ -36,7 +38,7 @@ function ToolRow({ tool }: { tool: ToolSpec }) {
   );
 }
 
-export function ConfigView({ session, onReloadTools, onError }: Props) {
+export function ConfigView({ plugins, onPluginsChange, onOpenPlugin, onError }: Props) {
   const [saved, setSaved] = useState('');
   const [prompt, setPrompt] = useState('');
   const [tools, setTools] = useState<ToolSpec[]>([]);
@@ -67,17 +69,8 @@ export function ConfigView({ session, onReloadTools, onError }: Props) {
     }
   };
 
-  const outdated = Boolean(session && hash && session.request_header && session.request_header.header_hash !== hash);
-
   return (
     <Page title="Prompt and tools">
-      {outdated && session && (
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 2, px: 2, py: 1.25, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
-          <Typography variant="body2" sx={{ flex: 1 }}>“{session.title}” still uses an older prompt or tool set.</Typography>
-          <Button size="small" color="inherit" onClick={() => onReloadTools(session)}>Reload it</Button>
-        </Stack>
-      )}
-
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1, minHeight: 36 }}>
         <Typography variant="subtitle2">System prompt</Typography>
         <Typography variant="caption" sx={{ flex: 1, color: tokens > PROMPT_BUDGET ? 'error.main' : 'text.secondary' }}>
@@ -88,7 +81,7 @@ export function ConfigView({ session, onReloadTools, onError }: Props) {
       </Stack>
       <InputBase fullWidth multiline minRows={8} value={prompt} onChange={(e) => setPrompt(e.target.value)} inputProps={{ 'aria-label': 'System prompt' }} sx={{ p: 2.5, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, fontFamily: mono, fontSize: 13, lineHeight: 1.6 }} />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        New sessions pick this up. Existing sessions keep the version they started with until reloaded.
+        New sessions pick this up. Existing sessions keep the version they started with until reloaded, and say so when opened.
       </Typography>
 
       <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ mt: 4, mb: 1 }}>
@@ -98,6 +91,12 @@ export function ConfigView({ session, onReloadTools, onError }: Props) {
       <Box sx={segmented}>
         {tools.map((t) => <ToolRow key={t.name} tool={t} />)}
       </Box>
+      <PluginsSection
+        plugins={plugins}
+        onUpdated={(next) => { onPluginsChange(next); refreshTools(); }}
+        onOpen={onOpenPlugin}
+        onError={onError}
+      />
       <McpServers onChanged={refreshTools} onError={onError} />
     </Page>
   );

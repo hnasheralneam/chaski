@@ -1,0 +1,66 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+func TestPatchSettings(t *testing.T) {
+	cfg, path := loadLive(t)
+	notified := 0
+	cfg.OnSettings = func() { notified++; cfg.Settings() }
+	old, next, err := cfg.PatchSettings(json.RawMessage(`{"max_steps":7,"models":{"main":{"text_only":true},"fast":null,"code":{"model":"coder"}},"approvals":[{"action":"deny","tool":"execute"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(old.Models) != 2 || old.Models["main"].TextOnly || old.MaxSteps == 7 {
+		t.Errorf("old settings were modified: %+v", old)
+	}
+	if notified != 1 {
+		t.Errorf("notified %d times", notified)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Settings{next, cfg.Settings(), reloaded.Settings()} {
+		if s.MaxSteps != 7 || len(s.Models) != 2 || s.Models["main"] != (ModelSetting{"big", 32000, true}) || s.Models["code"].Model != "coder" {
+			t.Errorf("settings: %+v", s)
+		}
+		// Nothing of the default rule that was first in the list may leak into the new one.
+		if len(s.Approvals) != 1 || s.Approvals[0] != (ApprovalRule{Action: ActionDeny, Tool: "execute"}) {
+			t.Errorf("approvals: %+v", s.Approvals)
+		}
+	}
+
+	for _, bad := range []string{`{"max_step":7}`, `{"max_steps":0}`, `{"models":{"main":null}}`, `{"models":{"x":{"modle":"y"}}}`, `[]`, `null`, `"{}"`} {
+		if _, _, err := cfg.PatchSettings(json.RawMessage(bad)); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	if _, _, err := cfg.PatchSettings(json.RawMessage(`{"approvals":null}`)); err != nil || len(cfg.Settings().Approvals) != 1 {
+		t.Errorf("null must not clear the approval rules: %v", err)
+	}
+}
+
+func TestSettingsApproval(t *testing.T) {
+	c := &Config{}
+	spec := ToolSpec{Name: SettingsTool, Handler: "builtin"}
+	check := func(args string) (string, string) { return c.CheckApproval(spec, json.RawMessage(args)) }
+	if got, _ := check(`{"action":"get"}`); got != ActionAllow {
+		t.Errorf("get: %s", got)
+	}
+	got, general := check(`{"action":"update","set":{"max_steps":7}}`)
+	if got != ActionAsk {
+		t.Errorf("update: %s", got)
+	}
+	for _, args := range []string{`{"action":"update","set":{"approvals":[]}}`, `{"action":"update","set":{"Approvals":[]}}`} {
+		if got, reason := check(args); got != ActionAsk || reason == general {
+			t.Errorf("%s: %s, %q", args, got, reason)
+		}
+	}
+	if got, _ := check(`{"action":"get","command":"ls"}`); got != ActionAsk {
+		t.Errorf("a malformed call must not pass as a read: %s", got)
+	}
+}

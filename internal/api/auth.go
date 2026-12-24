@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -37,7 +38,7 @@ func (s *Server) isAuthorized(r *http.Request) bool {
 		}
 	}
 	if c, err := r.Cookie(authCookieName); err == nil {
-		if subtle.ConstantTimeCompare([]byte(c.Value), []byte(expected)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(c.Value), []byte(url.QueryEscape(expected))) == 1 {
 			return true
 		}
 	}
@@ -66,7 +67,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     authCookieName,
-		Value:    body.Token,
+		Value:    url.QueryEscape(body.Token), // cookies cannot hold every character a token may have
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,

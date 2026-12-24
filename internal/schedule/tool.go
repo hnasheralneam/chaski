@@ -83,9 +83,6 @@ func (s *Service) apply(ctx context.Context, sc *store.Schedule, a toolArgs, cur
 	if a.Prompt != "" {
 		sc.Prompt = a.Prompt
 	}
-	if a.Enabled != nil {
-		sc.Enabled = *a.Enabled
-	}
 	if a.NewSession != nil {
 		sc.SessionID = &current
 		if *a.NewSession {
@@ -105,6 +102,12 @@ func (s *Service) apply(ctx context.Context, sc *store.Schedule, a toolArgs, cur
 			return err
 		}
 		at, sc.Cron = &t, ""
+	}
+	switch {
+	case a.Enabled != nil:
+		sc.Enabled = *a.Enabled
+	case at != nil && sc.NextRun == nil:
+		sc.Enabled = true // a finished task was given a new time
 	}
 	defer s.changed()
 	return s.Save(ctx, sc, at)
@@ -127,7 +130,7 @@ func describe(sc store.Schedule) string {
 	switch {
 	case sc.Enabled && sc.NextRun != nil:
 		when = "next run " + sc.NextRun.Local().Format(timeLayout)
-	case sc.Cron != "":
+	case sc.Cron != "" || sc.NextRun != nil:
 		when = "paused"
 	}
 	if sc.Cron != "" {

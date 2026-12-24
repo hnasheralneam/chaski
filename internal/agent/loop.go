@@ -29,6 +29,10 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 		a.record(store.EventInput{Kind: store.KindCompactionEnd, Source: "system", Payload: map[string]any{"recovered": true}})
 	}
 
+	a.turnGoal = ""
+	if sess.Goal != nil {
+		a.turnGoal = sess.Goal.ID
+	}
 	a.repeats.reset()
 	if msg.resume {
 		if !resumable(events) {
@@ -85,17 +89,25 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		return TurnResult{Status: TurnStopped, Answer: cmp.Or(partial, answer)}
 	}
 
-	_, model, err := a.mgr.cfg.ResolveModel(sess.ModelAlias)
+	_, model, err := a.mgr.cfg.SessionModel(sess.ModelAlias)
 	if err != nil {
 		return fail("model_missing", "This session's model is not set up. Continue with another one.", err)
 	}
+	fallbacks := a.mgr.cfg.FallbackModels(model.Model)
 	maxSteps := a.mgr.cfg.Settings().MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = 100
 	}
 
-	overflowRetried := false
-	for step := 0; step < maxSteps; step++ {
+	overflowRetried, correcting := false, false
+	limit, stretch := maxSteps, planStretch{plan: a.plan()}
+	for step := 0; ; step++ {
+		if step >= limit {
+			if !a.continuePlan(&stretch, step) {
+				break
+			}
+			limit += maxSteps
+		}
 		if ctx.Err() != nil {
 			return stopped("")
 		}
@@ -117,10 +129,15 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 			Messages:     surface.Messages,
 			Effort:       sess.Effort,
 			TextOnly:     model.TextOnly,
+			HasFallback:  len(fallbacks) > 0,
 		}, func(d llm.StreamDelta) {
 			if d.Retry != nil {
 				code, message := llm.Explain(d.Retry)
 				a.mgr.Broadcast(StreamEvent{Type: "stream_retry", SessionID: a.sessionID.String(), Status: code, Data: message})
+				return
+			}
+			if d.ToolName != "" {
+				a.mgr.Broadcast(StreamEvent{Type: "tool_delta", SessionID: a.sessionID.String(), ToolName: d.ToolName, Data: d.ToolBytes})
 				return
 			}
 			if d.ReasoningDelta != "" {
@@ -140,8 +157,19 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 					continue
 				}
 			}
+			if partial.Len() == 0 {
+				if next, rest, ok := a.fallBack(model, fallbacks, err); ok {
+					model, fallbacks = next, rest
+					step-- // the failed call was not a step
+					continue
+				}
+			}
 			if partial.Len() > 0 {
 				a.appendInterrupted(partial.String(), "error")
+			}
+			if correcting { // the answer itself is complete
+				a.appendNotice("The images could not be corrected.")
+				return TurnResult{Status: TurnOK, Answer: answer}
 			}
 			code, message := llm.Explain(err)
 			return fail(code, message, err)
@@ -149,6 +177,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		overflowRetried = false
 
 		repairArguments(resp.ToolCalls)
+		a.mgr.Broadcast(StreamEvent{Type: "assistant_end", SessionID: a.sessionID.String()})
 		if !a.recordAnswer(sess, model.Model, resp) {
 			return TurnResult{Status: TurnFailed, Answer: answer, Problem: "The answer could not be saved."}
 		}
@@ -156,8 +185,14 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		if len(resp.ToolCalls) == 0 {
 			if resp.Truncated {
 				a.appendProblem("truncated", "The answer was cut off at the model's output limit.", nil)
-			} else if resp.Content == "" {
+			} else if resp.Content == "" && !correcting {
 				return fail("empty", "The model returned an empty answer.", nil)
+			}
+			if sess.ParentID == nil && !correcting && step+1 < limit {
+				if broken := a.brokenImages(sess.WorkspacePath, resp.Content); broken != "" && a.askForImages(broken) {
+					correcting = true
+					continue
+				}
 			}
 			return TurnResult{Status: TurnOK, Answer: answer}
 		}
@@ -165,8 +200,8 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 			return stopped("")
 		}
 	}
-	problem := fmt.Sprintf("Paused after %d steps without a final answer.", maxSteps)
-	a.appendProblem("paused", problem, nil)
+	problem := fmt.Sprintf("Paused after %d steps without a final answer.", limit)
+	a.appendPaused(problem)
 	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem}
 }
 

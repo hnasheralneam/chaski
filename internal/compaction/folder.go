@@ -23,7 +23,7 @@ func New(cfg *config.Config, st *store.Store, client *llm.Client) *Service {
 }
 
 func (s *Service) MaybeCompact(ctx context.Context, sess *store.Session) (bool, error) {
-	_, modelCfg, err := s.cfg.ResolveModel(sess.ModelAlias)
+	_, modelCfg, err := s.cfg.SessionModel(sess.ModelAlias)
 	if err != nil {
 		return false, err
 	}
@@ -75,7 +75,7 @@ func (s *Service) compact(ctx context.Context, sess *store.Session, tokenLimit i
 		return pruned > 0, nil
 	}
 
-	_, modelCfg, err := s.cfg.ResolveModel(sess.ModelAlias)
+	_, modelCfg, err := s.cfg.SessionModel(sess.ModelAlias)
 	if err != nil {
 		return false, err
 	}

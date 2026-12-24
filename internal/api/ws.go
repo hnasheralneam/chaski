@@ -133,6 +133,10 @@ func (s *Server) startEventFanout(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case ev := <-streamCh:
+				if ev.Type == "session_status" && ev.Status == "idle" && s.plugins != nil {
+					// The turn may have written a plugin. A change is announced by the manager.
+					_ = s.plugins.Reload()
+				}
 				s.ws.Broadcast(ev)
 			}
 		}

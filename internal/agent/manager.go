@@ -80,7 +80,9 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 	}
 	reg.Register("subagent", tools.Typed(m.RunSubagent))
 	reg.Register("pi_agent", tools.Typed(m.RunPiAgent))
+	reg.Register(goalTool, tools.Typed(m.runGoalTool))
 	reg.Jobs.OnChange = m.jobChanged
+	cfg.OnSettings = func() { m.Broadcast(StreamEvent{Type: "settings_updated"}) }
 	return m
 }
 
@@ -98,12 +100,18 @@ func (m *Manager) jobChanged(sessionID uuid.UUID, ended *tools.Job) {
 	}
 	msg := newMessage(m.cfg.Redact(jobReport(ended.ID, ended.Command, ended.Status(), ended.Tail(2000))), SourceJob, nil)
 	msg.jobID = ended.ID
-	m.Actor(sessionID).enqueue(msg)
+	m.wake(sessionID, msg)
 }
 
-// wake continues a session with a message no person sent.
-func (m *Manager) wake(sessionID uuid.UUID, text, source string) {
-	m.Actor(sessionID).enqueue(newMessage(text, source, nil))
+// wake continues a session with a message no person sent. Only a session that ran before can get one, so a missing
+// actor means the session was deleted.
+func (m *Manager) wake(sessionID uuid.UUID, msg QueuedMessage) {
+	m.mu.Lock()
+	a, ok := m.actors[sessionID]
+	m.mu.Unlock()
+	if ok {
+		a.enqueue(msg)
+	}
 }
 
 func (m *Manager) SetCompactor(c Compactor) {
@@ -167,18 +175,25 @@ func (m *Manager) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := m.store.AppendEvent(ctx, id, store.EventInput{
-			Kind:    store.KindRunInterrupted,
-			Source:  "system",
-			Payload: map[string]any{"partial_content": "", "reason": "restart"},
-		}); err != nil {
+		sess, err := m.store.GetSession(ctx, id)
+		if err != nil {
 			return err
+		}
+		// Compacting is not a turn, so there is nothing to continue.
+		if sess.Status != "compacting" {
+			if _, err := m.store.AppendEvent(ctx, id, store.EventInput{
+				Kind:    store.KindRunInterrupted,
+				Source:  "system",
+				Payload: map[string]any{"partial_content": "", "reason": "restart"},
+			}); err != nil {
+				return err
+			}
 		}
 		if err := m.store.UpdateSessionStatus(ctx, id, "idle"); err != nil {
 			return err
 		}
 	}
-	return nil
+	return m.store.PauseActiveGoals(ctx, "The server restarted.")
 }
 
 // Shutdown interrupts every active turn and waits for each to record where it stopped.
@@ -251,12 +266,6 @@ func (m *Manager) Stop(sessionID uuid.UUID) {
 
 // Delete ends everything a session has running: its turn, subagents, jobs, and browser.
 func (m *Manager) Delete(sessionID uuid.UUID) {
-	children, _ := m.store.ChildSessions(context.Background(), sessionID)
-	for _, c := range children {
-		m.Delete(c.ID)
-	}
-	m.tools.Jobs.KillSession(sessionID)
-	m.tools.CloseBrowser(sessionID)
 	m.mu.Lock()
 	a, ok := m.actors[sessionID]
 	if ok {
@@ -266,6 +275,14 @@ func (m *Manager) Delete(sessionID uuid.UUID) {
 	if ok {
 		a.Shutdown()
 	}
+	// The turn is over, so nothing below can start again.
+	children, _ := m.store.ChildSessions(context.Background(), sessionID)
+	for _, c := range children {
+		m.Delete(c.ID)
+	}
+	m.tools.Jobs.KillSession(sessionID)
+	m.tools.CloseBrowser(sessionID)
+	m.revokeGrants(sessionID)
 }
 
 func (m *Manager) Compact(ctx context.Context, sessionID uuid.UUID) error {

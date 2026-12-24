@@ -9,6 +9,8 @@ export interface Ending {
   detail?: string;
   /** Something went wrong, rather than the run being stopped or paused. */
   failed: boolean;
+  /** Plan items the turn left unfinished when it reached the step limit. */
+  planLeft?: number;
 }
 
 /** A queued message the server could not send before it stopped. */
@@ -26,14 +28,15 @@ export function noticeText(message: string): string {
 }
 
 function noticeEnding(ev: SessionEvent): Ending | undefined {
-  const { message = '', problem, detail } = ev.payload;
+  const { message = '', problem, detail, plan_left: planLeft } = ev.payload;
   const legacy = /^(LLM|Model) error: /.test(message);
   const paused = problem === 'paused' || /^Paused after \d+ steps/.test(message);
   if (!problem && !legacy && !paused) return undefined;
   return {
     seq: ev.seq,
     title: noticeText(message),
-    hint: KEPT,
+    hint: planLeft ? `${planLeft} plan ${planLeft === 1 ? 'item is' : 'items are'} left. ${KEPT}` : KEPT,
+    planLeft,
     detail: detail ?? (legacy ? message : undefined),
     failed: !paused && problem !== 'truncated',
   };

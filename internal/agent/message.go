@@ -17,6 +17,7 @@ const (
 	SourceSchedule = "schedule"
 	SourceJob      = "job"
 	SourceSubagent = "subagent"
+	SourceGoal     = "goal"  // a round of the session's goal
 	SourceAgent    = "agent" // a task given to a subagent by its parent
 )
 
@@ -26,6 +27,8 @@ type QueuedMessage struct {
 	Source      string             `json:"source"`
 	Attachments []store.Attachment `json:"attachments,omitempty"`
 
+	// note follows Text for the model only.
+	note string
 	// resume continues the last turn instead of starting one; Text is empty.
 	resume bool
 	// jobID names the background job this message reports.
@@ -78,7 +81,7 @@ func (m *Manager) Run(ctx context.Context, sessionID uuid.UUID, text, source str
 		return r
 	case <-ctx.Done():
 		if !a.CancelQueued(msg.ID) {
-			a.Stop()
+			a.stop(msg.ID)
 		}
 		return <-msg.done
 	}

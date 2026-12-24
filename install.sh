@@ -74,7 +74,7 @@ fi
 chmod +x "$TMP_BIN"
 
 if [ ! -d "$INSTALL_DIR" ]; then
-  mkdir -p "$INSTALL_DIR"
+  mkdir -p "$INSTALL_DIR" 2>/dev/null || { command -v sudo >/dev/null 2>&1 && sudo mkdir -p "$INSTALL_DIR"; } || true
 fi
 
 if [ -w "$INSTALL_DIR" ]; then
@@ -82,11 +82,12 @@ if [ -w "$INSTALL_DIR" ]; then
 elif command -v sudo >/dev/null 2>&1; then
   sudo mv "$TMP_BIN" "${INSTALL_DIR}/chaski"
 else
+  WANTED_DIR="$INSTALL_DIR"
   FALLBACK_DIR="${HOME}/.local/bin"
   mkdir -p "$FALLBACK_DIR"
   mv "$TMP_BIN" "${FALLBACK_DIR}/chaski"
   INSTALL_DIR="$FALLBACK_DIR"
-  echo "note: ${INSTALL_DIR} was used because /usr/local/bin is not writable and sudo is unavailable."
+  echo "note: ${INSTALL_DIR} was used because ${WANTED_DIR} is not writable and sudo is unavailable."
 fi
 
 echo "Installed chaski to ${INSTALL_DIR}/chaski"

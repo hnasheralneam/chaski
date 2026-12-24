@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Button, IconButton, InputBase, List, ListItemButton, ListItemText, Stack, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import BackIcon from '@mui/icons-material/ArrowBack';
@@ -38,7 +38,9 @@ export function WikiView({ isMobile, onError }: Props) {
 
   useEffect(() => { loadList(); }, [loadList]);
 
+  const opening = useRef('');
   const open = async (target: string) => {
+    opening.current = target;
     if (!target) {
       setSlug('');
       setDraft(null);
@@ -46,6 +48,7 @@ export function WikiView({ isMobile, onError }: Props) {
     }
     try {
       const r = await api.wikiRead(target);
+      if (opening.current !== target) return; // another page was picked meanwhile
       setSlug(target);
       setSaved(r.content);
       setDraft(null);
@@ -67,6 +70,7 @@ export function WikiView({ isMobile, onError }: Props) {
       return;
     }
     // The page is written on first save, so abandoning it leaves nothing behind.
+    opening.current = next;
     setSlug(next);
     setSaved('');
     setDraft(`# ${newName.trim()}\n\n`);
@@ -77,7 +81,7 @@ export function WikiView({ isMobile, onError }: Props) {
     try {
       await api.wikiWrite(slug, draft);
       setSaved(draft);
-      setDraft(null);
+      setDraft((now) => (now === draft ? null : now)); // keep what was typed meanwhile
       loadList();
     } catch (e) {
       onError(e);

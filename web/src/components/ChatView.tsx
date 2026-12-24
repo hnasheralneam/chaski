@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Fab, Stack, Typography } from '@mui/material';
 import DownIcon from '@mui/icons-material/ArrowDownward';
-import type { Streaming } from '../hooks/useSessions';
+import type { Live } from '../hooks/useSessions';
+import { useFeed, type Feed } from '../lib/feed';
 import { duration } from '../lib/format';
-import { buildTurns } from '../lib/turns';
+import { buildTurns, type Turn } from '../lib/turns';
+import { waitingLabel } from '../lib/waiting';
 import { m3Tokens } from '../theme/m3';
 import type { SessionDetail, SessionEvent } from '../types';
 import { MarkdownSession } from './MarkdownImage';
@@ -11,24 +13,29 @@ import { QuestionRail } from './QuestionRail';
 import { Loader } from './Shapes';
 import { shimmer } from './ThinkingRow';
 import { TurnView, type ChatActions } from './TurnView';
+import { UserMessage } from './UserMessage';
 
 interface Props {
   detail: SessionDetail;
   /** The session's events without those a rewind took back. */
   events: SessionEvent[];
-  streaming: Streaming;
-  liveOutput: Record<string, string>;
+  live: Feed<Live>;
   focusSeq?: number;
   showThinking: boolean;
   models: string[];
   modelLabels?: Record<string, string>;
   actions: ChatActions;
+  /** A message on its way to the server. */
+  pending?: SessionEvent;
 }
+
+/** How many turns are drawn at a time. */
+const PAGE = 30;
 
 const NO_OUTPUT: Record<string, string> = {};
 
 /** Shows that the model is busy, with a clock once it takes a while. */
-function Working({ label, since }: { label: string; since: string }) {
+function Working({ label, since }: { label: (waitedMs: number) => string; since: string }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -38,30 +45,70 @@ function Working({ label, since }: { label: string; since: string }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1.25} role="status">
       <Loader size={24} />
-      <Typography variant="body2" sx={shimmer}>{label}</Typography>
+      <Typography variant="body2" sx={shimmer}>{label(ms)}</Typography>
       {ms >= 10_000 && <Typography aria-hidden variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{duration(Math.floor(ms / 1000) * 1000)}</Typography>}
     </Stack>
   );
 }
 
-export function ChatView({ detail, events, streaming, liveOutput, focusSeq, showThinking, models, modelLabels, actions }: Props) {
+export function ChatView({ detail, events, live, focusSeq, showThinking, models, modelLabels, actions, pending }: Props) {
+  const { streaming, output } = useFeed(live);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(!focusSeq);
   const [showJump, setShowJump] = useState(false);
   const [current, setCurrent] = useState<number>();
 
-  const turns = useMemo(() => buildTurns(events), [events]);
+  const built = useRef<Turn[]>([]);
+  const turns = useMemo(() => (built.current = buildTurns(events, built.current)), [events]);
+  // A long conversation opens at its end; earlier turns are drawn when the reader gets near them.
+  const [from, setFrom] = useState(() => {
+    const focused = focusSeq ? turns.findIndex((t) => t.key <= focusSeq && focusSeq <= t.endSeq) : -1;
+    const start = Math.max(0, Math.min(turns.length - PAGE, focused < 0 ? Infinity : focused - 5));
+    return turns[start]?.key ?? 0;
+  });
+  const found = turns.findIndex((t) => t.key >= from);
+  const first = found < 0 ? Math.max(0, turns.length - PAGE) : found;
+  const anchor = useRef<{ key: number; top: number } | undefined>(undefined);
+  const goal = useRef<number | undefined>(undefined);
   const questions = useMemo(() => turns.filter((t) => t.user?.source === 'web' || t.user?.source === 'discord'), [turns]);
   const running = detail.session.status === 'running' || detail.session.status === 'waiting';
   const lastTurn = turns[turns.length - 1];
   const hasOpenStep = lastTurn?.work.some((w) => w.type === 'tool' && !w.result);
-  const thinking = running && !streaming.text && !(showThinking && streaming.thinking) && !hasOpenStep;
+  const thinking = running && !hasOpenStep && (Boolean(streaming.writing) || (!streaming.text && !(showThinking && streaming.thinking)));
 
   const toBottom = () => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
+
+  // Sending a message brings the reader to it.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    pinned.current = true;
+    toBottom();
+  }, [pending]);
+
+  const firstRef = useRef(first);
+  firstRef.current = first;
+  const reveal = (index: number) => {
+    const top = scroller.current?.querySelector<HTMLElement>('[data-turn]');
+    if (top) anchor.current = { key: Number(top.dataset.turn), top: top.getBoundingClientRect().top };
+    setFrom(built.current[index].key);
+  };
+
+  // What the reader sees stays in place when turns appear above it.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (goal.current !== undefined) {
+      el.querySelector(`[data-turn="${goal.current}"]`)?.scrollIntoView({ block: 'start' });
+    } else if (anchor.current) {
+      const turn = el.querySelector(`[data-turn="${anchor.current.key}"]`);
+      if (turn) el.scrollTop += turn.getBoundingClientRect().top - anchor.current.top;
+    }
+    goal.current = anchor.current = undefined;
+  }, [from]);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
@@ -70,6 +117,7 @@ export function ChatView({ detail, events, streaming, liveOutput, focusSeq, show
     pinned.current = atBottom;
     setShowJump(!atBottom);
     // The turn being read is the last one to start in the upper third, or the last of all at the bottom.
+    if (el.scrollTop < 600 && firstRef.current > 0 && !anchor.current) reveal(Math.max(0, firstRef.current - PAGE));
     const line = el.getBoundingClientRect().top + el.clientHeight / 3;
     const shown = [...el.querySelectorAll<HTMLElement>('[data-turn]')];
     const turn = shown.filter((t) => atBottom || t.getBoundingClientRect().top <= line).at(-1) ?? shown[0];
@@ -77,6 +125,13 @@ export function ChatView({ detail, events, streaming, liveOutput, focusSeq, show
   }, []);
 
   const jumpTo = useCallback((key: number) => {
+    const index = built.current.findIndex((t) => t.key === key);
+    if (index >= 0 && index < firstRef.current) {
+      pinned.current = false;
+      goal.current = key;
+      setFrom(built.current[Math.max(0, index - 5)].key);
+      return;
+    }
     scroller.current?.querySelector(`[data-turn="${key}"]`)?.scrollIntoView({ block: 'start' });
     onScroll();
   }, [onScroll]);
@@ -106,7 +161,7 @@ export function ChatView({ detail, events, streaming, liveOutput, focusSeq, show
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
       <Box ref={scroller} onScroll={onScroll} sx={{ height: '100%', overflow: 'auto', scrollbarColor: `${m3Tokens.outline} transparent` }}>
         <Stack ref={content} spacing={4} sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2, pb: 4 }}>
-          <MarkdownSession value={detail.session.id}>{turns.map((t) => {
+          <MarkdownSession value={detail.session.id}>{turns.slice(first).map((t) => {
             const isLast = t === lastTurn;
             return (
               <TurnView
@@ -115,7 +170,7 @@ export function ChatView({ detail, events, streaming, liveOutput, focusSeq, show
                 last={isLast}
                 running={isLast && running}
                 streaming={isLast ? streaming : undefined}
-                liveOutput={isLast ? liveOutput : NO_OUTPUT}
+                liveOutput={isLast ? output : NO_OUTPUT}
                 workspace={detail.session.workspace_path}
                 focusSeq={focusSeq}
                 showThinking={showThinking}
@@ -125,8 +180,9 @@ export function ChatView({ detail, events, streaming, liveOutput, focusSeq, show
               />
             );
           })}</MarkdownSession>
+          {pending && <UserMessage event={pending} sending />}
           {(thinking || detail.session.status === 'compacting') && (
-            <Working label={detail.session.status === 'compacting' ? 'Summarizing earlier messages…' : streaming.retry ? `${streaming.retry} Trying again…` : 'Thinking…'} since={events[events.length - 1]?.created_at ?? detail.session.updated_at} />
+            <Working label={(waited) => (detail.session.status === 'compacting' ? 'Summarizing earlier messages…' : waitingLabel(streaming, waited, detail.token_stats.total_tokens))} since={events[events.length - 1]?.created_at ?? detail.session.updated_at} />
           )}
         </Stack>
       </Box>

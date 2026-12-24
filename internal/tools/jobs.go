@@ -163,11 +163,17 @@ func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, onOutput f
 		}
 	}}
 	cmd.Stdout, cmd.Stderr = job.output, job.output
+	// Held across the start, so KillAll never misses a command.
+	jm.mu.Lock()
+	if jm.closed {
+		jm.mu.Unlock()
+		return nil, errors.New("the server is shutting down")
+	}
 	if err := cmd.Start(); err != nil {
+		jm.mu.Unlock()
 		return nil, err
 	}
 	job.pid = cmd.Process.Pid
-	jm.mu.Lock()
 	jm.jobs[job.ID] = job
 	jm.mu.Unlock()
 

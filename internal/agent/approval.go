@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"chaski/internal/config"
@@ -131,6 +133,12 @@ func (m *Manager) grant(root uuid.UUID, tool, reason string) {
 	m.grants[grantKey(root, tool, reason)] = true
 }
 
+func (m *Manager) revokeGrants(root uuid.UUID) {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	maps.DeleteFunc(m.grants, func(key string, _ bool) bool { return strings.HasPrefix(key, root.String()) })
+}
+
 func (m *Manager) addApproval(req *Approval) {
 	m.approvalMu.Lock()
 	defer m.approvalMu.Unlock()
@@ -147,11 +155,20 @@ func (m *Manager) takeApproval(id uuid.UUID) *Approval {
 
 // Approvals lists what a session and its subagents are waiting for, oldest first.
 func (m *Manager) Approvals(sessionID uuid.UUID) []*Approval {
+	return m.approvalsWhere(func(req *Approval) bool { return req.SessionID == sessionID || req.RootID == sessionID })
+}
+
+// PendingApprovals lists what all sessions are waiting for, oldest first.
+func (m *Manager) PendingApprovals() []*Approval {
+	return m.approvalsWhere(func(*Approval) bool { return true })
+}
+
+func (m *Manager) approvalsWhere(match func(*Approval) bool) []*Approval {
 	m.approvalMu.Lock()
 	defer m.approvalMu.Unlock()
 	out := []*Approval{}
 	for _, req := range m.approvals {
-		if req.SessionID == sessionID || req.RootID == sessionID {
+		if match(req) {
 			out = append(out, req)
 		}
 	}

@@ -14,6 +14,13 @@ func (c *Config) Redact(text string) string {
 			text = strings.ReplaceAll(text, secret, "[redacted]")
 		}
 	}
+	if c.PluginSecrets != nil {
+		for _, secret := range c.PluginSecrets() {
+			if len(secret) >= 8 {
+				text = strings.ReplaceAll(text, secret, "[redacted]")
+			}
+		}
+	}
 	return text
 }
 

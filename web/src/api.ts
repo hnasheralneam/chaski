@@ -1,6 +1,6 @@
 import type { Picture } from './theme/appearance';
 import type { Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, RequestHeader, Schedule, ScheduleRun, SearchHit, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -28,8 +28,23 @@ export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'prompt' | 'cron' |
 
 export class UnauthorizedError extends Error {}
 
+/** A request the server answered with an error. */
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+/** Fetches, and says plainly when there is no connection. */
+async function reach(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (e) {
+    if (init.signal?.aborted) throw e;
+    throw new Error('Chaski cannot be reached. Check that it is running and that you are connected.');
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await reach(path, {
     credentials: 'same-origin',
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
@@ -37,7 +52,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401) throw new UnauthorizedError('unauthorized');
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || res.statusText);
+    throw new ApiError(res.status, err.error || res.statusText);
   }
   return res.json();
 }
@@ -46,14 +61,14 @@ export const api = {
   authStatus: () => req<{ required: boolean; authorized: boolean }>('/api/auth/status'),
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
   listSessions: (includeArchived = false) =>
-    req<{ sessions: Session[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
+    req<{ sessions: Session[]; approvals: PendingApproval[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
   createSession: (body: NewSession) => req<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(body) }),
   /** With `after` and `header`, returns only newer events and omits a header the client already has. */
   getSession: (id: string, after = 0, header = '') =>
     req<SessionDetail>(`/api/sessions/${id}${after ? `?after=${after}&header=${header}` : ''}`),
   getEventRequest: (id: string, seq: number) =>
     req<{ request: unknown; header_exact: boolean }>(`/api/sessions/${id}/events/${seq}/request`),
-  patchSession: (id: string, body: { title?: string; model_alias?: string; archived?: boolean; effort?: string; approval?: string }) =>
+  patchSession: (id: string, body: { title?: string; model_alias?: string; archived?: boolean; pinned?: boolean; effort?: string; approval?: string }) =>
     req<Session>(`/api/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteSession: (id: string) =>
     req<{ ok: boolean }>(`/api/sessions/${id}`, { method: 'DELETE' }),
@@ -65,7 +80,7 @@ export const api = {
     req(`/api/sessions/${id}/queue/${qid}`, { method: 'DELETE' }),
   /** Streams the answer to a side question that is not saved. */
   aside: async (id: string, question: string, signal: AbortSignal, onDelta: (text: string) => void) => {
-    const res = await fetch(`/api/sessions/${id}/btw`, { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
+    const res = await reach(`/api/sessions/${id}/btw`, { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
     if (res.status === 401) throw new UnauthorizedError('unauthorized');
     if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -89,6 +104,9 @@ export const api = {
   /** Sends the messages that stopping put on hold. */
   sendQueue: (id: string) => req(`/api/sessions/${id}/queue/send`, { method: 'POST' }),
   stopSession: (id: string) => req(`/api/sessions/${id}/stop`, { method: 'POST' }),
+  /** Runs what follows /goal: a new goal, or pause, resume, or clear. */
+  goal: (id: string, command: string, attachments: Attachment[] = []) =>
+    req(`/api/sessions/${id}/goal`, { method: 'POST', body: JSON.stringify({ command, attachments }) }),
   compactSession: (id: string) => req(`/api/sessions/${id}/compact`, { method: 'POST' }),
   reloadTools: (id: string) => req<RequestHeader>(`/api/sessions/${id}/reload-tools`, { method: 'POST' }),
   search: (q: string) => req<{ hits: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`),
@@ -126,10 +144,21 @@ export const api = {
   usage: (days: number) =>
     req<Usage>(`/api/usage?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
 
+  /** The server's recent problems, newest first, and where its log is. */
+  logs: () => req<{ problems: ServerProblem[]; path: string }>('/api/logs'),
+
   mcpServers: () => req<{ servers: McpStatus[] }>('/api/mcp'),
   saveMcp: (name: string, server: McpServer) =>
     req<{ servers: McpStatus[] }>(`/api/mcp/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(server) }),
   removeMcp: (name: string) => req<{ servers: McpStatus[] }>(`/api/mcp/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  /** Rescans the plugins folder. */
+  plugins: () => req<{ plugins: PluginSummary[] }>('/api/plugins'),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  pluginUI: (id: string) => req<PluginUI>(`/api/plugins/${encodeURIComponent(id)}/ui`),
+  callPlugin: (id: string, action: string, args: unknown = {}) =>
+    req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
 
   pushKey: () => req<{ key: string }>('/api/push/key'),
   pushSubscribe: (sub: { endpoint: string; p256dh: string; auth: string }) =>
@@ -177,10 +206,21 @@ export function connectWS(
       timer = window.setTimeout(open, 1500);
     };
   };
+  // After a change of network the old connection can look alive for minutes.
+  const reopen = () => {
+    clearTimeout(timer);
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onclose = null;
+      ws.close();
+    }
+    open();
+  };
+  window.addEventListener('online', reopen);
   open();
 
   return () => {
     closed = true;
+    window.removeEventListener('online', reopen);
     if (timer) clearTimeout(timer);
     ws?.close();
   };

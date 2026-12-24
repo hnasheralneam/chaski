@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, connectWS, UnauthorizedError } from '../api';
-import type { Session, SessionDetail, StreamEvent } from '../types';
+import { Feed } from '../lib/feed';
+import { ApiError, api, connectWS, UnauthorizedError } from '../api';
+import type { PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
 
 /** Runs fn at most once at a time; calls made meanwhile collapse into one trailing run. */
 function coalesce(fn: () => Promise<void>, delayMs: number): () => void {
@@ -30,9 +31,30 @@ export interface Streaming {
   thinking: string;
   /** Why the last attempt failed, while the server tries again. */
   retry?: string;
+  /** The tool call being written, and how much of it there is. */
+  writing?: { tool: string; bytes: number };
+}
+
+/** What arrives while the model or a tool works, before it is saved. */
+export interface Live {
+  streaming: Streaming;
+  /** Output of running tools, by call ID. */
+  output: Record<string, string>;
 }
 
 const NOTHING: Streaming = { text: '', thinking: '' };
+
+/** Why the open session is not on screen. */
+export interface LoadFailure {
+  /** There is no such session, so trying again is pointless. */
+  missing: boolean;
+  message: string;
+}
+
+const RETRY_MS = 3000;
+
+/** Streamed output is drawn at this pace, which looks fluent and leaves the page free. */
+const DRAW_MS = 80;
 
 const byRecent = (a: Session, b: Session) => b.updated_at.localeCompare(a.updated_at);
 
@@ -44,11 +66,14 @@ export function isUnread(s: Session): boolean {
 
 export function useSessions(ready: boolean, activeId: string | null, showArchived: boolean, onError: (e: unknown) => void) {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
-  const [streaming, setStreaming] = useState<Streaming>(NOTHING);
+  const [loadError, setLoadError] = useState<LoadFailure | null>(null);
+  const [live] = useState(() => new Feed<Live>({ streaming: NOTHING, output: {} }));
   const [schedulesVersion, setSchedulesVersion] = useState(0);
-  const [liveOutput, setLiveOutput] = useState<Record<string, string>>({});
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [pluginsVersion, setPluginsVersion] = useState(0);
   const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(activeId);
@@ -60,15 +85,31 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   const detailRef = useRef<SessionDetail | null>(null);
   detailRef.current = detail;
 
+  const retryRef = useRef<number | undefined>(undefined);
+
+  const drawRef = useRef<number | undefined>(undefined);
+  const outputRef = useRef<Record<string, string>>({});
+
+  const draw = () => {
+    clearTimeout(drawRef.current);
+    drawRef.current = undefined;
+    live.set({ streaming: streamRef.current, output: outputRef.current });
+  };
+
   const setStream = (next: Streaming) => {
     streamRef.current = next;
-    setStreaming(next);
+    draw();
+  };
+
+  const drawSoon = () => {
+    drawRef.current ??= window.setTimeout(draw, DRAW_MS);
   };
 
   const refreshSessions = useCallback(async () => {
     try {
       const r = await api.listSessions(archivedRef.current);
       setSessions((r.sessions || []).sort(byRecent));
+      setApprovals(r.approvals ?? []);
       setLoaded(true);
     } catch (e) {
       onError(e);
@@ -76,6 +117,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   }, [onError]);
 
   const refreshDetail = useCallback(async () => {
+    clearTimeout(retryRef.current);
     const id = activeRef.current;
     if (!id) return;
     const committed = commitRef.current;
@@ -83,6 +125,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
       const have = detailRef.current?.session.id === id ? detailRef.current : null;
       const next = await api.getSession(id, have?.events[have.events.length - 1]?.seq, have?.session.request_header?.header_hash);
       if (activeRef.current !== id) return;
+      setLoadError(null);
       next.events = next.events || [];
       // Events are immutable, so keep existing objects and let memoized rows skip rendering.
       setDetail((prev) => {
@@ -99,14 +142,24 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
       // Drop only the streamed prefix that is now persisted; newer deltas belong to the next step.
       if (committed) {
         const now = streamRef.current;
-        setStream({ retry: now.retry, text: now.text.slice(committed.text.length), thinking: now.thinking.slice(committed.thinking.length) });
+        setStream({ retry: now.retry, writing: now.writing === committed.writing ? undefined : now.writing, text: now.text.slice(committed.text.length), thinking: now.thinking.slice(committed.thinking.length) });
         const later = commitRef.current;
         commitRef.current = later === committed || !later ? null : { text: later.text.slice(committed.text.length), thinking: later.thinking.slice(committed.thinking.length) };
       }
     } catch (e) {
       if (activeRef.current !== id) return;
-      if (!(e instanceof UnauthorizedError)) setDetail(null);
-      onError(e);
+      if (e instanceof UnauthorizedError) {
+        onError(e);
+        return;
+      }
+      const missing = e instanceof ApiError && (e.status === 404 || e.status === 400);
+      if (missing) setDetail(null);
+      // A loaded conversation stays readable through a passing failure.
+      setLoadError({ missing, message: e instanceof ApiError ? e.message : 'Chaski cannot be reached' });
+      if (!missing) {
+        clearTimeout(retryRef.current);
+        retryRef.current = window.setTimeout(refreshDetail, RETRY_MS);
+      }
     }
   }, [onError]);
 
@@ -115,11 +168,17 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   }, [ready, showArchived, refreshSessions]);
 
   useEffect(() => {
+    outputRef.current = {};
     setStream(NOTHING);
     commitRef.current = null;
-    setLiveOutput({});
     setDetail(null);
+    setLoadError(null);
     if (ready && activeId) refreshDetail();
+    return () => {
+      clearTimeout(retryRef.current);
+      clearTimeout(drawRef.current);
+      drawRef.current = undefined;
+    };
   }, [ready, activeId, refreshDetail]);
 
   useEffect(() => {
@@ -131,16 +190,28 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
       const active = ev.session_id === activeRef.current;
       switch (ev.type) {
         case 'assistant_delta':
-          if (active) setStream({ ...streamRef.current, retry: undefined, text: streamRef.current.text + (ev.delta || '') });
+          if (!active) return;
+          streamRef.current = { ...streamRef.current, retry: undefined, text: streamRef.current.text + (ev.delta || '') };
+          drawSoon();
           return;
         case 'reasoning_delta':
-          if (active) setStream({ ...streamRef.current, retry: undefined, thinking: streamRef.current.thinking + (ev.delta || '') });
+          if (!active) return;
+          streamRef.current = { ...streamRef.current, retry: undefined, thinking: streamRef.current.thinking + (ev.delta || '') };
+          drawSoon();
+          return;
+        case 'tool_delta':
+          if (!active) return;
+          streamRef.current = { ...streamRef.current, retry: undefined, writing: { tool: ev.tool_name ?? '', bytes: Number(ev.data) || 0 } };
+          drawSoon();
           return;
         case 'stream_retry':
           // The failed attempt's output is void; only what is already being saved stays.
           if (active) setStream({ ...(commitRef.current ?? NOTHING), retry: String(ev.data || '') });
           return;
         case 'approval':
+          queueList();
+          if (active) queueDetail();
+          return;
         case 'children_updated':
         case 'jobs_updated':
           if (active) queueDetail();
@@ -148,9 +219,17 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         case 'schedules_updated':
           setSchedulesVersion((v) => v + 1);
           return;
+        case 'settings_updated':
+          setSettingsVersion((v) => v + 1);
+          return;
+        case 'plugins_updated':
+          setPluginsVersion((v) => v + 1);
+          return;
         case 'tool_output': {
           const callId = ev.tool_call_id;
-          if (active && callId) setLiveOutput((p) => ({ ...p, [callId]: ((p[callId] || '') + (ev.delta || '')).slice(-20_000) }));
+          if (!active || !callId) return;
+          outputRef.current = { ...outputRef.current, [callId]: ((outputRef.current[callId] || '') + (ev.delta || '')).slice(-20_000) };
+          drawSoon();
           return;
         }
         case 'queue_updated':
@@ -188,7 +267,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         case 'pg_session_updated':
         case 'pg_session_deleted':
           queueList();
-          if (active && ev.type === 'pg_session_updated') queueDetail();
+          if (active && ev.type !== 'pg_session_created') queueDetail();
       }
     };
 
@@ -197,11 +276,13 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
       if (up && isReconnect) {
         setStream(NOTHING);
         commitRef.current = null;
+        setSettingsVersion((v) => v + 1);
+        setPluginsVersion((v) => v + 1);
         queueList();
         queueDetail();
       }
     });
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, loaded, detail, streaming, schedulesVersion, liveOutput, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, connected, refreshSessions, refreshDetail };
 }

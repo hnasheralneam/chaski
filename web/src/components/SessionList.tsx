@@ -5,16 +5,19 @@ import {
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
 import ApprovalIcon from '@mui/icons-material/FrontHandOutlined';
+import FolderIcon from '@mui/icons-material/FolderOutlined';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
-import { dayGroup } from '../lib/format';
+import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
+import { groupSessions, type Grouping } from '../lib/projects';
 import { isUnread } from '../hooks/useSessions';
 import { m3Tokens, rounded } from '../theme/m3';
-import type { Session } from '../types';
+import type { PendingApproval, Session } from '../types';
 import { Loader } from './Shapes';
 import { SessionMenu, type SessionActions } from './SessionMenu';
 
 interface Props {
   sessions: Session[];
+  approvals: PendingApproval[];
   loaded: boolean;
   activeId: string | null;
   showArchived: boolean;
@@ -23,23 +26,40 @@ interface Props {
   actions: SessionActions;
 }
 
-export function SessionList({ sessions, loaded, activeId, showArchived, onToggleArchived, onSelect, actions }: Props) {
+const toggle = { minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } };
+
+const GROUPING = 'chaski-grouping';
+
+function savedGrouping(): Grouping {
+  try { return localStorage.getItem(GROUPING) === 'project' ? 'project' : 'day'; } catch { return 'day'; }
+}
+
+export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions }: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; session: Session } | null>(null);
 
-  const groups: { label: string; items: Session[] }[] = [];
-  for (const s of sessions) {
-    const label = dayGroup(s.updated_at);
-    const last = groups[groups.length - 1];
-    if (last?.label === label) last.items.push(s);
-    else groups.push({ label, items: [s] });
-  }
+  const [grouping, setGrouping] = useState(savedGrouping);
+  const regroup = () => {
+    const next = grouping === 'day' ? 'project' : 'day';
+    setGrouping(next);
+    try { localStorage.setItem(GROUPING, next); } catch { /* applies until the page closes */ }
+  };
+  const groups = groupSessions(sessions, grouping);
+  // A subagent's request leaves its main session running, so the session's own status does not tell.
+  const asking = new Set(approvals.map((a) => a.root_id));
+  const waits = (s: Session) => s.status === 'waiting' || asking.has(s.id);
 
   return (
     <Stack sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
         <Typography variant="h5">Chaski</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title={grouping === 'project' ? 'Group by day' : 'Group by project'}>
+          <ToggleButton value="project" size="small" selected={grouping === 'project'} onChange={regroup} aria-label="Group by project" sx={toggle}>
+            <FolderIcon sx={{ fontSize: 18 }} />
+          </ToggleButton>
+        </Tooltip>
         <Tooltip title={showArchived ? 'Hide archived' : 'Show archived'}>
-          <ToggleButton value="archived" size="small" selected={showArchived} onChange={onToggleArchived} aria-label="Show archived sessions" sx={{ minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } }}>
+          <ToggleButton value="archived" size="small" selected={showArchived} onChange={onToggleArchived} aria-label="Show archived sessions" sx={toggle}>
             <ArchiveIcon sx={{ fontSize: 18 }} />
           </ToggleButton>
         </Tooltip>
@@ -52,9 +72,9 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
           </Typography>
         )}
         {groups.map((g) => (
-          <Box component="li" key={g.label} sx={{ listStyle: 'none', pb: 1 }}>
+          <Box component="li" key={g.key} sx={{ listStyle: 'none', pb: 1 }}>
             <Box component="ul" sx={{ p: 0 }}>
-              <ListSubheader sx={{ bgcolor: m3Tokens.canvas, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
+              <ListSubheader title={g.hint} sx={{ bgcolor: m3Tokens.canvas, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
                 {g.label}
               </ListSubheader>
               {g.items.map((s) => (
@@ -62,19 +82,35 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
                   key={s.id}
                   disablePadding
                   secondaryAction={
-                    <IconButton edge="end" size="small" aria-label={`Actions for ${s.title}`} onClick={(e) => setMenu({ anchor: e.currentTarget, session: s })}>
-                      <MoreVertIcon sx={{ fontSize: 18 }} />
-                    </IconButton>
+                    <>
+                      <Tooltip title={s.archived_at ? 'Unarchive' : 'Archive'}>
+                        <IconButton className="quick-archive" size="small" aria-label={`${s.archived_at ? 'Unarchive' : 'Archive'} ${s.title}`} onClick={() => actions.toggleArchive(s)}>
+                          {s.archived_at ? <UnarchiveIcon sx={{ fontSize: 18 }} /> : <ArchiveIcon sx={{ fontSize: 18 }} />}
+                        </IconButton>
+                      </Tooltip>
+                      <IconButton edge="end" size="small" aria-label={`Actions for ${s.title}`} onClick={(e) => setMenu({ anchor: e.currentTarget, session: s })}>
+                        <MoreVertIcon sx={{ fontSize: 18 }} />
+                      </IconButton>
+                    </>
                   }
                   sx={{
                     '& .MuiListItemSecondaryAction-root': { right: 12, opacity: s.id === activeId ? 1 : 0 },
                     '&:hover .MuiListItemSecondaryAction-root, &:focus-within .MuiListItemSecondaryAction-root': { opacity: 1 },
-                    '@media (hover: none)': { '& .MuiListItemSecondaryAction-root': { opacity: 1 } },
+                    // The active row keeps its menu button in view, but archive only appears on hover or keyboard focus.
+                    '& .quick-archive': { opacity: 0 },
+                    '&:hover .quick-archive, &:has(:focus-visible) .quick-archive': { opacity: 1 },
+                    // Room for both buttons is always reserved, so titles do not rewrap on hover.
+                    '& > .MuiListItemButton-root': { pr: '76px' },
+                    '@media (hover: none)': {
+                      '& .MuiListItemSecondaryAction-root': { opacity: 1 },
+                      '& .quick-archive': { display: 'none' },
+                      '& > .MuiListItemButton-root': { pr: '48px' },
+                    },
                   }}
                 >
-                  <ListItemButton selected={s.id === activeId} onClick={() => onSelect(s.id)} sx={{ minHeight: 42, px: 1.75, gap: 1.25 }}>
-                    {s.status === 'waiting' && <ApprovalIcon titleAccess="Needs your approval" color="primary" sx={{ fontSize: 18 }} />}
-                    {s.status !== 'idle' && s.status !== 'waiting' && (
+                  <ListItemButton selected={s.id === activeId} onClick={() => onSelect(s.id)} sx={{ minHeight: 42, py: 0.75, px: 1.75, gap: 1.25 }}>
+                    {waits(s) && <ApprovalIcon titleAccess="Needs your approval" color="primary" sx={{ fontSize: 18 }} />}
+                    {s.status !== 'idle' && !waits(s) && (
                       <Loader size={18} label={s.status} />
                     )}
                     {s.status === 'idle' && isUnread(s) && (
@@ -82,7 +118,8 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
                     )}
                     <ListItemText
                       primary={s.title}
-                      slotProps={{ primary: { noWrap: true, variant: 'body2', fontWeight: s.id === activeId || (s.status === 'idle' && isUnread(s)) ? 600 : 450, sx: { opacity: s.archived_at ? 0.6 : 1 } } }}
+                      title={s.title}
+                      slotProps={{ primary: { variant: 'body2', fontWeight: s.id === activeId || (s.status === 'idle' && isUnread(s)) ? 600 : 450, sx: { opacity: s.archived_at ? 0.6 : 1, lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' } } }}
                     />
                     {s.discord_thread_id && <ForumIcon titleAccess="Linked to Discord" sx={{ fontSize: 15, opacity: 0.7 }} />}
                     {s.archived_at && <ArchiveIcon titleAccess="Archived" sx={{ fontSize: 15, opacity: 0.7 }} />}

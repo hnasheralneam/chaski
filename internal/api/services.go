@@ -12,6 +12,7 @@ import (
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +80,10 @@ func (s *Server) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.schedules.RunNow(r.Context(), id); err != nil {
+	if err := s.schedules.RunNow(r.Context(), id); errors.Is(err, pgx.ErrNoRows) {
+		writeStoreErr(w, err)
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}

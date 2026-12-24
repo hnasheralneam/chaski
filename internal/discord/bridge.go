@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type Bridge struct {
 	editors map[uuid.UUID]*StreamEditor
 	pending map[string]string        // sessionID -> Discord messageID with ⏳ reaction
 	asked   map[uuid.UUID]messageRef // approval requests waiting for an answer
+	names   map[string]string        // thread ID -> the name last given to it
 }
 
 func New(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Store) (*Bridge, error) {
@@ -47,6 +49,7 @@ func New(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Stor
 		editors: make(map[uuid.UUID]*StreamEditor),
 		pending: make(map[string]string),
 		asked:   make(map[uuid.UUID]messageRef),
+		names:   make(map[string]string),
 	}
 	dg.AddHandler(b.onMessageCreate)
 	dg.AddHandler(b.onInteractionCreate)
@@ -77,6 +80,9 @@ func (b *Bridge) registerCommands() {
 		}},
 		{Name: "btw", Description: "Ask a side question without interrupting or saving it", Options: []*discordgo.ApplicationCommandOption{
 			{Type: discordgo.ApplicationCommandOptionString, Name: "question", Description: "Your question", Required: true},
+		}},
+		{Name: "goal", Description: "Work toward a goal on its own until it is reached", Options: []*discordgo.ApplicationCommandOption{
+			{Type: discordgo.ApplicationCommandOptionString, Name: "goal", Description: "What to achieve, or pause, resume, or clear. Leave empty to see the goal."},
 		}},
 		{Name: "continue", Description: "Continue the last run where it stopped"},
 		{Name: "stop", Description: "Stop the active run in this thread"},
@@ -122,6 +128,8 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		if err != nil {
 			return
 		}
+		goal, isGoal := strings.CutPrefix(content, "!goal ")
+		content = strings.TrimSpace(goal)
 		thread, err := s.MessageThreadStartComplex(m.ChannelID, m.ID, &discordgo.ThreadStart{
 			Name:                trimThreadName(content),
 			AutoArchiveDuration: 1440,
@@ -131,11 +139,17 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		}
 		sess, err := b.store.CreateSession(ctx, store.NewSession{
 			Title: trimThreadName(content), ModelAlias: b.cfg.Settings().DefaultAlias, WorkspacePath: b.cfg.Workspace.Path, Header: header,
+			DiscordMsgID: m.ID, DiscordThreadID: thread.ID,
 		})
 		if err != nil {
+			log.Printf("discord: create session: %v", err)
+			_, _ = b.msg.Send(thread.ID, "Could not start a session.")
 			return
 		}
-		_ = b.store.LinkDiscordThread(ctx, sess.ID, m.ID, thread.ID)
+		if isGoal {
+			_, _ = b.msg.Send(thread.ID, b.goal(sess.ID, content, b.receive(ctx, m)...))
+			return
+		}
 		b.agent.Queue(sess.ID, content, agent.SourceDiscord, b.receive(ctx, m)...)
 		return
 	}
@@ -156,6 +170,10 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 	}
 	if question, ok := strings.CutPrefix(content, "!btw "); ok {
 		go b.aside(sess.ID, m.ChannelID, strings.TrimSpace(question))
+		return
+	}
+	if content == "!goal" || strings.HasPrefix(content, "!goal ") {
+		_, _ = b.msg.Send(m.ChannelID, b.goal(sess.ID, strings.TrimPrefix(content, "!goal"), b.receive(ctx, m)...))
 		return
 	}
 	if b.agent.Actor(sess.ID).IsBusy() {
@@ -191,7 +209,11 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 			reply = "Could not continue: " + err.Error()
 		}
 	case "compact":
-		go func() { _ = b.agent.Compact(context.Background(), sess.ID) }()
+		go func() {
+			if err := b.agent.Compact(context.Background(), sess.ID); err != nil {
+				_, _ = b.msg.Send(i.ChannelID, "Could not compact: "+err.Error())
+			}
+		}()
 		reply = "Compacting session..."
 	case "btw":
 		if opts := i.ApplicationCommandData().Options; len(opts) > 0 {
@@ -199,6 +221,12 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 			go b.aside(sess.ID, i.ChannelID, question)
 			reply = "> " + store.Truncate(question, rolloverLimit)
 		}
+	case "goal":
+		command := ""
+		if opts := i.ApplicationCommandData().Options; len(opts) > 0 {
+			command = opts[0].StringValue()
+		}
+		reply = b.goal(sess.ID, command)
 	case "interrupt":
 		opts := i.ApplicationCommandData().Options
 		if len(opts) > 0 {
@@ -210,6 +238,32 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{Content: reply},
 	})
+}
+
+// goal runs a goal command and says where the goal stands now.
+func (b *Bridge) goal(sessionID uuid.UUID, command string, attachments ...store.Attachment) string {
+	ctx := context.Background()
+	var goal *store.Goal
+	var err error
+	if strings.TrimSpace(command) == "" {
+		var sess *store.Session
+		if sess, err = b.store.GetSession(ctx, sessionID); err == nil {
+			goal = sess.Goal
+		}
+	} else {
+		goal, err = b.agent.Goal(ctx, sessionID, command, attachments...)
+	}
+	if err != nil {
+		return "Could not do that: " + err.Error()
+	}
+	if goal == nil {
+		return "No goal is set."
+	}
+	reply := fmt.Sprintf("Goal %s, round %d of %d: %s", goal.Status, goal.Rounds, goal.MaxRounds, store.Truncate(goal.Objective, 1000))
+	if goal.Note != "" {
+		reply += "\n> " + store.Truncate(goal.Note, 500)
+	}
+	return reply
 }
 
 // aside posts the answer to a side question, in as many messages as it needs.
@@ -261,7 +315,7 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			return
 		}
 		if n.Type == "session_updated" {
-			_, _ = b.dg.ChannelEditComplex(*sess.DiscordThreadID, &discordgo.ChannelEdit{Name: trimThreadName(sess.Title)})
+			b.rename(*sess.DiscordThreadID, trimThreadName(sess.Title))
 			return
 		}
 		if n.Type == "event" && n.Kind == store.KindSystemNotice {
@@ -294,6 +348,21 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 	})
 }
 
+// rename gives a thread its session's title. Discord allows two renames in ten minutes and the client waits its turn,
+// so this happens in the background, and only when the title changed.
+func (b *Bridge) rename(threadID, name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.names[threadID] == name {
+		return
+	}
+	if ch, err := b.dg.State.Channel(threadID); err == nil && b.names[threadID] == "" && ch.Name == name {
+		return
+	}
+	b.names[threadID] = name
+	go func() { _, _ = b.dg.ChannelEditComplex(threadID, &discordgo.ChannelEdit{Name: name}) }()
+}
+
 func (b *Bridge) watchStreams(ctx context.Context) {
 	ch, unsub := b.agent.Subscribe()
 	defer unsub()
@@ -324,21 +393,27 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 				if ed != nil {
 					ed.Append(ev.Delta)
 				}
+			case "assistant_end":
+				b.finish(id) // each step's text is a message of its own
 			case "session_status":
 				if ev.Status == "running" {
 					b.clearPendingReaction(ev.SessionID)
 				}
 				if ev.Status == "idle" {
-					b.mu.Lock()
-					ed := b.editors[id]
-					delete(b.editors, id)
-					b.mu.Unlock()
-					if ed != nil {
-						ed.Finish()
-					}
+					b.finish(id)
 				}
 			}
 		}
+	}
+}
+
+func (b *Bridge) finish(id uuid.UUID) {
+	b.mu.Lock()
+	ed := b.editors[id]
+	delete(b.editors, id)
+	b.mu.Unlock()
+	if ed != nil {
+		ed.Finish()
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 )
 
 type wireReq struct {
+	Model    string              `json:"model"`
 	Messages []store.WireMessage `json:"messages"`
 }
 

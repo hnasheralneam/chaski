@@ -26,10 +26,12 @@ export type TurnItem = ToolStep | EventItem;
 export interface Turn {
   key: number;
   endSeq: number;
+  /** How many events it was built from. */
+  size: number;
   user?: SessionEvent;
   work: TurnItem[];
   answer?: SessionEvent;
-  /** The first part of an answer that broke off and was then continued; it belongs right above the answer. */
+  /** What belongs right above the answer: a first part that broke off, or the answer whose images were then corrected. */
   lead: TurnItem[];
   after: TurnItem[];
   /** Why the turn stopped short of a complete answer, if it did. */
@@ -75,7 +77,7 @@ export function currentTodos(events: SessionEvent[]): Todo[] {
 }
 
 /** Groups the flat event log into user turns, pairing each tool call with its result. */
-export function buildTurns(events: SessionEvent[]): Turn[] {
+export function buildTurns(events: SessionEvent[], before: Turn[] = []): Turn[] {
   const drafts: Draft[] = [];
   for (const ev of events) {
     if (ev.kind === 'user/message') drafts.push({ user: ev, events: [] });
@@ -84,13 +86,20 @@ export function buildTurns(events: SessionEvent[]): Turn[] {
       drafts[drafts.length - 1].events.push(ev);
     }
   }
-  return drafts.map(toTurn).filter((t) => t.user || t.work.length || t.answer || t.after.length);
+  // Turns from before that did not change stay the same objects, so their views need not render again.
+  const known = new Map(before.map((t) => [t.key, t]));
+  return drafts.map((d) => {
+    const [first, last] = [d.user ?? d.events[0], d.events[d.events.length - 1] ?? d.user];
+    const old = known.get(first!.seq);
+    return old?.endSeq === last!.seq && old.size === d.events.length ? old : toTurn(d);
+  }).filter((t) => t.user || t.work.length || t.answer || t.after.length);
 }
 
 function toTurn({ user, events }: Draft): Turn {
   const items: TurnItem[] = [];
   const steps = new Map<string, ToolStep>();
   let answerIdx = -1;
+  let checkedIdx = -1; // the answer that the image check sent back for correction
 
   for (const ev of events) {
     const p = ev.payload || {};
@@ -134,6 +143,9 @@ function toTurn({ user, events }: Draft): Turn {
         if (open) open.activity.push(ev);
         break;
       }
+      case 'run/resumed':
+        if (p.image_check) checkedIdx = answerIdx;
+        break;
       case 'compaction/summary':
         items.push({ type: 'compaction', event: ev });
         break;
@@ -156,16 +168,18 @@ function toTurn({ user, events }: Draft): Turn {
     if ((it.type === 'text' && it.event.payload.truncated) || (it.type === 'interrupted' && it.event.payload.partial_content)) leadIdx = i;
     else break;
   }
+  if (checkedIdx >= 0 && checkedIdx < answerIdx) leadIdx = Math.min(leadIdx, checkedIdx);
   // Time spent stopped, waiting for the user to continue, is not work.
   let idleMs = 0;
   events.forEach((e, i) => {
-    if (e.kind === 'run/resumed' && i > 0) idleMs += Date.parse(e.created_at) - Date.parse(events[i - 1].created_at);
+    if (e.kind === 'run/resumed' && !e.payload.image_check && i > 0) idleMs += Date.parse(e.created_at) - Date.parse(events[i - 1].created_at);
   });
   // Elapsed time stops at the last model or tool event, so a later manual compaction does not inflate it.
   const lastWork = [...events].reverse().find((e) => /^(assistant|tool|run)\//.test(e.kind));
   return {
     key: all[0].seq,
     endSeq: all[all.length - 1].seq,
+    size: events.length,
     user,
     work: answerItem ? items.slice(0, leadIdx) : items,
     answer: answerItem?.event,
@@ -173,7 +187,7 @@ function toTurn({ user, events }: Draft): Turn {
     after: answerItem ? items.slice(answerIdx + 1) : [],
     ending: endingOf(events),
     unsent: unsentIn(events),
-    toolCount: steps.size,
+    toolCount: items.filter((it) => it.type === 'tool').length,
     elapsedMs: lastWork ? Date.parse(lastWork.created_at) - Date.parse(all[0].created_at) - idleMs : 0,
   };
 }

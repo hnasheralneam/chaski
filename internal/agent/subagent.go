@@ -13,7 +13,7 @@ import (
 )
 
 // delegationTools are kept from subagents: they work on one task and do not start others.
-var delegationTools = []string{"subagent", "schedule"}
+var delegationTools = []string{"subagent", "schedule", goalTool}
 
 type subagentArgs struct {
 	Description     string `json:"description"`
@@ -32,7 +32,11 @@ func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subag
 	if err != nil {
 		return tools.Output{}, err
 	}
-	alias, _, err := m.cfg.ResolveModel(cmp.Or(a.ModelAlias, parent.ModelAlias))
+	resolve, wanted := m.cfg.SessionModel, parent.ModelAlias
+	if a.ModelAlias != "" {
+		resolve, wanted = m.cfg.ResolveModel, a.ModelAlias
+	}
+	alias, _, err := resolve(wanted)
 	if err != nil {
 		return tools.Output{}, err
 	}
@@ -55,7 +59,7 @@ func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subag
 		go func() {
 			res := m.Run(context.Background(), child.ID, a.Task, SourceAgent)
 			m.childChanged(parent.ID)
-			m.wake(parent.ID, "[Subagent \""+child.Title+"\" finished]\n"+subagentReport(res), SourceSubagent)
+			m.wake(parent.ID, newMessage("[Subagent \""+child.Title+"\" finished]\n"+subagentReport(res), SourceSubagent, nil))
 		}()
 		return tools.Output{Text: "Subagent started in the background. Its report arrives as a message when it is done; do not wait for it."}, nil
 	}

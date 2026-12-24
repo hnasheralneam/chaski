@@ -10,13 +10,15 @@ Chaski is a lightweight, single-binary AI agent platform with a Material 3 web U
 - **Scheduled Tasks**: Reminders and repeating tasks, created in chat or on the Tasks page, with run history.
 - **Notifications**: Browser push when Chaski finishes or needs you.
 - **Subagents & Background Jobs**: Work continues while you talk, and results come back on their own.
+- **Goals**: Type `/goal` and what to achieve, and Chaski works round after round until it is done or needs you.
 - **Files**: Review diffs of every edit, undo them, and download files.
 - **MCP**: Connect any Model Context Protocol server.
+- **Plugins**: Folders that add tools, a page of their own, instructions, and approval rules. Ask Chaski to write one, or drop one into `data/plugins/`.
 - **Command Palette & Search**: Press `Cmd/Ctrl+K` to run a command, jump to a session, or search the messages of all past sessions, including pre-compaction history.
 - **Telemetry & Turn Inspector**: View context usage, cache hit rate, TTFT, and prefill/decode stats on each answer, and totals per day and model on the Usage page.
 - **Wiki**: Built-in present-tense markdown wiki with an edit mode and Git diff history.
 - **Custom Tools & System Prompt**: Edit `system_prompt.md` and JSON tool definitions directly in the **Tools** view or inside your data directory.
-- **Discord Bridge (Optional)**: Syncs a dedicated guild text channel with 1-to-1 auto-threads (supports `!interrupt`, `/interrupt`, `/stop`, `/continue`, and `/compact`).
+- **Discord Bridge (Optional)**: Syncs a dedicated guild text channel with 1-to-1 auto-threads (supports `!interrupt`, `/interrupt`, `/stop`, `/continue`, `/goal`, and `/compact`).
 
 ## Install
 
@@ -89,12 +91,12 @@ To store configuration and agent data in a different directory, pass `--home` or
 
 ## Using the Web UI
 
-- **Chat (`#/chat/<id>`)**: Start a session by sending a message. Choose the project folder, model, thinking effort, and approval mode in the composer, and use **Queue**, **Interrupt**, or **Stop** while the agent is busy. Type `/btw` and a question to ask something on the side: it does not interrupt the agent and is not saved. When a run stops early, **Continue** picks it up after its last finished step, with the same model or another one; **Start over** discards its steps and sends the message again.
+- **Chat (`#/chat/<id>`)**: Start a session by sending a message. Choose the project folder, model, thinking effort, and approval mode in the composer, and use **Queue**, **Interrupt**, or **Stop** while the agent is busy. Type `/btw` and a question to ask something on the side: it does not interrupt the agent and is not saved. Type `/goal` and what to achieve to let Chaski go on by itself, up to 50 rounds at a time; the goal shows above the composer, `/goal pause`, `/goal resume`, and `/goal clear` control it, and Stop pauses it. When a run stops early, **Continue** picks it up after its last finished step, with the same model or another one; **Start over** discards its steps and sends the message again.
 - **Tasks (`#/tasks`)**: See what is scheduled, run it now, pause it, and open past runs.
 - **Wiki (`#/wiki`)**: Browse and edit markdown pages stored in `workspace/wiki/`, with automatic Git commits and a diff history drawer.
 - **Tools (`#/tools`)**: Edit `system_prompt.md` and tool schemas (`tools/*.json`). Open sessions keep a frozen header for KV-cache stability and prompt you to reload when tools change. Add MCP servers here, or in `mcp.json`.
 - **Usage (`#/usage`)**: Tokens, cache rate, and speed per day and model.
-- **Settings (`#/settings`)**: Choose a light, dark, or system theme, its colors, and a Bing or NASA picture for the start page, all for this browser, and change model aliases, session naming, step limits, visible thinking, memory, notifications, approval rules, compaction, and web search addresses. Changes apply right away and are saved to `config.yaml`. Secrets and server settings are shown read-only.
+- **Settings (`#/settings`)**: Choose a light, dark, or system theme, its colors (your own, or the system's accent color where the browser shares it), and a Bing or NASA picture for the start page, all for this browser, and change model aliases, the fallback models that take over when one fails, session naming, step limits and whether to go on past them while a plan is unfinished, visible thinking, memory, notifications and the approval sound, approval rules, compaction, and web search addresses. Changes apply right away and are saved to `config.yaml`. Secrets and server settings are shown read-only, and recent server problems are listed at the end; the full log is in `data/logs/`. You can also ask for a change in a chat; the agent asks for approval before it applies.
 
 ## Data Directory Layout
 
@@ -105,6 +107,7 @@ data/
 ├── mcp.json          # MCP servers (optional)
 ├── system_prompt.md  # Static system prompt
 ├── tools/            # JSON tool schemas
+├── plugins/          # One folder per plugin (optional)
 └── workspace/        # Agent working directory
     └── wiki/         # Git-tracked wiki pages
 ```
@@ -116,6 +119,8 @@ Database tests are skipped unless `TEST_DATABASE_URL` points at a Postgres serve
 ```bash
 TEST_DATABASE_URL='postgres://chaski:chaski@localhost:5432/postgres?sslmode=disable' go test ./...
 ```
+
+For the web helpers, run `cd web && npm test` (Node.js 22.18 or newer).
 
 To score your models on 22 small real tasks (this calls your gateway):
 

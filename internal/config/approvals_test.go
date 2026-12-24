@@ -8,7 +8,7 @@ import (
 func TestDefaultApprovals(t *testing.T) {
 	c := &Config{Workspace: WorkspaceConfig{ConfigDir: "/home/me/data"}}
 	for _, r := range DefaultApprovals() {
-		if err := r.validate(); err != nil {
+		if err := r.Validate(); err != nil {
 			t.Error(err)
 		}
 	}
@@ -43,7 +43,7 @@ func TestDefaultApprovals(t *testing.T) {
 	if got, _ := c.CheckApproval(ToolSpec{Name: "wiki_delete"}, nil); got != ActionDeny {
 		t.Error("configured rules must replace the defaults")
 	}
-	if (ApprovalRule{Action: ActionAsk, Tool: "*", Pattern: "$HOME"}).validate() == nil {
+	if (ApprovalRule{Action: ActionAsk, Tool: "*", Pattern: "$HOME"}).Validate() == nil {
 		t.Error("a pattern that config.yaml would expand must be rejected")
 	}
 }

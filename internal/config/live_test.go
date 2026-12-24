@@ -128,3 +128,29 @@ func TestContextWindowFollowsGateway(t *testing.T) {
 		t.Fatalf("saved window: %+v, %v", reloaded.Settings().Models, err)
 	}
 }
+
+func TestFallbacks(t *testing.T) {
+	cfg, path := loadLive(t)
+	next := cfg.Settings()
+	next.Fallbacks = []string{"fast", "main"}
+	if err := cfg.UpdateSettings(next); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil || len(reloaded.Settings().Fallbacks) != 2 {
+		t.Fatalf("fallbacks were not saved: %v", err)
+	}
+	old, _, err := cfg.PatchSettings([]byte(`{"fallbacks":["main"]}`))
+	if err != nil || old.Fallbacks[0] != "fast" {
+		t.Fatalf("a patch changed the old settings: %v %v", old.Fallbacks, err)
+	}
+	for _, bad := range [][]string{{"gone"}, {"main", "main"}} {
+		next.Fallbacks = bad
+		if err := cfg.UpdateSettings(next); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	if alias, _, err := cfg.SessionModel("gone"); err != nil || alias != cfg.Settings().DefaultAlias {
+		t.Errorf("a removed model resolved to %q: %v", alias, err)
+	}
+}

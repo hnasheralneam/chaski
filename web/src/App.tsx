@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
 import type { SettingsResponse } from './lib/settings';
+import { clearDraft } from './lib/drafts';
 import { useColors } from './theme/appearance';
 import { m3Tokens, useScheme } from './theme/m3';
-import type { Session, SessionEvent } from './types';
+import type { PluginSummary, Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
+import { useAttention } from './hooks/useAttention';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar } from './components/NavRail';
@@ -19,18 +21,20 @@ import { CommandPalette } from './components/CommandPalette';
 import { WikiView } from './components/WikiView';
 import { ConfigView } from './components/ConfigView';
 import { SettingsView } from './components/SettingsView';
+import { PluginView } from './components/PluginView';
 import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 
 export function App() {
   const isMobile = useMediaQuery('(max-width:900px)');
-  const { view, sessionId, navigate } = useRoute();
+  const { view, sessionId, pluginId, navigate } = useRoute();
   const canvas = useColors()[useScheme()].canvas;
   const [auth, setAuth] = useState<'checking' | 'locked' | 'ready'>('checking');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [config, setConfig] = useState<SettingsResponse | null>(null);
+  const [plugins, setPlugins] = useState<PluginSummary[]>([]);
   const [focus, setFocus] = useState<{ id: string; seq: number; inspect?: boolean } | null>(null);
   const [inspect, setInspect] = useState<SessionEvent | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
@@ -43,17 +47,35 @@ export function App() {
   }, []);
 
   const live = useSessions(auth === 'ready', sessionId, showArchived, onError);
-  const { sessions, loaded, detail, connected, refreshSessions, refreshDetail } = live;
+  const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
+
+  useAttention(approvals, loaded);
 
   useEffect(() => {
-    api.authStatus().then((s) => setAuth(s.required && !s.authorized ? 'locked' : 'ready')).catch(onError);
-  }, [onError]);
+    let timer: number | undefined;
+    let closed = false;
+    const check = () => api.authStatus().then(
+      (s) => { if (!closed) setAuth(s.required && !s.authorized ? 'locked' : 'ready'); },
+      () => {
+        if (closed) return;
+        setToast('Chaski cannot be reached. Trying again…');
+        timer = window.setTimeout(check, 3000);
+      },
+    );
+    check();
+    return () => { closed = true; clearTimeout(timer); };
+  }, []);
 
   const loadConfig = useCallback(() => api.getSettings().then(setConfig).catch(onError), [onError]);
+  const loadPlugins = useCallback(() => api.plugins().then((r) => setPlugins(r.plugins)).catch(onError), [onError]);
 
   useEffect(() => {
     if (auth === 'ready') loadConfig();
-  }, [auth, loadConfig]);
+  }, [auth, loadConfig, live.settingsVersion]);
+
+  useEffect(() => {
+    if (auth === 'ready') loadPlugins();
+  }, [auth, loadPlugins, live.pluginsVersion]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,6 +108,7 @@ export function App() {
       if (!s.archived_at && s.id === sessionId) navigate('chat', null);
       await refreshSessions();
     }),
+    togglePin: (s) => attempt(async () => { await api.patchSession(s.id, { pinned: !s.pinned_at }); await refreshSessions(); }),
     remove: setDeleting,
   };
 
@@ -94,6 +117,7 @@ export function App() {
     setDeleting(null);
     if (!s) return;
     await api.deleteSession(s.id);
+    clearDraft(s.id);
     if (s.id === sessionId) navigate('chat', null);
     await refreshSessions();
   });
@@ -109,6 +133,7 @@ export function App() {
     navigate('chat', id);
     setDrawerOpen(false);
   }, [navigate]);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
   const openChat = useCallback((id: string) => openSession(id), [openSession]);
 
   useEffect(() => setInspect(null), [view]);
@@ -131,36 +156,54 @@ export function App() {
   }, [focus, detail]);
 
   const startNew = () => { navigate('chat', null); setDrawerOpen(false); };
+  const startPluginChat = useCallback((prompt: string, title?: string) => {
+    if (!prompt.trim()) {
+      navigate('chat', null);
+      return;
+    }
+    void attempt(async () => {
+      const s = await api.createSession({});
+      if (title?.trim()) await api.patchSession(s.id, { title: title.trim() });
+      await api.sendMessage(s.id, { text: prompt, mode: 'queue' });
+      await refreshSessions();
+      openChat(s.id);
+    });
+  }, [attempt, navigate, openChat, refreshSessions]);
   const commands = useCommands({
     view,
+    pluginId,
+    plugins,
     session: view === 'chat' && detail?.session.id === sessionId ? detail?.session ?? null : null,
     actions,
     onNew: startNew,
-    onNavigate: (v) => navigate(v),
+    onNavigate: (v, id) => navigate(v, id),
     onStop: (id) => attempt(() => api.stopSession(id)),
   });
 
   const list = (
-    <SessionList sessions={sessions} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
+    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
   );
-  const rawModels = config?.settings.models ?? {};
-  const modelLabels = Object.fromEntries(Object.entries(rawModels).map(([alias, m]) => [alias, m.model || alias]));
-  const models = (() => {
+  const { models, modelLabels, modelNames } = useMemo(() => {
+    const rawModels = config?.settings.models ?? {};
+    const modelLabels = Object.fromEntries(Object.entries(rawModels).map(([alias, m]) => [alias, m.model || alias]));
     const byLabel = new Map<string, string>();
     const def = config?.settings.default_alias;
     for (const alias of Object.keys(rawModels).sort()) {
       const label = modelLabels[alias];
       if (!byLabel.has(label) || alias === def) byLabel.set(label, alias);
     }
-    return [...byLabel.values()].sort((a, b) => modelLabels[a].localeCompare(modelLabels[b]));
-  })();
-  const modelNames = Object.values(rawModels).map((m) => m.model);
+    return {
+      models: [...byLabel.values()].sort((a, b) => modelLabels[a].localeCompare(modelLabels[b])),
+      modelLabels,
+      modelNames: Object.values(rawModels).map((m) => m.model),
+    };
+  }, [config]);
   const focusSeq = focus && focus.id === sessionId ? focus.seq : undefined;
 
   return (
     <>
       <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
-        {!isMobile && <NavRail view={view} onNavigate={(v) => navigate(v)} onNew={startNew} onSearch={() => setPaletteOpen(true)} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
@@ -184,10 +227,12 @@ export function App() {
               defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
               effortLevels={config?.effort_levels ?? {}}
               showThinking={config?.settings.show_thinking ?? false}
+              autoContinue={config?.settings.auto_continue ?? true}
               focusSeq={focusSeq}
               isMobile={isMobile}
               actions={actions}
               onOpen={openChat}
+              onNew={startNew}
               onInspect={setInspect}
               onOpenDrawer={() => setDrawerOpen(true)}
               attempt={attempt}
@@ -197,9 +242,20 @@ export function App() {
           {view === 'tasks' && auth === 'ready' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
           {view === 'usage' && auth === 'ready' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
           {view === 'wiki' && auth === 'ready' && <WikiView isMobile={isMobile} onError={onError} />}
-          {view === 'tools' && auth === 'ready' && <ConfigView session={detail?.session ?? null} onReloadTools={actions.reloadTools} onError={onError} />}
-          {view === 'settings' && auth === 'ready' && <SettingsView onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
-          {isMobile && <BottomBar view={view} onNavigate={(v) => navigate(v)} onNew={startNew} onSearch={() => setPaletteOpen(true)} onOpenSessions={() => setDrawerOpen(true)} />}
+          {view === 'tools' && auth === 'ready' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
+          {view === 'settings' && auth === 'ready' && <SettingsView version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
+          {view === 'plugin' && pluginId && auth === 'ready' && (
+            <PluginView
+              key={pluginId}
+              pluginId={pluginId}
+              plugin={plugins.find((p) => p.id === pluginId)}
+              onStartChat={startPluginChat}
+              onToast={setToast}
+              onPalette={openPalette}
+              onError={onError}
+            />
+          )}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 

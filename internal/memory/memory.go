@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"slices"
 	"strings"
@@ -69,12 +71,13 @@ func (s *Service) reviewQuiet(ctx context.Context, quietSince time.Time) error {
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, sess := range sessions {
 		if err := s.review(ctx, sess); err != nil {
-			return fmt.Errorf("session %s: %w", sess.ID, err)
+			failed = append(failed, fmt.Errorf("session %s: %w", sess.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 func (s *Service) review(ctx context.Context, sess store.Session) error {
@@ -94,12 +97,15 @@ func (s *Service) review(ctx context.Context, sess store.Session) error {
 		fmt.Fprintf(&said, "- %s\n", store.Truncate(p.Content, 1500))
 	}
 	if strings.TrimSpace(said.String()) != "" {
-		known, _ := s.wiki.Read(page)
+		known, err := s.known()
+		if err != nil {
+			return err
+		}
 		facts, err := s.ask(ctx, said.String(), known)
 		if err != nil {
 			return err
 		}
-		if err := s.save(known, facts); err != nil {
+		if err := s.save(facts); err != nil {
 			return err
 		}
 	}
@@ -142,7 +148,21 @@ func parseFacts(reply string) []string {
 	return facts
 }
 
-func (s *Service) save(known string, facts []string) error {
+// known returns what is already remembered; a page that cannot be read is an error, so it is never overwritten.
+func (s *Service) known() (string, error) {
+	text, err := s.wiki.Read(page)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return text, err
+}
+
+// save adds facts to the page as it is now, since it may have been edited while the model was reading.
+func (s *Service) save(facts []string) error {
+	known, err := s.known()
+	if err != nil {
+		return err
+	}
 	facts = slices.DeleteFunc(facts, func(f string) bool {
 		return s.cfg.Redact(f) != f || strings.Contains(strings.ToLower(known), strings.ToLower(strings.TrimRight(f, ".")))
 	})

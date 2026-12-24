@@ -1,0 +1,46 @@
+{
+  "name": "settings",
+  "description": "Read or change Chaski's own settings, the same ones as on the Settings page. Change them only when the user asks. Use get first to see the names and current values. Changes apply right away to every session and are saved, so do not edit config.yaml for these. default_alias only affects new sessions.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": { "type": "string", "enum": ["get", "update"] },
+      "set": {
+        "type": "object",
+        "description": "With update: only the settings to change",
+        "properties": {
+          "default_alias": { "type": "string", "description": "Model alias for new sessions" },
+          "models": { "type": "object", "description": "Models to add or change by alias, such as {\"fast\": {\"model\": \"name-at-gateway\", \"context_window\": 0, \"text_only\": false}}. Aliases left out stay; null removes one. context_window 0 uses the gateway's limit" },
+          "fallbacks": { "type": "array", "items": { "type": "string" }, "description": "Aliases to try in order when a session's model fails. Replaces the current list" },
+          "pi_model_alias": { "type": "string", "description": "Model alias for pi_agent" },
+          "auto_title_mode": { "type": "string", "enum": ["start", "completion", "off"], "description": "When sessions are named" },
+          "max_steps": { "type": "integer", "description": "Model calls per turn, 1 to 1000" },
+          "auto_continue": { "type": "boolean", "description": "Go on past max_steps while the plan has unfinished items and is moving" },
+          "compaction_threshold": { "type": "number", "description": "Share of the context that triggers compaction, 0.1 to 0.95" },
+          "keep_recent_turns": { "type": "integer", "description": "Turns compaction leaves alone, 1 to 100" },
+          "prune_min_bytes": { "type": "integer", "description": "Compaction shortens tool results over this size, at least 256" },
+          "searxng_url": { "type": "string" },
+          "firecrawl_url": { "type": "string" },
+          "approvals": {
+            "type": "array",
+            "description": "The complete list of approval rules; it replaces the current one, so include the rules to keep. The first match decides",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": { "type": "string", "enum": ["allow", "ask", "deny"] },
+                "tool": { "type": "string", "description": "Tool name; * is a wildcard" },
+                "pattern": { "type": "string", "description": "Regular expression over the command, the path, or the raw arguments; empty matches all" },
+                "reason": { "type": "string" }
+              },
+              "required": ["action", "tool"]
+            }
+          },
+          "auto_memory": { "type": "boolean", "description": "Save lasting facts about the user after sessions" },
+          "show_thinking": { "type": "boolean", "description": "Show the model's thinking in the chat" }
+        }
+      }
+    },
+    "required": ["action"]
+  },
+  "handler": "builtin"
+}

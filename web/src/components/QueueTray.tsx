@@ -7,15 +7,17 @@ import type { QueuedMessage } from '../types';
 interface Props {
   queue: QueuedMessage[];
   running: boolean;
+  /** A message that is about to join the queue. */
+  sending?: string;
   /** Sends messages that are on hold. */
   onSend: () => void;
   onEdit: (id: string, text: string) => void;
   onDelete: (id: string) => void;
 }
 
-export function QueueTray({ queue, running, onSend, onEdit, onDelete }: Props) {
+export function QueueTray({ queue, running, sending, onSend, onEdit, onDelete }: Props) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  if (queue.length === 0) return null;
+  if (queue.length === 0 && sending === undefined) return null;
 
   const commit = () => {
     const original = queue.find((q) => q.id === editing?.id);
@@ -40,7 +42,7 @@ export function QueueTray({ queue, running, onSend, onEdit, onDelete }: Props) {
               onBlur={commit}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setEditing(null);
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); commit(); }
               }}
               inputProps={{ 'aria-label': 'Edit queued message' }}
               sx={{ fontSize: 14 }}
@@ -53,6 +55,12 @@ export function QueueTray({ queue, running, onSend, onEdit, onDelete }: Props) {
           <IconButton size="small" aria-label="Remove queued message" onClick={() => onDelete(q.id)}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>
         </Stack>
       ))}
+      {sending !== undefined && (
+        <Stack component="li" direction="row" alignItems="center" spacing={0.5} sx={{ pl: 1.5, minHeight: 36, opacity: 0.7 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ mr: 1, flexShrink: 0 }}>Sending</Typography>
+          <Typography variant="body2" noWrap sx={{ flex: 1, minWidth: 0 }}>{sending || 'Attached files'}</Typography>
+        </Stack>
+      )}
     </Stack>
   );
 }

@@ -19,7 +19,7 @@ const NotifyChannel = "chaski_events"
 const DefaultTitle = "New Session"
 
 const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
-	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at`
+	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal`
 
 const sessionColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
 	request_header, ` + sessionFields
@@ -33,6 +33,7 @@ const (
 type Store struct {
 	pool *pgxpool.Pool
 	dsn  string
+	logs logCache
 }
 
 type Session struct {
@@ -59,6 +60,9 @@ type Session struct {
 	MemorySeq int64 `json:"-"`
 	// SeenAt is the moment the session was last opened. A session with events after it is unread.
 	SeenAt *time.Time `json:"seen_at,omitempty"`
+	// PinnedAt is set while the session is kept at the top of the list.
+	PinnedAt *time.Time `json:"pinned_at,omitempty"`
+	Goal     *Goal      `json:"goal,omitempty"`
 }
 
 // NewSession holds the choices made when a session is created. Zero values mean the defaults.
@@ -72,10 +76,18 @@ type NewSession struct {
 	Hidden        bool
 	ParentID      *uuid.UUID
 	ParentCallID  string
+	// The Discord message and thread the session was started from, if any.
+	DiscordMsgID    string
+	DiscordThreadID string
 }
 
 func New(ctx context.Context, dsn string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("connect postgres: %w", err)
+	}
+	cfg.MaxConnIdleTime = 2 * time.Minute // each open connection holds memory in PostgreSQL
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect postgres: %w", err)
 	}
@@ -83,7 +95,7 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	s := &Store{pool: pool, dsn: dsn}
+	s := &Store{pool: pool, dsn: dsn, logs: logCache{logs: make(map[uuid.UUID]*sessionLog)}}
 	if err := s.Migrate(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -110,10 +122,11 @@ func (s *Store) CreateSession(ctx context.Context, n NewSession) (*Session, erro
 		return nil, err
 	}
 	sess, err := s.scanSession(s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, hidden, parent_id, parent_call_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, hidden, parent_id, parent_call_id,
+			discord_msg_id, discord_thread_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''))
 		RETURNING `+sessionColumns, cleanText(n.Title), n.ModelAlias, n.WorkspacePath, headerJSON,
-		n.Effort, n.Approval, n.Hidden, n.ParentID, n.ParentCallID))
+		n.Effort, n.Approval, n.Hidden, n.ParentID, n.ParentCallID, n.DiscordMsgID, n.DiscordThreadID))
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +147,7 @@ func (s *Store) GetSessionByDiscordThread(ctx context.Context, threadID string) 
 	return s.scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE discord_thread_id = $1`, threadID))
 }
 
-// ListSessions returns recent sessions without their request_header, which only a single-session read needs.
+// ListSessions returns the pinned and the most recent sessions without their request_header, which only a single-session read needs.
 func (s *Store) ListSessions(ctx context.Context, limit int, includeArchived ...bool) ([]Session, error) {
 	if limit <= 0 {
 		limit = 100
@@ -145,7 +158,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int, includeArchived ...
 		       NULL::jsonb, `+sessionFields+`
 		FROM sessions
 		WHERE NOT hidden AND ($2 OR archived_at IS NULL)
-		ORDER BY updated_at DESC LIMIT $1
+		ORDER BY pinned_at IS NULL, updated_at DESC LIMIT $1
 	`, limit, incArchived)
 }
 
@@ -243,24 +256,6 @@ func (s *Store) UpdateSessionHeader(ctx context.Context, id uuid.UUID, header *c
 	return err
 }
 
-func (s *Store) SetSessionArchived(ctx context.Context, id uuid.UUID, archived bool) error {
-	var q string
-	if archived {
-		q = `UPDATE sessions SET archived_at = COALESCE(archived_at, now()), updated_at = now() WHERE id = $1`
-	} else {
-		q = `UPDATE sessions SET archived_at = NULL, updated_at = now() WHERE id = $1`
-	}
-	tag, err := s.pool.Exec(ctx, q, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	s.notify(ctx, "session_updated", id)
-	return nil
-}
-
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id)
 	if err != nil {
@@ -269,6 +264,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
+	s.logs.drop(id, nil)
 	s.notify(ctx, "session_deleted", id)
 	return nil
 }
@@ -292,18 +288,23 @@ func (s *Store) PutBlob(ctx context.Context, sha256Hex, mimeType string, byteSiz
 
 func (s *Store) scanSession(row pgx.Row) (*Session, error) {
 	var sess Session
-	var rawHeader []byte
+	var rawHeader, rawGoal []byte
 	err := row.Scan(
 		&sess.ID, &sess.Title, &sess.ModelAlias, &sess.WorkspacePath,
 		&sess.DiscordMsgID, &sess.DiscordThreadID, &rawHeader,
 		&sess.LastSeq, &sess.Status, &sess.ArchivedAt, &sess.CreatedAt, &sess.UpdatedAt,
-		&sess.Effort, &sess.Approval, &sess.Hidden, &sess.ParentID, &sess.ParentCallID, &sess.BranchSeq, &sess.MemorySeq, &sess.SeenAt,
+		&sess.Effort, &sess.Approval, &sess.Hidden, &sess.ParentID, &sess.ParentCallID, &sess.BranchSeq, &sess.MemorySeq, &sess.SeenAt, &sess.PinnedAt, &rawGoal,
 	)
 	if err != nil {
 		return nil, err
 	}
 	if rawHeader != nil {
 		if err := json.Unmarshal(rawHeader, &sess.RequestHeader); err != nil {
+			return nil, err
+		}
+	}
+	if rawGoal != nil {
+		if err := json.Unmarshal(rawGoal, &sess.Goal); err != nil {
 			return nil, err
 		}
 	}

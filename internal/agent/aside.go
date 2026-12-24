@@ -23,7 +23,7 @@ func (m *Manager) Aside(ctx context.Context, sessionID uuid.UUID, question strin
 	if err != nil {
 		return "", err
 	}
-	_, model, err := m.cfg.ResolveModel(sess.ModelAlias)
+	_, model, err := m.cfg.SessionModel(sess.ModelAlias)
 	if err != nil {
 		return "", err
 	}

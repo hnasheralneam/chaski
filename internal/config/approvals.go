@@ -47,7 +47,8 @@ func DefaultApprovals() []ApprovalRule {
 	}
 }
 
-func (r ApprovalRule) validate() error {
+// Validate checks that a rule has a valid action, tool glob, and pattern.
+func (r ApprovalRule) Validate() error {
 	switch r.Action {
 	case ActionAllow, ActionAsk, ActionDeny:
 	default:
@@ -90,8 +91,8 @@ func CallSubject(args json.RawMessage) string {
 	return string(args)
 }
 
-// CheckApproval returns the action for a tool call and why. The first matching rule wins; without one, calls are
-// allowed, except changes to Chaski's own configuration and MCP tools not marked read-only, which ask.
+// CheckApproval returns the action for a tool call and why. The first matching user rule wins; without one, calls are
+// allowed, except changes to Chaski's own configuration or settings and MCP tools not marked read-only, which ask.
 func (c *Config) CheckApproval(spec ToolSpec, args json.RawMessage) (action, reason string) {
 	c.sessionsMu.RLock()
 	rules := c.approvalsLocked()
@@ -102,12 +103,33 @@ func (c *Config) CheckApproval(spec ToolSpec, args json.RawMessage) (action, rea
 			return r.Action, r.Reason
 		}
 	}
+	action, reason = c.builtinApproval(spec, args, subject)
+	if c.PluginApprovals != nil {
+		for _, r := range c.PluginApprovals(spec) {
+			if !r.matches(spec.Name, subject) {
+				continue
+			}
+			// A plugin can be stricter than the built-in checks, never looser.
+			if r.Action == ActionDeny || action == ActionAllow {
+				return r.Action, r.Reason
+			}
+			break
+		}
+	}
+	return action, reason
+}
+
+// builtinApproval decides on a call that none of the user's rules match.
+func (c *Config) builtinApproval(spec ToolSpec, args json.RawMessage, subject string) (action, reason string) {
 	if spec.Name == "write" || spec.Name == "edit" {
 		if base := filepath.Base(subject); base == "config.yaml" || base == "mcp.json" {
 			if filepath.Dir(filepath.Clean(subject)) == c.Workspace.ConfigDir || strings.HasPrefix(subject, "..") {
 				return ActionAsk, "Changes Chaski's own configuration"
 			}
 		}
+	}
+	if spec.Name == SettingsTool && spec.Handler == "builtin" {
+		return settingsApproval(args)
 	}
 	if spec.Handler == "mcp" && !spec.ReadOnly {
 		return ActionAsk, "This MCP tool may change things outside Chaski"

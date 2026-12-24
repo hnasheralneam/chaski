@@ -49,9 +49,10 @@ func (s *Store) SearchSessions(ctx context.Context, query string, opts SearchOpt
 	if query == "" {
 		return nil, nil
 	}
-	if opts.Limit <= 0 || opts.Limit > 100 {
+	if opts.Limit <= 0 {
 		opts.Limit = 10
 	}
+	opts.Limit = min(opts.Limit, 100)
 	attempts := []string{
 		fmt.Sprintf(searchSelect, searchHeadline, searchRank, `, websearch_to_tsquery('english', $1) q`, `e.search_tsv @@ q`),
 		fmt.Sprintf(searchSelect, searchHeadline, searchRank,
@@ -59,7 +60,7 @@ func (s *Store) SearchSessions(ctx context.Context, query string, opts SearchOpt
 		fmt.Sprintf(searchSelect, `substr(e.search_text, greatest(1, strpos(lower(e.search_text), lower($1)) - 60), 200)`, `1.0::float8`,
 			``, `e.kind IN ('user/message', 'assistant/message') AND strpos(lower(e.search_text), lower($1)) > 0`),
 	}
-	if strings.ContainsAny(query, `"-`) {
+	if strings.Contains(query, `"`) || strings.HasPrefix(query, "-") || strings.Contains(query, " -") {
 		// Quotes and exclusions are explicit; widening would return what the user ruled out.
 		attempts = attempts[:1]
 	}

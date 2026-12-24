@@ -129,7 +129,10 @@ func isContextOverflow(status int, body string) bool {
 		return false
 	}
 	lower := strings.ToLower(body)
-	for _, marker := range []string{"context_length_exceeded", "maximum context length", "context window", "too many tokens", "exceeds the available context size"} {
+	for _, marker := range []string{
+		"context_length_exceeded", "contextwindowexceeded", "maximum context length", "context window", "too many tokens",
+		"exceeds the available context size", "prompt is too long", "exceeds the maximum number of tokens",
+	} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

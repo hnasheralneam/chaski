@@ -15,6 +15,8 @@ type ChatRequest struct {
 	Effort string
 	// TextOnly replaces images with a note, for models that cannot see them.
 	TextOnly bool
+	// HasFallback gives up on a busy or silent model sooner, because the caller has another one to turn to.
+	HasFallback bool
 }
 
 // ImageLoader returns the URL a request carries for an image.
@@ -36,6 +38,9 @@ type Telemetry struct {
 type StreamDelta struct {
 	ContentDelta   string
 	ReasoningDelta string
+	// ToolName is the tool whose call is being written; ToolBytes is how much of all calls has arrived.
+	ToolName  string
+	ToolBytes int
 	// Retry is set when an attempt failed and another follows. Everything streamed for this request so far is void.
 	Retry error
 }

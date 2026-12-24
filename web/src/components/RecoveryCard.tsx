@@ -12,12 +12,14 @@ interface Props {
   modelLabels?: Record<string, string>;
   /** Continues from the last finished step, optionally with another model. Resolves once the server took it. */
   onContinue?: (model?: string) => Promise<unknown>;
+  /** Continues, and lets later runs pass the step limit by themselves while their plan is unfinished. */
+  onAlwaysContinue?: () => Promise<unknown>;
   /** Takes back the turn's work and sends its message again. */
   onStartOver?: () => Promise<unknown>;
 }
 
 /** Says why a run ended early and offers the ways on. */
-export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onStartOver }: Props) {
+export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onAlwaysContinue, onStartOver }: Props) {
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -47,6 +49,11 @@ export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onS
           {onStartOver && (
             <Tooltip describeChild title="Discard this run's steps and send the message again. File changes stay.">
               <span><Button size="small" color="inherit" disabled={busy} onClick={() => act(onStartOver)}>Start over</Button></span>
+            </Tooltip>
+          )}
+          {onAlwaysContinue && ending.planLeft && (
+            <Tooltip describeChild title="Continue, and from now on do so automatically while a plan has unfinished items. You can turn this off in Settings.">
+              <span><Button size="small" color="inherit" disabled={busy} onClick={() => act(onAlwaysContinue)}>Always continue</Button></span>
             </Tooltip>
           )}
           {onContinue && <Button size="small" variant="contained" disabled={busy} onClick={() => act(() => onContinue())}>Continue</Button>}

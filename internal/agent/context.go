@@ -43,9 +43,13 @@ func (a *SessionActor) userPayload(sess *store.Session, msg QueuedMessage, event
 			blocks = append(blocks, fmt.Sprintf("[Attached file %s, saved at %s]", at.Name, at.Path))
 		}
 	}
+	blocks = append(blocks, msg.Text)
+	if msg.note != "" {
+		blocks = append(blocks, msg.note)
+	}
 	payload := map[string]any{
 		"content":           msg.Text,
-		"wire_content":      strings.Join(append(blocks, msg.Text), "\n\n"),
+		"wire_content":      strings.Join(blocks, "\n\n"),
 		"context_hash":      contextHash,
 		"instructions_hash": instructionsHash,
 	}
@@ -60,8 +64,14 @@ func (a *SessionActor) volatileContext(workspace string) string {
 	if a.mgr.wiki != nil {
 		pages, _ = a.mgr.wiki.List()
 	}
-	return fmt.Sprintf("[Context: date=%s | workspace=%s | wiki_pages=%s]",
+	line := fmt.Sprintf("[Context: date=%s | workspace=%s | wiki_pages=%s]",
 		time.Now().Format("2006-01-02 (Monday)"), workspace, strings.Join(pages, ","))
+	if a.mgr.cfg.PluginContext != nil {
+		if p := a.mgr.cfg.PluginContext(); p != "" {
+			line += "\n" + p
+		}
+	}
+	return line
 }
 
 // projectInstructions reads AGENTS.md, or CLAUDE.md where there is none, from the workspace. With parents set it

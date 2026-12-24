@@ -8,19 +8,21 @@ import (
 	"os/exec"
 	"syscall"
 
+	"chaski/internal/config"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func dial(ctx context.Context, s Server, dir string) (*sdk.ClientSession, []*sdk.Tool, error) {
 	var transport sdk.Transport
 	if s.URL != "" {
-		transport = &sdk.StreamableClientTransport{Endpoint: os.ExpandEnv(s.URL), HTTPClient: &http.Client{Transport: headerTransport(s.Headers)}}
+		transport = &sdk.StreamableClientTransport{Endpoint: os.Expand(s.URL, config.Getenv), HTTPClient: &http.Client{Transport: headerTransport(s.Headers)}}
 	} else {
 		cmd := exec.Command(s.Command, s.Args...)
 		cmd.Dir = dir
 		cmd.Env = os.Environ()
 		for k, v := range s.Env {
-			cmd.Env = append(cmd.Env, k+"="+os.ExpandEnv(v))
+			cmd.Env = append(cmd.Env, k+"="+os.Expand(v, config.Getenv))
 		}
 		// Its own group, so Ctrl+C in a terminal reaches only Chaski, which then closes the server properly.
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -46,7 +48,7 @@ type headerTransport map[string]string
 func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	for k, v := range h {
-		r.Header.Set(k, os.ExpandEnv(v))
+		r.Header.Set(k, os.Expand(v, config.Getenv))
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }

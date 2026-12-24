@@ -82,3 +82,27 @@ func TestEventsStoreAnyBytes(t *testing.T) {
 		t.Fatalf("a generated title must not replace the user's: %+v", got)
 	}
 }
+
+func TestSearchLimitsAndHyphens(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	sess, err := st.CreateSession(ctx, NewSession{WorkspacePath: "/w", Header: &config.RequestHeader{}, DiscordMsgID: "m1", DiscordThreadID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 30 {
+		_, _ = st.AppendEvent(ctx, sess.ID, EventInput{Kind: KindUserMessage, Payload: map[string]any{"content": "x"}, SearchText: "the auto-compaction threshold"})
+	}
+	if hits, err := st.SearchSessions(ctx, "auto-compaction zeppelin", SearchOptions{Limit: 200}); err != nil || len(hits) != 30 {
+		t.Fatalf("a hyphen inside a word is not an exclusion, and a high limit is not a low one: %d hits, %v", len(hits), err)
+	}
+	if found, err := st.GetSessionByDiscordThread(ctx, "t1"); err != nil || found.ID != sess.ID {
+		t.Fatalf("%v %v", found, err)
+	}
+	// Sessions without a thread do not collide with each other.
+	for range 2 {
+		if s, err := st.CreateSession(ctx, NewSession{WorkspacePath: "/w"}); err != nil || s.DiscordThreadID != nil {
+			t.Fatalf("%+v %v", s, err)
+		}
+	}
+}

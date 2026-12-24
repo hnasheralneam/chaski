@@ -68,6 +68,8 @@ type Registry struct {
 	builtins map[string]Handler
 	// MCP runs tools whose handler is "mcp".
 	MCP func(ctx context.Context, name string, args json.RawMessage) (Output, error)
+	// PluginEnv returns the KEY=VALUE entries for a plugin's tool calls, or an error when the plugin is off.
+	PluginEnv func(pluginID string) ([]string, error)
 }
 
 func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs.Store) *Registry {
@@ -84,6 +86,7 @@ func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs
 	r.registerWikiTools()
 	r.Register("execute", Typed(r.runExecute))
 	r.Register("browser", Typed(r.runBrowser))
+	r.Register(config.SettingsTool, r.runSettings)
 	r.Register("todo_write", Typed(runTodoWrite))
 	r.Register("session_search", Typed(r.runSessionSearch))
 	r.Register("session_read", Typed(r.runSessionRead))
@@ -122,6 +125,12 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, specs []config.T
 
 	var out Output
 	var err error
+	var env []string
+	if spec.PluginID != "" && r.PluginEnv != nil {
+		if env, err = r.PluginEnv(spec.PluginID); err != nil {
+			return Result{}, err
+		}
+	}
 	switch spec.Handler {
 	case "builtin":
 		h, ok := r.builtins[name]
@@ -130,9 +139,9 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, specs []config.T
 		}
 		out, err = h(ctx, ec, args)
 	case "exec":
-		out, err = Text(RunExecTool(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args))
+		out, err = Text(RunExecTool(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args, env))
 	case "http":
-		out, err = Text(RunHTTPTool(ctx, spec, args))
+		out, err = Text(RunHTTPTool(ctx, spec, args, env))
 	case "mcp":
 		if r.MCP == nil {
 			return Result{}, fmt.Errorf("MCP servers are not running")

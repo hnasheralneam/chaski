@@ -74,6 +74,20 @@ func TestRateLimitsAreRetriedLonger(t *testing.T) {
 	}
 }
 
+func TestFallbackShortensTheWait(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		http.Error(w, "busy", http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "")
+	c.retryDelays, c.busyDelays = []time.Duration{1}, []time.Duration{1, 1, 1}
+	if _, err := c.StreamChat(context.Background(), ChatRequest{Model: "m", HasFallback: true}, nil); err == nil || calls != 2 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}
+
 func TestStreamChatStall(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // the server notices a disconnect only after the body is read

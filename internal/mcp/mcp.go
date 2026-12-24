@@ -52,6 +52,8 @@ type Manager struct {
 	blobs *blobs.Store
 	ctx   context.Context
 
+	fileMu sync.Mutex // held while mcp.json is changed
+
 	mu    sync.Mutex
 	conns map[string]*conn
 }
@@ -81,6 +83,9 @@ func (m *Manager) Start() error {
 func (m *Manager) connect(name string, s Server) <-chan struct{} {
 	ctx, cancel := context.WithCancel(m.ctx)
 	c := &conn{server: s, state: "connecting", cancel: cancel}
+	if s.Disabled {
+		c.state = "disabled"
+	}
 	done := make(chan struct{})
 	m.mu.Lock()
 	old := m.conns[name]
@@ -88,7 +93,6 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 	m.mu.Unlock()
 	old.close()
 	if s.Disabled {
-		c.state = "disabled"
 		close(done)
 		return done
 	}
@@ -254,27 +258,32 @@ func (m *Manager) Save(name string, s Server) error {
 	if err := s.validate(name); err != nil {
 		return err
 	}
-	servers, err := load(m.path)
+	err := m.change(func(servers map[string]Server) {
+		unmask(s.Env, servers[name].Env)
+		unmask(s.Headers, servers[name].Headers)
+		servers[name] = s
+	})
 	if err != nil {
-		return err
-	}
-	unmask(s.Env, servers[name].Env)
-	unmask(s.Headers, servers[name].Headers)
-	servers[name] = s
-	if err := save(m.path, servers); err != nil {
 		return err
 	}
 	<-m.connect(name, s)
 	return nil
 }
 
-func (m *Manager) Remove(name string) error {
+// change rewrites mcp.json, one change at a time.
+func (m *Manager) change(edit func(map[string]Server)) error {
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
 	servers, err := load(m.path)
 	if err != nil {
 		return err
 	}
-	delete(servers, name)
-	if err := save(m.path, servers); err != nil {
+	edit(servers)
+	return save(m.path, servers)
+}
+
+func (m *Manager) Remove(name string) error {
+	if err := m.change(func(servers map[string]Server) { delete(servers, name) }); err != nil {
 		return err
 	}
 	m.mu.Lock()

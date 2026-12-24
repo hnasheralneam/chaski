@@ -4,9 +4,12 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -17,9 +20,11 @@ import (
 	"chaski/internal/config"
 	"chaski/internal/discord"
 	"chaski/internal/llm"
+	"chaski/internal/logs"
 	"chaski/internal/mcp"
 	"chaski/internal/memory"
 	"chaski/internal/notify"
+	"chaski/internal/plugins"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
 	"chaski/internal/tools"
@@ -30,15 +35,29 @@ import (
 func main() {
 	home := flag.String("home", "", "path to CHASKI_HOME directory holding config and agent data (default: $CHASKI_HOME or ./data)")
 	flag.Parse()
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50) // a little more CPU while busy, for a third less memory
+	}
 
 	cfg, err := config.LoadFromHome(*home)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
 
+	serverLog, err := logs.Open(filepath.Join(cfg.Workspace.ConfigDir, "logs"), cfg.Redact)
+	if err != nil {
+		log.Printf("server log: %v", err)
+	}
+	log.SetOutput(serverLog)
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Taken before anything else: a second copy must stop here, not settle the sessions the first one is running.
+	listener, err := net.Listen("tcp", cfg.Server.ListenAddr)
+	if err != nil {
+		log.Fatalf("http server: %v", err)
+	}
 	st, err := store.New(ctx, cfg.Database.DSN)
 	if err != nil {
 		log.Fatalf("init store: %v", err)
@@ -60,7 +79,18 @@ func main() {
 
 	mcpServers := mcp.New(ctx, filepath.Join(cfg.Workspace.ConfigDir, "mcp.json"), cfg.Workspace.Path, bl)
 	defer mcpServers.Close()
-	reg.MCP, cfg.ExtraTools = mcpServers.Call, mcpServers.Tools
+	pluginMgr, err := plugins.New(cfg.Workspace.ConfigDir)
+	if err != nil {
+		log.Printf("plugins: %v", err)
+	}
+	pluginMgr.OnChange = func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
+	reg.MCP, reg.PluginEnv = mcpServers.Call, pluginMgr.EnvFor
+	cfg.ExtraTools = func() []config.ToolSpec {
+		return append(pluginMgr.Tools(), mcpServers.Tools()...)
+	}
+	cfg.PluginApprovals = pluginMgr.Approvals
+	cfg.PluginSecrets = pluginMgr.Secrets
+	cfg.PluginContext = pluginMgr.ContextLine
 	if err := mcpServers.Start(); err != nil {
 		log.Fatalf("mcp servers: %v", err)
 	}
@@ -79,7 +109,7 @@ func main() {
 	}
 	memory.New(cfg, st, llmClient, w).Start(ctx)
 	for name, reason := range cfg.UnavailableTools() {
-		log.Printf("tool %s is off: %s", name, reason)
+		logs.Info("tool %s is off: %s", name, reason)
 	}
 
 	if cfg.Discord.BotToken != "" && cfg.Discord.ChannelID != "" {
@@ -90,7 +120,7 @@ func main() {
 		if err := bridge.Start(ctx); err != nil {
 			log.Fatalf("start discord: %v", err)
 		}
-		log.Printf("discord bridge active on channel %s", cfg.Discord.ChannelID)
+		logs.Info("discord bridge active on channel %s", cfg.Discord.ChannelID)
 	}
 
 	webFS, err := web.DistFS()
@@ -98,9 +128,9 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	srv := api.NewServer(ctx, api.Deps{
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Web: webFS,
+		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Logs: serverLog, Web: webFS,
 	})
-	httpSrv := &http.Server{Addr: cfg.Server.ListenAddr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	stopped := make(chan struct{})
 	go func() {
@@ -113,10 +143,10 @@ func main() {
 	}()
 
 	if !cfg.IsLoopback() && cfg.Server.AuthToken == "" {
-		log.Printf("WARNING: %s is reachable from other machines and AUTH_TOKEN is empty; anyone who can connect can run commands here", cfg.Server.ListenAddr)
+		logs.Info("WARNING: %s is reachable from other machines and AUTH_TOKEN is empty; anyone who can connect can run commands here", cfg.Server.ListenAddr)
 	}
-	log.Printf("chaski listening on %s (workspace=%s)", cfg.Server.ListenAddr, cfg.Workspace.Path)
-	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	logs.Info("chaski listening on %s (workspace=%s)", cfg.Server.ListenAddr, cfg.Workspace.Path)
+	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("http server: %v", err)
 	}
 	<-stopped

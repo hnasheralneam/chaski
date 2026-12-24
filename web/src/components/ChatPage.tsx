@@ -1,22 +1,28 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { api, type NewSession } from '../api';
 import type { useSessions } from '../hooks/useSessions';
+import { usePending } from '../hooks/usePending';
+import { NEW_SESSION, restoreDraft } from '../lib/drafts';
 import type { Unsent } from '../lib/recovery';
+import { parseCommand } from '../lib/commands';
 import { activeEvents, currentTodos } from '../lib/turns';
-import { segmented } from '../theme/m3';
+import { m3Tokens, segmented } from '../theme/m3';
 import type { Attachment, Session, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
 import { AsideCard, type AsideQuestion } from './AsideCard';
 import { ChatView } from './ChatView';
 import { Composer, type SendMode } from './Composer';
-import { AgentsPanel, JobsPanel, TodoPanel } from './Dock';
+import { AgentsPanel, GoalPanel, JobsPanel, TodoPanel } from './Dock';
 import { FilesPanel } from './FilesPanel';
+import { LoadError } from './LoadError';
 import { QueueTray } from './QueueTray';
 import { SessionHeader } from './SessionHeader';
 import type { SessionActions } from './SessionMenu';
 import { SessionOptions, type Options } from './SessionOptions';
 import { Emblem, Loader } from './Shapes';
+import { StartOverview } from './StartOverview';
+import { UserMessage } from './UserMessage';
 import { useAppearance } from '../theme/appearance';
 import { Backdrop } from './Backdrop';
 import type { ChatActions } from './TurnView';
@@ -32,10 +38,13 @@ interface Props {
   /** Reasoning efforts of models known to accept only some, by alias. */
   effortLevels: Record<string, string[]>;
   showThinking: boolean;
+  /** Runs already pass the step limit by themselves. */
+  autoContinue: boolean;
   focusSeq?: number;
   isMobile: boolean;
   actions: SessionActions;
   onOpen: (id: string) => void;
+  onNew: () => void;
   onInspect: (ev: SessionEvent) => void;
   onOpenDrawer: () => void;
   /** Runs an API call, reports failures, and returns whether it succeeded. */
@@ -45,8 +54,8 @@ interface Props {
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, defaults, effortLevels, showThinking, focusSeq, isMobile, actions, onOpen, onInspect, onOpenDrawer, attempt, onError }: Props) {
-  const { sessions, detail, streaming, liveOutput, refreshDetail } = live;
+export function ChatPage({ sessionId, live, models, modelLabels, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError }: Props) {
+  const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -57,19 +66,43 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
   const id = session?.id;
+
+  // The prompt or tools may have changed on another page, or through a plugin or setting.
+  const loadedRef = useRef(false);
+  loadedRef.current = Boolean(detail);
+  useEffect(() => { if (loadedRef.current) refreshDetail(); }, [refreshDetail, settingsVersion, pluginsVersion]);
+
   const readOnly = Boolean(session?.parent_id);
   const options: Options = session ?? { ...defaults, ...chosen };
 
-  const send = (text: string, mode: SendMode, attachments: Attachment[]) => attempt(async () => {
-    if (sessionId) {
-      await api.sendMessage(sessionId, { text, mode, attachments });
+  const busy = Boolean(session && session.status !== 'idle');
+  const { pending, begin, visible } = usePending(sessionId, detail);
+
+  const send = async (text: string, mode: SendMode, attachments: Attachment[]) => {
+    const command = parseCommand(text);
+    const goal = command?.name === 'goal' ? command.rest : undefined;
+    const deliver = (to: string) => (goal !== undefined ? api.goal(to, goal, attachments) : api.sendMessage(to, { text, mode, attachments }));
+    // The server words a goal itself, so only an ordinary message can be shown ahead of it.
+    const message = goal === undefined ? begin(text, attachments, all?.[all.length - 1]?.seq ?? 0, busy && mode === 'queue') : undefined;
+    let target = sessionId;
+    const sent = await attempt(async () => {
+      if (!target) {
+        if (goal && /^(pause|resume|clear)$/i.test(goal)) throw new Error('No goal is set yet. Type /goal and what to achieve.');
+        // A session is created with its first message, so opening the start screen leaves no empty rows.
+        target = (await api.createSession(options satisfies NewSession)).id;
+        message?.in(target);
+        onOpen(target);
+      }
+      await deliver(target);
+    });
+    if (sent) {
+      message?.taken();
       return;
     }
-    // A session is created with its first message, so opening the start screen leaves no empty rows.
-    const s = await api.createSession(options satisfies NewSession);
-    onOpen(s.id);
-    await api.sendMessage(s.id, { text, mode, attachments });
-  });
+    // Where the session was already created, the message waits there to be sent again.
+    restoreDraft(target ?? NEW_SESSION, { text, files: attachments });
+    message?.failed();
+  };
 
   const ask = (question: string) => {
     if (!sessionId) {
@@ -96,14 +129,19 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
         if (model) await api.patchSession(id, { model_alias: model });
         await api.resumeSession(id);
       }),
+      ...(!autoContinue && {
+        alwaysContinue: () => attempt(async () => {
+          await api.putSettings({ ...(await api.getSettings()).settings, auto_continue: true });
+          await api.resumeSession(id);
+        }),
+      }),
       sendUnsent: (messages: Unsent[]) => attempt(async () => {
         for (const m of messages) await api.sendMessage(id, { text: m.text, mode: 'queue', attachments: m.attachments });
       }),
       branch: (seq: number) => attempt(async () => onOpen((await api.branch(id, seq)).id)),
     }),
-  }), [attempt, id, onInspect, onOpen, readOnly]);
+  }), [attempt, autoContinue, id, onInspect, onOpen, readOnly]);
 
-  const busy = Boolean(session && session.status !== 'idle');
   const approvals = detail?.approvals ?? [];
   const asker = detail?.children?.find((c) => c.id === approvals[0]?.session_id)?.title;
   const stop = (target: string) => attempt(() => api.stopSession(target));
@@ -116,8 +154,9 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
           <Box sx={{ ...segmented, '&:not(:empty)': { mb: 1 } }}>
             <AgentsPanel agents={detail.children ?? []} onOpen={onOpen} onStop={stop} />
             <JobsPanel jobs={detail.jobs ?? []} onKill={(jid) => attempt(() => api.killJob(id, jid))} />
+            <GoalPanel goal={detail.session.goal} onCommand={(command) => attempt(() => api.goal(id, command))} />
             <TodoPanel todos={todos} />
-            <QueueTray queue={detail.queue || []} running={busy} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
+            <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
           {approvals[0] && <ApprovalCard key={approvals[0].id} approval={approvals[0]} more={approvals.length - 1} asker={asker} onDecide={(d, note) => attempt(() => api.decide(approvals[0].id, d, note))} />}
         </>
@@ -130,8 +169,10 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
         </Stack>
       ) : (
         <Composer
-          key={sessionId ?? 'new'}
+          key={sessionId ?? NEW_SESSION}
+          draftId={sessionId ?? NEW_SESSION}
           busy={busy}
+          locked={!sessionId && Boolean(pending)}
           onSend={send}
           onStop={() => sessionId && stop(sessionId)}
           onAside={ask}
@@ -143,24 +184,45 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
   );
 
   const start = (
-    <Stack justifyContent="center" sx={{ flex: 1, pb: 12 }}>
+    <Stack sx={{ flex: 1, minHeight: 0, overflow: 'auto', '&::before, &::after': { content: '""', flex: '1 0 24px' }, '& > *': { flexShrink: 0 } }}>
       <Stack alignItems="center" spacing={2.5} sx={{ mb: 4, px: 2 }}>
         <Emblem size={isMobile ? 96 : 128} />
         <Typography component="p" variant="h3" sx={{ textAlign: 'center', fontSize: { xs: 34, md: 46 } }}>What needs doing?</Typography>
       </Stack>
       {dock}
+      <StartOverview sessions={sessions} approvals={asked} folder={options.workspace_path} onOpen={onOpen} onFolder={(workspace_path) => change({ workspace_path })} />
     </Stack>
+  );
+
+  // The first message of a session, from the moment it is sent until the session has loaded.
+  const opening = pending && (
+    <>
+      <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+        <Box sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2 }}><UserMessage event={pending.event} sending /></Box>
+      </Box>
+      {dock}
+    </>
   );
 
   return (
     <>
-      <SessionHeader detail={detail} isMobile={isMobile} actions={actions} onOpenDrawer={onOpenDrawer} onOpenFiles={() => setFilesOpen(true)} onOpenParent={onOpen} />
-      {!sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : detail ? (
+      <SessionHeader detail={detail} title={sessionId ? sessions.find((s) => s.id === sessionId)?.title ?? '' : 'New session'} isMobile={isMobile} actions={actions} onOpenDrawer={onOpenDrawer} onOpenFiles={() => setFilesOpen(true)} onOpenParent={onOpen} />
+      {!detail && !loadError && opening ? opening : !sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : detail ? (
         <>
-          <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} events={events} streaming={streaming} liveOutput={liveOutput} focusSeq={focusSeq} showThinking={showThinking} models={models} modelLabels={modelLabels} actions={chatActions} />
+          {detail.header_outdated && (
+            <Box sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1, flexShrink: 0 }}>
+              <Stack role="status" direction="row" alignItems="center" spacing={2} sx={{ px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
+                <Typography variant="body2" sx={{ flex: 1 }}>This session still uses an older prompt or tool set.</Typography>
+                <Button size="small" color="inherit" onClick={() => actions.reloadTools(detail.session)}>Reload</Button>
+              </Stack>
+            </Box>
+          )}
+          <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} events={events} live={live.live} focusSeq={focusSeq} showThinking={showThinking} models={models} modelLabels={modelLabels} actions={chatActions} pending={pending && !pending.queued ? pending.event : undefined} />
           {dock}
           <FilesPanel open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} />
         </>
+      ) : loadError ? (
+        <LoadError error={loadError} onRetry={refreshDetail} onNew={onNew} />
       ) : (
         <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>
       )}

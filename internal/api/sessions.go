@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +26,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "approvals": s.pendingApprovals(r, sessions)})
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +37,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		Effort     string `json:"effort"`
 		Approval   string `json:"approval"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	alias, _, err := s.cfg.ResolveModel(body.ModelAlias)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -85,7 +90,10 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stats := compaction.Measure(events, store.BuildSurface(events))
-	_, modelCfg, _ := s.cfg.ResolveModel(sess.ModelAlias)
+	alias, modelCfg, err := s.cfg.SessionModel(sess.ModelAlias)
+	if err == nil {
+		sess.ModelAlias = alias // the model the next message goes to
+	}
 
 	// Opening the session counts as having read it, unless the client already holds every event.
 	// A client that already holds part of the log receives only what is newer.
@@ -98,14 +106,14 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		sess.SeenAt = &now
 	}
-	events = slices.DeleteFunc(events, func(ev store.Event) bool { return ev.Seq <= after })
+	events = events[sort.Search(len(events), func(i int) bool { return events[i].Seq > after }):]
+	outdated := s.headerOutdated(sess)
 	if sess.RequestHeader != nil && r.URL.Query().Get("header") == sess.RequestHeader.HeaderHash {
 		sess.RequestHeader = nil
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeDetail(w, events, map[string]any{
 		"session":       sess,
-		"events":        events,
 		"queue":         s.agent.ListQueue(id),
 		"token_stats":   stats,
 		"context_limit": modelCfg.ContextWindow,
@@ -113,7 +121,44 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"children":      children,
 		"jobs":          s.agent.Jobs(id),
 		"approvals":     s.agent.Approvals(id),
+
+		"header_outdated": outdated,
 	})
+}
+
+// headerOutdated reports whether reloading would change the session's prompt or tools.
+// Subagents have their own tool set and cannot be reloaded.
+func (s *Server) headerOutdated(sess *store.Session) bool {
+	if sess.ParentID != nil || sess.RequestHeader == nil {
+		return false
+	}
+	latest, err := s.cfg.Snapshot()
+	return err == nil && latest.HeaderHash != sess.RequestHeader.HeaderHash
+}
+
+// writeDetail sends a session event by event, because a long one would take several times its size in memory at once.
+func writeDetail(w http.ResponseWriter, events []store.Event, rest map[string]any) {
+	head, err := json.Marshal(rest)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	out := bufio.NewWriterSize(w, 32<<10)
+	enc := json.NewEncoder(out)
+	_, _ = out.Write(head[:len(head)-1])
+	_, _ = out.WriteString(`,"events":[`)
+	for i := range events {
+		if i > 0 {
+			_ = out.WriteByte(',')
+		}
+		if enc.Encode(&events[i]) != nil {
+			return // the client is gone
+		}
+	}
+	_, _ = out.WriteString("]}")
+	_ = out.Flush()
 }
 
 // handleEventRequest returns the model request behind an assistant message, rebuilt from the events before it.
@@ -173,6 +218,7 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 		Title      string  `json:"title"`
 		ModelAlias string  `json:"model_alias"`
 		Archived   *bool   `json:"archived"`
+		Pinned     *bool   `json:"pinned"`
 		Effort     *string `json:"effort"`
 		Approval   string  `json:"approval"`
 	}
@@ -200,6 +246,12 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.store.UpdateSessionOptions(r.Context(), id, body.ModelAlias, body.Approval, body.Effort); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	if body.Pinned != nil {
+		if err := s.store.SetSessionPinned(r.Context(), id, *body.Pinned); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}

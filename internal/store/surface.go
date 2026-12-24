@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/google/uuid"
 )
@@ -102,8 +101,7 @@ func BuildSurface(events []Event) *Surface {
 	for _, ev := range ActiveEvents(events) {
 		switch ev.Kind {
 		case KindUserMessage:
-			var p textPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[textPayload](&ev)
 			if p.ContextHash != "" {
 				lastContextHash = p.ContextHash
 			}
@@ -120,8 +118,7 @@ func BuildSurface(events []Event) *Surface {
 			})
 
 		case KindAssistantMessage:
-			var p textPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[textPayload](&ev)
 			if p.Content == "" && len(p.ToolCalls) == 0 {
 				continue
 			}
@@ -131,8 +128,7 @@ func BuildSurface(events []Event) *Surface {
 			})
 
 		case KindRunInterrupted:
-			var p interruptedPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[interruptedPayload](&ev)
 			if p.PartialContent != "" {
 				entries = append(entries, SurfaceEntry{
 					Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind,
@@ -141,8 +137,7 @@ func BuildSurface(events []Event) *Surface {
 			}
 
 		case KindRunResumed:
-			var p textPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[textPayload](&ev)
 			if p.WireContent != "" {
 				entries = append(entries, SurfaceEntry{
 					Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind,
@@ -151,16 +146,14 @@ func BuildSurface(events []Event) *Surface {
 			}
 
 		case KindToolResult:
-			var p toolResultPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[toolResultPayload](&ev)
 			entries = append(entries, SurfaceEntry{
 				Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind,
 				Message: WireMessage{Role: "tool", ToolCallID: p.ToolCallID, Name: p.Name, Content: p.Content, Images: p.Images},
 			})
 
 		case KindCompactionPrune:
-			var p prunePayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[prunePayload](&ev)
 			for i := range entries {
 				if entries[i].Seq == p.TargetSeq && entries[i].Kind == KindToolResult {
 					entries[i].Message.Content = p.Replacement
@@ -170,8 +163,7 @@ func BuildSurface(events []Event) *Surface {
 			}
 
 		case KindCompactionSum:
-			var p summaryPayload
-			_ = json.Unmarshal(ev.Payload, &p)
+			p := payloadOf[summaryPayload](&ev)
 			if p.SurfaceOp.Op == "replace" {
 				entries = applyReplaceFold(entries, ev.Seq, p)
 				// The context block may have been folded away, so the next user message carries a fresh one.

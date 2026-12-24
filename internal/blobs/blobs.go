@@ -89,12 +89,16 @@ func (s *Store) PutImage(ctx context.Context, data []byte, name string) (store.A
 		return store.Attachment{}, fmt.Errorf("image is too large (%d x %d pixels)", cfg.Width, cfg.Height)
 	}
 	w, h, mime := cfg.Width, cfg.Height, "image/"+format
-	if max(w, h) > maxImageSide || len(data) > maxImageBytes || (format != "png" && format != "jpeg") {
+	turn := 1
+	if format == "jpeg" {
+		turn = orientation(data)
+	}
+	if turn != 1 || max(w, h) > maxImageSide || len(data) > maxImageBytes || (format != "png" && format != "jpeg") {
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			return store.Attachment{}, fmt.Errorf("decode image: %w", err)
 		}
-		img = shrink(img)
+		img = upright(shrink(img), turn)
 		w, h = img.Bounds().Dx(), img.Bounds().Dy()
 		if data, mime, err = encode(img); err != nil {
 			return store.Attachment{}, err

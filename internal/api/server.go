@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
 
@@ -12,8 +13,10 @@ import (
 	"chaski/internal/backdrop"
 	"chaski/internal/blobs"
 	"chaski/internal/config"
+	"chaski/internal/logs"
 	"chaski/internal/mcp"
 	"chaski/internal/notify"
+	"chaski/internal/plugins"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
 	"chaski/internal/wiki"
@@ -32,6 +35,8 @@ type Deps struct {
 	Push      *notify.Service
 	Schedules *schedule.Service
 	MCP       *mcp.Manager
+	Plugins   *plugins.Manager
+	Logs      *logs.Log
 	Web       fs.FS
 }
 
@@ -44,6 +49,8 @@ type Server struct {
 	push      *notify.Service
 	schedules *schedule.Service
 	mcp       *mcp.Manager
+	plugins   *plugins.Manager
+	logs      *logs.Log
 	ws        *WSHub
 	webFS     fs.FS
 	backdrops *backdrop.Service
@@ -52,7 +59,7 @@ type Server struct {
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, blobs: d.Blobs,
-		push: d.Push, schedules: d.Schedules, mcp: d.MCP, ws: NewWSHub(), webFS: d.Web,
+		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(),
 	}
 	s.startEventFanout(ctx)
@@ -79,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/resume", s.handleResumeSession)
 	mux.HandleFunc("POST /api/sessions/{id}/queue/send", s.handleSendQueue)
 	mux.HandleFunc("POST /api/sessions/{id}/btw", s.handleAside)
+	mux.HandleFunc("POST /api/sessions/{id}/goal", s.handleGoal)
 	mux.HandleFunc("POST /api/sessions/{id}/compact", s.handleCompactSession)
 	mux.HandleFunc("POST /api/sessions/{id}/reload-tools", s.handleReloadTools)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
@@ -103,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/schedules/{id}/run", s.handleRunSchedule)
 	mux.HandleFunc("GET /api/schedules/{id}/runs", s.handleScheduleRuns)
 
+	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
 	mux.HandleFunc("GET /api/push/key", s.handlePushKey)
 	mux.HandleFunc("POST /api/push/subscriptions", s.handlePushSubscribe)
@@ -111,6 +120,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/mcp", s.handleMCPList)
 	mux.HandleFunc("PUT /api/mcp/{name}", s.handleMCPSave)
 	mux.HandleFunc("DELETE /api/mcp/{name}", s.handleMCPRemove)
+
+	if s.plugins != nil {
+		mux.HandleFunc("GET /api/plugins", s.handlePluginList)
+		mux.HandleFunc("PUT /api/plugins/{id}", s.handlePluginSetEnabled)
+		mux.HandleFunc("GET /api/plugins/{id}/ui", s.handlePluginUI)
+		mux.HandleFunc("POST /api/plugins/{id}/call/{action}", s.handlePluginCall)
+	}
 
 	mux.HandleFunc("GET /api/wiki", s.handleWikiList)
 	mux.HandleFunc("GET /api/wiki/{slug}", s.handleWikiRead)
@@ -127,12 +143,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/config/settings", s.handlePutSettings)
 
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeErr(w, http.StatusNotFound, errors.New("there is no such API endpoint"))
+	})
 	if s.webFS != nil {
 		mux.Handle("/", spaHandler(s.webFS))
 	}
 
-	return s.guard(s.authMiddleware(mux))
+	return s.guard(s.authMiddleware(compress(mux)))
 }
+
+// pagePolicy keeps sandboxed graphics and plugin pages, which are inline documents, from sending their frame to
+// another site.
+const pagePolicy = "frame-src 'none'"
 
 func spaHandler(staticFS fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(staticFS))
@@ -141,13 +164,21 @@ func spaHandler(staticFS fs.FS) http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
-		if strings.HasPrefix(p, "assets/") {
+		_, missing := fs.Stat(staticFS, p)
+		asset := strings.HasPrefix(p, "assets/")
+		if asset && missing != nil {
+			// A page from before an upgrade may ask for this; the app itself in its place would only confuse it.
+			http.NotFound(w, r)
+			return
+		}
+		if asset {
 			// Vite puts a content hash in these names.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Security-Policy", pagePolicy)
 		}
-		if _, err := fs.Stat(staticFS, p); err == nil {
+		if missing == nil {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -176,6 +207,8 @@ func writeOK(w http.ResponseWriter) {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	// A browser without a connection would otherwise answer from its cache, with an old conversation.
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -190,5 +223,8 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 }
 
 func writeErr(w http.ResponseWriter, status int, err error) {
+	if status >= 500 && !errors.Is(err, context.Canceled) {
+		log.Printf("api: %v", err)
+	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }

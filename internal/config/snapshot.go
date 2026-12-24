@@ -23,6 +23,11 @@ type ToolSpec struct {
 	TimeoutSec  int             `json:"timeout_sec,omitempty"`
 	// ReadOnly is set for MCP tools whose server says they change nothing.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// UIOnly marks a plugin action callable from its UI but hidden from the model.
+	UIOnly bool `json:"ui_only,omitempty"`
+	// PluginID and BaseDir are set for tools loaded from a plugin directory.
+	PluginID string `json:"plugin_id,omitempty"`
+	BaseDir  string `json:"base_dir,omitempty"`
 }
 
 type RequestHeader struct {
@@ -93,7 +98,9 @@ func LoadSnapshot(configDir string) (*RequestHeader, error) {
 		if err := json.Unmarshal(data, &spec); err != nil {
 			return nil, fmt.Errorf("parse tool %s: %w", e.Name(), err)
 		}
-		if err := validateToolSpec(&spec); err != nil {
+		// Only the plugin loader sets these; a file must not claim another plugin's secrets.
+		spec.PluginID, spec.BaseDir, spec.UIOnly = "", "", false
+		if err := ValidateToolSpec(&spec); err != nil {
 			return nil, fmt.Errorf("invalid tool %s: %w", e.Name(), err)
 		}
 		if _, dup := seen[spec.Name]; dup {
@@ -178,7 +185,8 @@ func (h *RequestHeader) WithTools(extra []ToolSpec) (*RequestHeader, error) {
 	return newHeader(h.SystemPrompt, specs)
 }
 
-func validateToolSpec(s *ToolSpec) error {
+// ValidateToolSpec checks that a tool schema has required fields and a supported handler.
+func ValidateToolSpec(s *ToolSpec) error {
 	if s.Name == "" {
 		return fmt.Errorf("missing name")
 	}

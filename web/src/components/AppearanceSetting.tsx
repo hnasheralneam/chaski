@@ -7,8 +7,9 @@ import DarkIcon from '@mui/icons-material/DarkModeOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import DiceIcon from '@mui/icons-material/CasinoOutlined';
 import PictureIcon from '@mui/icons-material/WallpaperOutlined';
+import DeviceIcon from '@mui/icons-material/ComputerOutlined';
 import CustomIcon from '@mui/icons-material/ColorizeOutlined';
-import { BASE_COLOR, setAppearance, sourceColor, useAppearance, type BackdropSource } from '../theme/appearance';
+import { BASE_COLOR, setAppearance, sourceColor, useAppearance, useSystemColor, type BackdropSource } from '../theme/appearance';
 import { chaski, m3Tokens, motion, useScheme } from '../theme/m3';
 import { generate, randomColor, STYLES } from '../theme/palettes';
 
@@ -63,8 +64,9 @@ export function AppearanceSetting() {
   const { mode, setMode } = useColorScheme();
   const scheme = useScheme();
   const a = useAppearance();
+  const systemColor = useSystemColor();
   const source = sourceColor(a);
-  const custom = source !== null && a.color !== 'picture' && !COLORS.some(([, c]) => c === a.color);
+  const custom = source !== null && a.color !== 'picture' && a.color !== 'system' && !COLORS.some(([, c]) => c === a.color);
   const previews = useMemo(() => STYLES.map((s) => {
     const c = generate(source ?? BASE_COLOR, s.id)[scheme];
     return { ...s, colors: [c.accent, c.secondaryContainer, c.tertiary] as [string, string, string] };
@@ -103,6 +105,9 @@ export function AppearanceSetting() {
       <Row title="Color">
         <Stack direction="row" flexWrap="wrap" gap={1.5}>
           <Swatch label="Chaski" on={source === null} onClick={() => setAppearance({ color: 'chaski' })}><Preview colors={[original.accent, original.secondaryContainer, original.tertiary]} size={44} /></Swatch>
+          {systemColor && (
+            <Swatch label="Match the system or browser" on={a.color === 'system'} color={systemColor} onClick={() => setAppearance({ color: 'system' })}><DeviceIcon sx={{ fontSize: 20, filter: 'drop-shadow(0 0 2px rgba(0,0,0,.7))' }} /></Swatch>
+          )}
           {a.backdrop !== 'off' && (
             <Swatch label="Match the start page picture" on={a.color === 'picture'} color={a.pictureColor} onClick={() => setAppearance({ color: 'picture' })}><PictureIcon sx={{ fontSize: 20, filter: 'drop-shadow(0 0 2px rgba(0,0,0,.7))' }} /></Swatch>
           )}

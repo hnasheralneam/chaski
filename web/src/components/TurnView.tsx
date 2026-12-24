@@ -22,6 +22,8 @@ export interface ChatActions {
   replace?: (message: SessionEvent, text: string, model?: string) => Promise<unknown>;
   /** Continues the last turn where it ended; absent where that is not possible. */
   resume?: (model?: string) => Promise<unknown>;
+  /** Continues, and turns on continuing past the step limit; absent when that is already on. */
+  alwaysContinue?: () => Promise<unknown>;
   sendUnsent?: (messages: Unsent[]) => Promise<unknown>;
   branch?: (seq: number) => void;
 }
@@ -111,7 +113,7 @@ function Items({ items: all, running, liveOutput, workspace, showThinking, actio
 
 export const TurnView = memo(function TurnView({ turn, last, running, streaming, liveOutput, workspace, showThinking, models, modelLabels, focusSeq, actions }: Props) {
   const { answer, user } = turn;
-  const foldable = Boolean(answer) && turn.toolCount > 0;
+  const foldable = Boolean(answer) && turn.work.some((w) => w.type === 'tool');
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -176,6 +178,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
           models={models}
           modelLabels={modelLabels}
           onContinue={actions.resume}
+          onAlwaysContinue={actions.alwaysContinue}
           onStartOver={onRetry && (() => onRetry())}
         />
       )}

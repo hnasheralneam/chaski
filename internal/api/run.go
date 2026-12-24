@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+var errNotQueued = errors.New("this message is no longer waiting; it was already sent")
+
 func (s *Server) handleEditQueue(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -26,7 +28,15 @@ func (s *Server) handleEditQueue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": s.agent.Actor(id).EditQueued(qid, body.Text)})
+	if strings.TrimSpace(body.Text) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("text is required"))
+		return
+	}
+	if !s.agent.Actor(id).EditQueued(qid, body.Text) {
+		writeErr(w, http.StatusConflict, errNotQueued)
+		return
+	}
+	writeOK(w)
 }
 
 func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +44,11 @@ func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": s.agent.Actor(id).CancelQueued(r.PathValue("qid"))})
+	if !s.agent.Actor(id).CancelQueued(r.PathValue("qid")) {
+		writeErr(w, http.StatusConflict, errNotQueued)
+		return
+	}
+	writeOK(w)
 }
 
 func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +84,32 @@ func (s *Server) handleSendQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.agent.Release(id)
 	writeOK(w)
+}
+
+// handleGoal runs what the user typed after /goal.
+func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Command     string             `json:"command"`
+		Attachments []store.Attachment `json:"attachments"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	goal, err := s.agent.Goal(r.Context(), id, body.Command, body.Attachments...)
+	var refused agent.GoalError
+	switch {
+	case errors.As(err, &refused):
+		writeErr(w, http.StatusConflict, err)
+	case err != nil:
+		writeStoreErr(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"goal": goal})
+	}
 }
 
 func (s *Server) handleCompactSession(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import FileIcon from '@mui/icons-material/DescriptionOutlined';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import SessionIcon from '@mui/icons-material/ForumOutlined';
+import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import TerminalIcon from '@mui/icons-material/TerminalOutlined';
 import ToolIcon from '@mui/icons-material/BuildOutlined';
 import WikiIcon from '@mui/icons-material/MenuBookOutlined';
@@ -19,6 +20,7 @@ const ICONS: [RegExp, typeof ToolIcon][] = [
   [/^(execute|job)/, TerminalIcon],
   [/^todo/, ChecklistIcon],
   [/^schedule/, ScheduleIcon],
+  [/^settings$/, SettingsIcon],
   [/^(edit|write)$/, EditIcon],
   [/^read$/, FileIcon],
   [/search|grep|glob|find/, SearchIcon],

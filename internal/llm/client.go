@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,6 +50,9 @@ func NewClient(baseURL, apiKey string) *Client {
 		stallTimeout: 10 * time.Minute,
 	}
 }
+
+// toolNewsEvery is the pace at which a growing tool call is reported.
+const toolNewsEvery = 300 * time.Millisecond
 
 type sseChunk struct {
 	Choices []struct {
@@ -118,8 +122,11 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 			}
 		}
 		delays := c.retryDelays
-		if isBusy(err) || isUnreachable(err) {
+		switch {
+		case isUnreachable(err), isBusy(err) && !req.HasFallback:
 			delays = c.busyDelays
+		case errors.Is(err, errStalled) && req.HasFallback:
+			delays = nil
 		}
 		if err == nil || streamed || attempt >= len(delays) || !isTransient(ctx, err) {
 			return resp, err
@@ -170,7 +177,8 @@ func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(Strea
 
 	var contentBuf, reasoningBuf strings.Builder
 	toolMap := make(map[int]*store.WireToolCall)
-	var firstToken, lastToken time.Time
+	var firstToken, lastToken, toolNews time.Time
+	toolBytes := 0
 	var tel Telemetry
 
 	stampToken := func() {
@@ -257,6 +265,11 @@ func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(Strea
 			}
 			if tc.Function.Arguments != "" {
 				cur.Function.Arguments += tc.Function.Arguments
+				toolBytes += len(tc.Function.Arguments)
+			}
+			if cur.Function.Name != "" && lastToken.Sub(toolNews) >= toolNewsEvery {
+				toolNews = lastToken
+				onDelta(StreamDelta{ToolName: cur.Function.Name, ToolBytes: toolBytes})
 			}
 		}
 	}

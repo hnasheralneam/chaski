@@ -97,3 +97,71 @@ func TestScheduleLifecycle(t *testing.T) {
 		t.Fatalf("runs must stay out of the session list, got %d", len(visible))
 	}
 }
+
+func TestFinishedAndPausedTasks(t *testing.T) {
+	s, st := newService(t)
+	ctx := context.Background()
+	sess, _ := st.CreateSession(ctx, store.NewSession{WorkspacePath: "/w", Header: &config.RequestHeader{}})
+	ec := tools.ExecContext{SessionID: sess.ID}
+	if _, err := s.Tool(ctx, ec, toolArgs{Action: "create", Title: "Bread", Prompt: "Bread", InMinutes: 5}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListSchedules(ctx)
+	id := list[0].ID
+	off := false
+	if out, err := s.Tool(ctx, ec, toolArgs{Action: "update", ID: id.String(), Enabled: &off}); err != nil || !strings.Contains(out.Text, "paused") {
+		t.Fatalf("%q %v", out.Text, err)
+	}
+	// Changing a paused task does not start it again.
+	if out, err := s.Tool(ctx, ec, toolArgs{Action: "update", ID: id.String(), InMinutes: 9}); err != nil || !strings.Contains(out.Text, "paused") {
+		t.Fatalf("%q %v", out.Text, err)
+	}
+	if err := s.RunNow(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if runs, _ := st.ListScheduleRuns(ctx, id, 5); len(runs) == 1 && runs[0].Status == agent.TurnOK && runs[0].Trigger == "manual" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the manual run never finished")
+		}
+	}
+
+	on := true
+	if _, err := s.Tool(ctx, ec, toolArgs{Action: "update", ID: id.String(), Enabled: &on, InMinutes: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runDue(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.Tool(ctx, ec, toolArgs{Action: "list"}); !strings.Contains(out.Text, "finished") {
+		t.Fatalf("%q", out.Text)
+	}
+	if out, err := s.Tool(ctx, ec, toolArgs{Action: "update", ID: id.String(), InMinutes: 5}); err != nil || !strings.Contains(out.Text, "next run") {
+		t.Fatalf("a finished task with a new time must run: %q %v", out.Text, err)
+	}
+	for raw, ok := range map[string]bool{"2030-01-31T17:00": true, "2030-01-31 17:00": true, "2030-01-31T17:00:00Z": true, "tomorrow": false} {
+		if _, err := parseTime(raw); (err == nil) != ok {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}
+
+func TestStartSettlesOldRuns(t *testing.T) {
+	s, st := newService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.ctx = ctx
+	sc := &store.Schedule{Title: "t", Prompt: "p", Cron: "0 9 * * *", WorkspacePath: "/w"}
+	if err := s.Save(ctx, sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.StartScheduleRun(ctx, sc.ID, nil, "schedule")
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ := st.ListScheduleRuns(ctx, sc.ID, 5); len(runs) != 1 || runs[0].Status != "stopped" {
+		t.Fatalf("%+v", runs)
+	}
+}

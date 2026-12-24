@@ -96,3 +96,19 @@ func TestStreamChatContextOverflow(t *testing.T) {
 		t.Fatalf("expected ErrContextOverflow, got %v", err)
 	}
 }
+
+func TestContextOverflowIsRecognized(t *testing.T) {
+	for _, body := range []string{
+		`{"error":{"message":"litellm.ContextWindowExceededError: litellm.BadRequestError: x","code":"400"}}`,
+		`{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}`,
+		`{"error":{"message":"The input token count (99) exceeds the maximum number of tokens allowed (9)."}}`,
+		`{"error":{"message":"This model's maximum context length is 8192 tokens."}}`,
+	} {
+		if err := newAPIError(400, body); !errors.Is(err, ErrContextOverflow) {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	if err := newAPIError(400, `{"error":{"message":"bad tool"}}`); errors.Is(err, ErrContextOverflow) {
+		t.Error("an unrelated refusal is not an overflow")
+	}
+}

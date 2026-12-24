@@ -7,7 +7,7 @@ export type BackdropSource = 'off' | 'bing' | 'nasa' | 'any';
 export interface Picture { id: string; title: string; credit: string; link: string }
 
 export interface Appearance {
-  /** 'chaski' for the built-in colors, 'picture' to follow the start page picture, or a hex color. */
+  /** 'chaski' for the built-in colors, 'system' to follow the system's accent color, 'picture' to follow the start page picture, or a hex color. */
   color: string;
   style: StyleId;
   backdrop: BackdropSource;
@@ -26,7 +26,7 @@ const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', 
 function read(): Appearance {
   try {
     const a: Appearance = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
-    if (a.color !== 'chaski' && a.color !== 'picture' && !HEX.test(a.color)) a.color = DEFAULTS.color;
+    if (!['chaski', 'system', 'picture'].includes(a.color) && !HEX.test(a.color)) a.color = DEFAULTS.color;
     if (!STYLES.some((s) => s.id === a.style)) a.style = DEFAULTS.style;
     if (!['off', 'bing', 'nasa', 'any'].includes(a.backdrop)) a.backdrop = DEFAULTS.backdrop;
     if (!HEX.test(a.pictureColor)) a.pictureColor = DEFAULTS.pictureColor;
@@ -38,7 +38,31 @@ function read(): Appearance {
 
 let current = read();
 const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const publish = (next: Appearance) => { current = next; listeners.forEach((l) => l()); };
+
+/** The accent color the browser reports, or null when it does not support that. */
+function readSystemColor(): string | null {
+  if (!CSS.supports('color', 'AccentColor')) return null;
+  const probe = document.createElement('span');
+  // A fixed scheme keeps the color from changing between light and dark.
+  probe.style.cssText = 'display:none;color-scheme:light;color:AccentColor';
+  document.documentElement.append(probe);
+  const rgb = /^rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(probe).color);
+  probe.remove();
+  return rgb && `#${rgb.slice(1).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
+}
+
+let systemColor = readSystemColor();
+export const useSystemColor = () => useSyncExternalStore(subscribe, () => systemColor);
+
+// Browsers do not announce a new accent color, so look again when the user comes back from changing it.
+window.addEventListener('focus', () => {
+  const next = readSystemColor();
+  if (next === systemColor) return;
+  systemColor = next;
+  publish({ ...current });
+});
 
 // Other open tabs follow along.
 window.addEventListener('storage', (e) => { if (e.key === KEY) publish(read()); });
@@ -49,10 +73,17 @@ export function setAppearance(change: Partial<Appearance>) {
   publish(next);
 }
 
-export const useAppearance = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => current);
+export const useAppearance = () => useSyncExternalStore(subscribe, () => current);
 
 /** The color a theme is generated from, or null for the built-in one. */
-export const sourceColor = (a: Appearance) => (a.color === 'chaski' ? null : a.color === 'picture' ? a.pictureColor : a.color);
+export function sourceColor(a: Appearance): string | null {
+  switch (a.color) {
+    case 'chaski': return null;
+    case 'system': return systemColor;
+    case 'picture': return a.pictureColor;
+    default: return a.color;
+  }
+}
 
 /** Literal colors of both schemes, for places CSS variables cannot reach. */
 export function useColors(): Record<Scheme, Tokens> {

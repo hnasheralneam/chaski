@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"chaski/internal/blobs"
 	"chaski/internal/store/storetest"
@@ -84,5 +89,61 @@ func TestServerLifecycle(t *testing.T) {
 	}
 	if err := m.Save("gone", Server{Command: "/no/such/program"}); err != nil || m.List()[0].State != "failed" {
 		t.Fatalf("a server that cannot start must be shown as failed: %v %+v", err, m.List())
+	}
+}
+
+func TestConcurrentSavesAllCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	m := New(context.Background(), path, t.TempDir(), nil)
+	t.Cleanup(m.Close)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if err := m.Save(fmt.Sprintf("s%d", i), Server{Command: "x", Disabled: true}); err != nil {
+				t.Error(err)
+			}
+			_ = m.List()
+		})
+	}
+	wg.Wait()
+	if saved, err := load(path); err != nil || len(saved) != 20 {
+		t.Fatalf("%d servers were kept, %v", len(saved), err)
+	}
+	if err := m.Remove("s0"); err != nil || len(m.List()) != 19 || m.List()[0].State != "disabled" {
+		t.Fatalf("%v %+v", err, m.List()[0])
+	}
+}
+
+func TestWebServerGetsItsHeaders(t *testing.T) {
+	s := sdk.NewServer(&sdk.Implementation{Name: "web"}, nil)
+	sdk.AddTool(s, &sdk.Tool{Name: "ping"}, func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "pong"}}}, nil, nil
+	})
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer t0ken" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("MCP_TEST_TOKEN", "t0ken")
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	if err := save(path, map[string]Server{"web": {URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer ${MCP_TEST_TOKEN}"}}}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(context.Background(), path, t.TempDir(), nil)
+	t.Cleanup(m.Close)
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); m.List()[0].State != "ready"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%+v", m.List())
+		}
+	}
+	if out, err := m.Call(context.Background(), "mcp__web__ping", json.RawMessage("{}")); err != nil || out.Text != "pong" {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

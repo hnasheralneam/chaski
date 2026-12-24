@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import { api, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
-import { toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
+import { rebase, toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
 import { AppearanceSetting } from './AppearanceSetting';
 import { ApprovalRules } from './ApprovalRules';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
+import { ServerLog } from './ServerLog';
 import { Loader } from './Shapes';
 
 interface Props {
+  /** Changes when the settings were changed anywhere. */
+  version: number;
   onSaved: () => void;
   onError: (e: unknown) => void;
 }
@@ -46,7 +49,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ onSaved, onError }: Props) {
+export function SettingsView({ version, onSaved, onError }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -54,15 +57,24 @@ export function SettingsView({ onSaved, onError }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const accept = useCallback((r: SettingsResponse) => {
+  const savedRef = useRef<Draft | null>(null);
+
+  const accept = useCallback((r: SettingsResponse, keepEdits = false) => {
     const d = toDraft(r.settings);
+    const before = savedRef.current;
+    savedRef.current = d;
     setSaved(d);
-    setDraft(d);
+    setDraft((draft) => (keepEdits && draft && before ? rebase(draft, before, d) : d));
     setSystem(r.system);
     setLimits(r.context_limits ?? {});
   }, []);
 
-  useEffect(() => { api.getSettings().then(accept).catch(onError); }, [accept, onError]);
+  // A session or another tab may change the settings while this page is open.
+  useEffect(() => {
+    let current = true;
+    api.getSettings().then((r) => { if (current) accept(r, true); }).catch(onError);
+    return () => { current = false; };
+  }, [version, accept, onError]);
 
   if (!draft || !system) {
     return <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading settings" /></Box>;
@@ -89,7 +101,7 @@ export function SettingsView({ onSaved, onError }: Props) {
     <TextField fullWidth size="small" type={type} label={label} value={draft[key]} helperText={helperText} onChange={(e) => set({ [key]: e.target.value })} />
   );
 
-  const toggle = (label: string, key: 'showThinking' | 'autoMemory', hint: string) => (
+  const toggle = (label: string, key: 'showThinking' | 'autoMemory' | 'autoContinue', hint: string) => (
     <Box>
       <FormControlLabel control={<Switch checked={draft[key]} onChange={(e) => set({ [key]: e.target.checked })} />} label={label} />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{hint}</Typography>
@@ -111,7 +123,7 @@ export function SettingsView({ onSaved, onError }: Props) {
         <Section title="Appearance"><AppearanceSetting /></Section>
 
         <Section title="Models" hint="Add the model names exposed by your gateway, or click Query endpoint to pull their real context limits and vision support. Leave context empty to always use the limit the gateway reports.">
-          <ModelSettings limits={limits} rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} onLimits={(next) => setLimits((prev) => ({ ...prev, ...next }))} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })} />
+          <ModelSettings limits={limits} rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onLimits={(next) => setLimits((prev) => ({ ...prev, ...next }))} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })} onFallbacks={(fallbacks) => set({ fallbacks })} />
         </Section>
 
         <Section title="Sessions">
@@ -124,6 +136,7 @@ export function SettingsView({ onSaved, onError }: Props) {
             {text('Steps per turn', 'maxSteps', 'The agent stops after this many model calls.')}
           </Stack>
           <Stack spacing={1.5} sx={{ mt: 2 }}>
+            {toggle('Keep going while the plan is unfinished', 'autoContinue', 'At the step limit, Chaski goes on by itself if its plan moved and has items left, at most five times per message.')}
             {toggle('Show the model’s thinking', 'showThinking', 'Adds a folded “Thought” row before answers.')}
             {toggle('Remember lasting facts about me', 'autoMemory', 'After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing.')}
           </Stack>
@@ -153,6 +166,8 @@ export function SettingsView({ onSaved, onError }: Props) {
         <Section title="System" hint="Read-only. Change these in config.yaml or .env, then restart Chaski.">
           <SystemRows system={system} />
         </Section>
+
+        <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>
       </Box>
     </Box>
   );

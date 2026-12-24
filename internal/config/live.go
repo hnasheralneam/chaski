@@ -19,9 +19,11 @@ import (
 type Settings struct {
 	DefaultAlias    string                  `json:"default_alias"`
 	Models          map[string]ModelSetting `json:"models"`
+	Fallbacks       []string                `json:"fallbacks"`
 	PiModelAlias    string                  `json:"pi_model_alias"`
 	AutoTitleMode   string                  `json:"auto_title_mode"`
 	MaxSteps        int                     `json:"max_steps"`
+	AutoContinue    bool                    `json:"auto_continue"`
 	Threshold       float64                 `json:"compaction_threshold"`
 	KeepRecentTurns int                     `json:"keep_recent_turns"`
 	PruneMinBytes   int                     `json:"prune_min_bytes"`
@@ -65,9 +67,11 @@ func (c *Config) settingsLocked() Settings {
 	return Settings{
 		DefaultAlias:    c.LiteLLM.DefaultAlias,
 		Models:          models,
+		Fallbacks:       append([]string{}, c.LiteLLM.Fallbacks...),
 		PiModelAlias:    c.Pi.ModelAlias,
 		AutoTitleMode:   c.Sessions.AutoTitleMode,
 		MaxSteps:        c.Agent.MaxSteps,
+		AutoContinue:    c.Agent.AutoContinue,
 		Threshold:       c.Compaction.Threshold,
 		KeepRecentTurns: c.Compaction.KeepRecentTurns,
 		PruneMinBytes:   c.Compaction.PruneMinBytes,
@@ -81,12 +85,30 @@ func (c *Config) settingsLocked() Settings {
 
 // UpdateSettings validates next, writes the values that changed to config.yaml, then applies them.
 func (c *Config) UpdateSettings(next Settings) error {
-	if err := next.validate(); err != nil {
-		return invalidError{err}
-	}
+	_, _, err := c.changeSettings(func(Settings) (Settings, error) { return next, nil })
+	return err
+}
+
+// changeSettings applies change to the current settings without letting another change in between.
+func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, next Settings, err error) {
 	c.sessionsMu.Lock()
-	defer c.sessionsMu.Unlock()
-	old := c.settingsLocked()
+	old = c.settingsLocked()
+	if next, err = change(old); err == nil {
+		err = next.validate()
+	}
+	if err != nil {
+		err = invalidError{err}
+	} else {
+		err = c.applyLocked(old, next)
+	}
+	c.sessionsMu.Unlock()
+	if err == nil && c.OnSettings != nil {
+		c.OnSettings()
+	}
+	return old, next, err
+}
+
+func (c *Config) applyLocked(old, next Settings) error {
 	models := make(map[string]ModelConfig, len(next.Models))
 	for alias, m := range next.Models {
 		models[alias] = ModelConfig(m)
@@ -96,9 +118,11 @@ func (c *Config) UpdateSettings(next Settings) error {
 	}
 	c.LiteLLM.DefaultAlias = next.DefaultAlias
 	c.LiteLLM.Models = models
+	c.LiteLLM.Fallbacks = next.Fallbacks
 	c.Pi.ModelAlias = next.PiModelAlias
 	c.Sessions.AutoTitleMode = next.AutoTitleMode
 	c.Agent.MaxSteps = next.MaxSteps
+	c.Agent.AutoContinue = next.AutoContinue
 	c.Compaction.Threshold = next.Threshold
 	c.Compaction.KeepRecentTurns = next.KeepRecentTurns
 	c.Compaction.PruneMinBytes = next.PruneMinBytes
@@ -128,6 +152,14 @@ func (s Settings) validate() error {
 	if _, ok := s.Models[s.DefaultAlias]; !ok {
 		return fmt.Errorf("default model %q is not a configured alias", s.DefaultAlias)
 	}
+	for i, alias := range s.Fallbacks {
+		if _, ok := s.Models[alias]; !ok {
+			return fmt.Errorf("fallback model %q is not a configured alias", alias)
+		}
+		if slices.Contains(s.Fallbacks[:i], alias) {
+			return fmt.Errorf("fallback model %q is listed twice", alias)
+		}
+	}
 	if _, ok := s.Models[s.PiModelAlias]; !ok {
 		return fmt.Errorf("coding agent model %q is not a configured alias", s.PiModelAlias)
 	}
@@ -149,7 +181,7 @@ func (s Settings) validate() error {
 		return errors.New("tool results can only be shortened from 256 bytes up")
 	}
 	for _, r := range s.Approvals {
-		if err := r.validate(); err != nil {
+		if err := r.Validate(); err != nil {
 			return err
 		}
 	}
@@ -179,9 +211,11 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 	}{
 		{old.DefaultAlias != next.DefaultAlias, "litellm", "default_alias", next.DefaultAlias},
 		{!maps.Equal(old.Models, next.Models), "litellm", "models", models},
+		{!slices.Equal(old.Fallbacks, next.Fallbacks), "litellm", "fallbacks", next.Fallbacks},
 		{old.PiModelAlias != next.PiModelAlias, "pi", "model_alias", next.PiModelAlias},
 		{old.AutoTitleMode != next.AutoTitleMode, "sessions", "auto_title_mode", next.AutoTitleMode},
 		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
+		{old.AutoContinue != next.AutoContinue, "agent", "auto_continue", next.AutoContinue},
 		{old.Threshold != next.Threshold, "compaction", "threshold", next.Threshold},
 		{old.KeepRecentTurns != next.KeepRecentTurns, "compaction", "keep_recent_turns", next.KeepRecentTurns},
 		{old.PruneMinBytes != next.PruneMinBytes, "compaction", "prune_min_bytes", next.PruneMinBytes},

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Divider, ListItemIcon, ListItemText, Menu, MenuItem } from '@mui/material';
 import EditIcon from '@mui/icons-material/DriveFileRenameOutline';
 import CompressIcon from '@mui/icons-material/Compress';
@@ -5,6 +6,8 @@ import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
+import PinIcon from '@mui/icons-material/PushPinOutlined';
+import UnpinIcon from '@mui/icons-material/PushPin';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import { exportURL } from '../api';
 import type { Session } from '../types';
@@ -14,6 +17,7 @@ export interface SessionActions {
   compact: (s: Session) => void;
   reloadTools: (s: Session) => void;
   toggleArchive: (s: Session) => void;
+  togglePin: (s: Session) => void;
   remove: (s: Session) => void;
 }
 
@@ -21,10 +25,12 @@ interface Props {
   anchor: HTMLElement | null;
   session: Session | null;
   actions: SessionActions;
+  /** Shown first, where the header has no room for them. */
+  extra?: ReactNode;
   onClose: () => void;
 }
 
-export function SessionMenu({ anchor, session, actions, onClose }: Props) {
+export function SessionMenu({ anchor, session, actions, extra, onClose }: Props) {
   const run = (fn: (s: Session) => void) => () => {
     onClose();
     if (session) fn(session);
@@ -33,6 +39,11 @@ export function SessionMenu({ anchor, session, actions, onClose }: Props) {
 
   return (
     <Menu anchorEl={anchor} open={Boolean(anchor && session)} onClose={onClose}>
+      {extra}
+      <MenuItem onClick={run(actions.togglePin)}>
+        <ListItemIcon>{session?.pinned_at ? <UnpinIcon fontSize="small" /> : <PinIcon fontSize="small" />}</ListItemIcon>
+        <ListItemText>{session?.pinned_at ? 'Unpin' : 'Pin to top'}</ListItemText>
+      </MenuItem>
       <MenuItem onClick={run(actions.rename)}>
         <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
         <ListItemText>Rename</ListItemText>

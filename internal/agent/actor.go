@@ -25,11 +25,19 @@ type SessionActor struct {
 	mu         sync.Mutex
 	queue      []QueuedMessage
 	running    bool
+	current    string // the message whose turn is running
 	closed     bool
 	held       bool // set by Stop: queued messages wait until the user sends again
 	cancelTurn context.CancelFunc
 	turnDone   chan struct{}
 	wake       chan struct{}
+
+	// The goal itself is in the store. Rounds start only while it is armed, and not before goalAfter.
+	goalArmed bool
+	goalGen   int // counts how often the user armed it
+	goalAfter time.Time
+	inRound   bool   // the running turn is a round
+	turnGoal  string // the goal's ID when the turn began; only the turn uses it
 }
 
 func newSessionActor(mgr *Manager, sessionID uuid.UUID) *SessionActor {
@@ -52,11 +60,14 @@ func (a *SessionActor) enqueue(msg QueuedMessage) {
 	if msg.fromPerson() {
 		a.held = false
 	}
-	snapshot := a.queueCopyLocked()
+	a.broadcastQueueLocked()
 	a.mu.Unlock()
-
-	a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: snapshot})
 	a.signal()
+}
+
+// broadcastQueueLocked sends the queue while a.mu is held, so clients always see its versions in order.
+func (a *SessionActor) broadcastQueueLocked() {
+	a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: a.queueCopyLocked()})
 }
 
 func (a *SessionActor) ListQueue() []QueuedMessage {
@@ -65,41 +76,32 @@ func (a *SessionActor) ListQueue() []QueuedMessage {
 	return a.queueCopyLocked()
 }
 
+// EditQueued changes a waiting message. It reports false if the message is no longer waiting.
 func (a *SessionActor) EditQueued(id, text string) bool {
 	a.mu.Lock()
-	found := false
+	defer a.mu.Unlock()
 	for i := range a.queue {
 		if a.queue[i].ID == id {
 			a.queue[i].Text = text
-			found = true
-			break
+			a.broadcastQueueLocked()
+			return true
 		}
 	}
-	snapshot := a.queueCopyLocked()
-	a.mu.Unlock()
-	if found {
-		a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: snapshot})
-	}
-	return found
+	return false
 }
 
 func (a *SessionActor) CancelQueued(id string) bool {
 	a.mu.Lock()
-	found := false
+	defer a.mu.Unlock()
 	for i := range a.queue {
 		if a.queue[i].ID == id {
 			a.queue[i].finish(TurnResult{Status: TurnStopped})
 			a.queue = append(a.queue[:i], a.queue[i+1:]...)
-			found = true
-			break
+			a.broadcastQueueLocked()
+			return true
 		}
 	}
-	snapshot := a.queueCopyLocked()
-	a.mu.Unlock()
-	if found {
-		a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: snapshot})
-	}
-	return found
+	return false
 }
 
 func (a *SessionActor) isClosed() bool {
@@ -125,11 +127,15 @@ func (a *SessionActor) IsBusy() bool {
 // Interrupt cancels the active turn, preserves partial output, and prioritizes the new message next.
 func (a *SessionActor) Interrupt(msg QueuedMessage) {
 	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
 	cancel := a.cancelTurn
 	done := a.turnDone
 	a.queue = append([]QueuedMessage{msg}, a.queue...)
 	a.held = false
-	snapshot := a.queueCopyLocked()
+	a.broadcastQueueLocked()
 	a.mu.Unlock()
 
 	if cancel != nil {
@@ -138,13 +144,23 @@ func (a *SessionActor) Interrupt(msg QueuedMessage) {
 	if done != nil {
 		<-done
 	}
-	a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: snapshot})
 	a.signal()
 }
 
 // Stop cancels the active turn and holds queued messages, so stopping never starts the next one.
+// It pauses the goal too.
 func (a *SessionActor) Stop() {
+	a.pauseGoal()
+	a.stop("")
+}
+
+// stop ends the turn that message id started, or any turn when id is empty.
+func (a *SessionActor) stop(id string) {
 	a.mu.Lock()
+	if id != "" && a.current != id {
+		a.mu.Unlock()
+		return
+	}
 	a.held = len(a.queue) > 0
 	cancel := a.cancelTurn
 	done := a.turnDone
@@ -199,9 +215,27 @@ func (a *SessionActor) Compact(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_ = a.mgr.store.UpdateSessionStatus(ctx, a.sessionID, "compacting")
-	defer a.mgr.store.UpdateSessionStatus(context.Background(), a.sessionID, "idle")
-	changed, err := a.mgr.compactor.CompactManual(ctx, sess)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return ErrBusy
+	}
+	a.running, a.cancelTurn, a.turnDone = true, cancel, done
+	a.mu.Unlock()
+	a.setStatus("compacting")
+	defer func() {
+		a.setStatus("idle")
+		a.endTurn()
+	}()
+	changed, err := a.mgr.compactor.CompactManual(runCtx, sess)
+	if runCtx.Err() != nil && ctx.Err() == nil {
+		a.appendNotice("Compaction stopped.")
+		return nil
+	}
 	if err == nil && !changed {
 		a.appendNotice("Nothing to compact yet.")
 	}
@@ -215,7 +249,8 @@ func (a *SessionActor) run() {
 	}
 }
 
-// runNext executes the next queued message and reports whether there was one.
+// runNext executes the next queued message, or without one the next round of an armed goal, and reports whether there
+// was either.
 func (a *SessionActor) runNext() bool {
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
@@ -226,17 +261,26 @@ func (a *SessionActor) runNext() bool {
 	defer close(done)
 
 	a.mu.Lock()
-	if len(a.queue) == 0 || a.closed || a.held {
+	round := len(a.queue) == 0 && a.goalArmed && !time.Now().Before(a.goalAfter)
+	if len(a.queue) == 0 && !round || a.closed || a.held {
 		a.mu.Unlock()
 		return false
 	}
-	msg := a.queue[0]
-	a.queue = a.queue[1:]
-	a.running, a.cancelTurn, a.turnDone = true, cancel, done
-	snapshot := a.queueCopyLocked()
+	var msg QueuedMessage
+	if round {
+		msg = newMessage("", SourceGoal, nil)
+	} else {
+		msg, a.queue = a.queue[0], a.queue[1:]
+	}
+	a.inRound = round
+	a.running, a.current, a.cancelTurn, a.turnDone = true, msg.ID, cancel, done
+	a.broadcastQueueLocked()
 	a.mu.Unlock()
 
-	a.mgr.Broadcast(StreamEvent{Type: "queue_updated", SessionID: a.sessionID.String(), Queue: snapshot})
+	if round && !a.startRound(&msg) {
+		a.endTurn()
+		return true
+	}
 	result := TurnResult{Status: TurnOK}
 	// The agent may have looked at a job's result itself before this message was its turn.
 	if msg.jobID == "" || !a.mgr.tools.Jobs.Reported(msg.jobID) {
@@ -244,14 +288,20 @@ func (a *SessionActor) runNext() bool {
 		started := time.Now()
 		result = a.executeTurn(turnCtx, msg)
 		a.setStatus("idle")
-		a.announce(msg, result, time.Since(started))
+		if goesOn := a.settleGoal(result); !goesOn || msg.fromPerson() {
+			a.announce(msg, result, time.Since(started))
+		}
 	}
 
-	a.mu.Lock()
-	a.running, a.cancelTurn, a.turnDone = false, nil, nil
-	a.mu.Unlock()
+	a.endTurn()
 	msg.finish(result)
 	return true
+}
+
+func (a *SessionActor) endTurn() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.running, a.inRound, a.current, a.cancelTurn, a.turnDone = false, false, "", nil, nil
 }
 
 func (a *SessionActor) setStatus(status string) {
