@@ -2,7 +2,7 @@ export interface ToolSpec {
   name: string;
   description: string;
   parameters: unknown;
-  handler: 'builtin' | 'exec' | 'http';
+  handler: 'builtin' | 'exec' | 'http' | 'mcp';
   command?: string[];
   url?: string;
   timeout_sec?: number;
@@ -14,16 +14,28 @@ export interface RequestHeader {
   header_hash: string;
 }
 
+export type ApprovalMode = 'ask' | 'full';
+
 export interface Session {
   id: string;
   title: string;
   model_alias: string;
   workspace_path: string;
   discord_thread_id?: string;
-  request_header: RequestHeader;
+  /** Only present when a single session is loaded. */
+  request_header?: RequestHeader;
   last_seq: number;
-  status: 'idle' | 'running' | 'compacting';
+  status: 'idle' | 'running' | 'waiting' | 'compacting';
+  /** Reasoning effort; empty leaves it to the model. */
+  effort: string;
+  approval: ApprovalMode;
+  hidden?: boolean;
+  /** Set on subagent sessions. */
+  parent_id?: string;
+  parent_call_id?: string;
   archived_at?: string;
+  /** Set the last time the session was opened; events after it are unread. */
+  seen_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -55,6 +67,127 @@ export interface QueuedMessage {
   id: string;
   text: string;
   source: string;
+  attachments?: Attachment[];
+}
+
+/** An image is shown to the model; any other file is saved at path for the agent to open. */
+export interface Attachment {
+  sha256: string;
+  mime: string;
+  name: string;
+  width?: number;
+  height?: number;
+  path?: string;
+}
+
+export interface Approval {
+  id: string;
+  session_id: string;
+  root_id: string;
+  tool_call_id: string;
+  tool: string;
+  subject: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface Job {
+  id: string;
+  command: string;
+  status: string;
+  started_at: string;
+  finished_at?: string;
+  output: string;
+}
+
+export interface FileChange {
+  session_id: string;
+  seq: number;
+  created_at: string;
+  undone: boolean;
+  path: string;
+  before?: string;
+  after: string;
+  added: number;
+  removed: number;
+  diff: string;
+}
+
+export interface Schedule {
+  id: string;
+  title: string;
+  prompt: string;
+  cron: string;
+  session_id?: string;
+  model_alias: string;
+  workspace_path: string;
+  enabled: boolean;
+  next_run?: string;
+  last_status: string;
+  last_run?: string;
+}
+
+export interface ScheduleRun {
+  id: number;
+  session_id?: string;
+  trigger: string;
+  status: string;
+  summary: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface UsageRow {
+  day?: string;
+  model: string;
+  calls: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  ttft_ms: number;
+  prefill_tps: number;
+  decode_tps: number;
+}
+
+export interface UsageSession {
+  session_id: string;
+  title: string;
+  calls: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+}
+
+export interface UsageCall extends Omit<UsageSession, 'calls'> {
+  seq: number;
+  model: string;
+  ttft_ms: number;
+  total_ms: number;
+  created_at: string;
+}
+
+export interface Usage {
+  days: UsageRow[] | null;
+  models: UsageRow[] | null;
+  sessions: UsageSession[] | null;
+  slowest: UsageCall[] | null;
+}
+
+export interface McpServer {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  disabled?: boolean;
+}
+
+export interface McpStatus {
+  name: string;
+  server: McpServer;
+  state: 'connecting' | 'ready' | 'failed' | 'disabled';
+  error?: string;
+  tools: string[];
 }
 
 export interface TokenStats {
@@ -73,6 +206,11 @@ export interface SessionDetail {
   queue: QueuedMessage[];
   token_stats: TokenStats;
   context_limit: number;
+  /** Set once the model is known to accept only some reasoning efforts. */
+  effort_levels: string[] | null;
+  children: Session[] | null;
+  jobs: Job[] | null;
+  approvals: Approval[] | null;
 }
 
 export interface SearchHit {

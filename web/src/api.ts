@@ -1,12 +1,38 @@
-import type { RequestHeader, SearchHit, Session, SessionDetail, StreamEvent } from './types';
+import type { Picture } from './theme/appearance';
+import type { Settings, SettingsResponse } from './lib/settings';
+import type { Attachment, FileChange, McpServer, McpStatus, RequestHeader, Schedule, ScheduleRun, SearchHit, Session, SessionDetail, StreamEvent, Usage } from './types';
+
+export interface NewSession {
+  model_alias?: string;
+  workspace_path?: string;
+  effort?: string;
+  approval?: string;
+}
+
+export interface OutgoingMessage {
+  text: string;
+  mode: 'queue' | 'interrupt';
+  attachments?: Attachment[];
+  /** Takes back this earlier message, and everything after it, first. */
+  replace_seq?: number;
+}
+
+export interface Folders {
+  path: string;
+  parent: string;
+  folders: string[];
+  default: string;
+}
+
+export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'prompt' | 'cron' | 'model_alias' | 'workspace_path' | 'enabled'>> & { at?: string };
 
 export class UnauthorizedError extends Error {}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
   if (res.status === 401) throw new UnauthorizedError('unauthorized');
   if (!res.ok) {
@@ -21,18 +47,47 @@ export const api = {
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
   listSessions: (includeArchived = false) =>
     req<{ sessions: Session[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
-  createSession: (model_alias?: string) => req<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ model_alias }) }),
-  getSession: (id: string) => req<SessionDetail>(`/api/sessions/${id}`),
-  patchSession: (id: string, body: { title?: string; model_alias?: string; archived?: boolean }) =>
+  createSession: (body: NewSession) => req<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(body) }),
+  /** With `after` and `header`, returns only newer events and omits a header the client already has. */
+  getSession: (id: string, after = 0, header = '') =>
+    req<SessionDetail>(`/api/sessions/${id}${after ? `?after=${after}&header=${header}` : ''}`),
+  getEventRequest: (id: string, seq: number) =>
+    req<{ request: unknown; header_exact: boolean }>(`/api/sessions/${id}/events/${seq}/request`),
+  patchSession: (id: string, body: { title?: string; model_alias?: string; archived?: boolean; effort?: string; approval?: string }) =>
     req<Session>(`/api/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteSession: (id: string) =>
     req<{ ok: boolean }>(`/api/sessions/${id}`, { method: 'DELETE' }),
-  sendMessage: (id: string, text: string, mode: 'queue' | 'interrupt') =>
-    req(`/api/sessions/${id}/messages`, { method: 'POST', body: JSON.stringify({ text, mode }) }),
+  sendMessage: (id: string, message: OutgoingMessage) =>
+    req(`/api/sessions/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
   editQueue: (id: string, qid: string, text: string) =>
     req(`/api/sessions/${id}/queue/${qid}`, { method: 'PATCH', body: JSON.stringify({ text }) }),
   deleteQueue: (id: string, qid: string) =>
     req(`/api/sessions/${id}/queue/${qid}`, { method: 'DELETE' }),
+  /** Streams the answer to a side question that is not saved. */
+  aside: async (id: string, question: string, signal: AbortSignal, onDelta: (text: string) => void) => {
+    const res = await fetch(`/api/sessions/${id}/btw`, { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
+    if (res.status === 401) throw new UnauthorizedError('unauthorized');
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const lines = (rest + value).split('\n');
+      rest = lines.pop()!;
+      for (const line of lines.filter(Boolean)) {
+        const part: { delta?: string; error?: string } = JSON.parse(line);
+        if (part.error) throw new Error(part.error);
+        onDelta(part.delta ?? '');
+      }
+    }
+  },
+  backdrop: (source: string, not?: string) => req<Picture>(`/api/backdrop?${new URLSearchParams({ source, not: not ?? '' })}`),
+  backdropImage: (id: string) => `/api/backdrop/${id}/image`,
+  /** Continues a turn that ended early, keeping the steps it finished. */
+  resumeSession: (id: string) => req(`/api/sessions/${id}/resume`, { method: 'POST' }),
+  /** Sends the messages that stopping put on hold. */
+  sendQueue: (id: string) => req(`/api/sessions/${id}/queue/send`, { method: 'POST' }),
   stopSession: (id: string) => req(`/api/sessions/${id}/stop`, { method: 'POST' }),
   compactSession: (id: string) => req(`/api/sessions/${id}/compact`, { method: 'POST' }),
   reloadTools: (id: string) => req<RequestHeader>(`/api/sessions/${id}/reload-tools`, { method: 'POST' }),
@@ -47,14 +102,48 @@ export const api = {
   getPrompt: () => req<{ content: string }>('/api/config/system-prompt'),
   putPrompt: (content: string) => req('/api/config/system-prompt', { method: 'PUT', body: JSON.stringify({ content }) }),
   getTools: () => req<RequestHeader>('/api/config/tools'),
-  getModels: () => req<{ default_alias: string; models: Record<string, { model: string; context_window: number }> }>('/api/config/models'),
-  getSettings: () => req<{ auto_title_mode: 'start' | 'completion' | 'off' }>('/api/config/settings'),
-  putSettings: (auto_title_mode: 'start' | 'completion' | 'off') =>
-    req<{ auto_title_mode: 'start' | 'completion' | 'off' }>('/api/config/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ auto_title_mode }),
-    }),
+  getSettings: () => req<SettingsResponse>('/api/config/settings'),
+  discoverModels: () => req<{ models: { id: string; context_window: number; supports_vision?: boolean }[]; context_limits: Record<string, number> }>('/api/config/models/discover'),
+  putSettings: (settings: Settings) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+
+  upload: (file: File) =>
+    req<Attachment>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
+  decide: (id: string, decision: Decision, note = '') =>
+    req(`/api/approvals/${id}`, { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  killJob: (id: string, jobId: string) => req(`/api/sessions/${id}/jobs/${jobId}`, { method: 'DELETE' }),
+  branch: (id: string, seq: number) => req<Session>(`/api/sessions/${id}/branch`, { method: 'POST', body: JSON.stringify({ seq }) }),
+  changes: (id: string) => req<{ changes: FileChange[] }>(`/api/sessions/${id}/changes`),
+  undoChange: (c: FileChange) => req(`/api/sessions/${c.session_id}/changes/${c.seq}/undo`, { method: 'POST' }),
+  folders: (path: string) => req<Folders>(`/api/folders?path=${encodeURIComponent(path)}`),
+
+  schedules: () => req<{ schedules: Schedule[] | null; time_zone: string }>('/api/schedules'),
+  saveSchedule: (body: ScheduleInput, id?: string) =>
+    req<Schedule>(`/api/schedules${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }),
+  deleteSchedule: (id: string) => req(`/api/schedules/${id}`, { method: 'DELETE' }),
+  runSchedule: (id: string) => req(`/api/schedules/${id}/run`, { method: 'POST' }),
+  scheduleRuns: (id: string) => req<{ runs: ScheduleRun[] | null }>(`/api/schedules/${id}/runs`),
+
+  usage: (days: number) =>
+    req<Usage>(`/api/usage?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
+
+  mcpServers: () => req<{ servers: McpStatus[] }>('/api/mcp'),
+  saveMcp: (name: string, server: McpServer) =>
+    req<{ servers: McpStatus[] }>(`/api/mcp/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(server) }),
+  removeMcp: (name: string) => req<{ servers: McpStatus[] }>(`/api/mcp/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  pushKey: () => req<{ key: string }>('/api/push/key'),
+  pushSubscribe: (sub: { endpoint: string; p256dh: string; auth: string }) =>
+    req('/api/push/subscriptions', { method: 'POST', body: JSON.stringify(sub) }),
+  pushUnsubscribe: (endpoint: string) => req('/api/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
+  pushTest: () => req('/api/push/test', { method: 'POST' }),
 };
+
+export type Decision = 'allow' | 'session' | 'deny';
+
+export const blobURL = (a: Attachment) => `/api/blobs/${a.sha256}`;
+export const fileURL = (sessionId: string, path: string) => `/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
+export const exportURL = (sessionId: string, format: 'md' | 'json') => `/api/sessions/${sessionId}/export?format=${format}`;
+
 
 export function connectWS(
   onEvent: (ev: StreamEvent) => void,

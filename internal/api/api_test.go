@@ -6,30 +6,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"chaski/internal/agent"
+	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
+	"chaski/internal/store/storetest"
 	"chaski/internal/tools"
 	"chaski/internal/wiki"
 )
 
 func TestAPIAuthAndSessionLifecycle(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	st, err := store.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	ws := t.TempDir()
 	w, err := wiki.New(ws)
@@ -44,8 +37,8 @@ func TestAPIAuthAndSessionLifecycle(t *testing.T) {
 			Models:       map[string]config.ModelConfig{"main": {Model: "mock", ContextWindow: 32000}},
 		},
 	}
-	mgr := agent.NewManager(cfg, st, llm.NewClient("http://127.0.0.1:1", ""), tools.NewRegistry(cfg, st, w), w)
-	srv := NewServer(ctx, cfg, st, mgr, w, nil)
+	mgr := agent.NewManager(cfg, st, llm.NewClient("http://127.0.0.1:1", ""), tools.NewRegistry(cfg, st, w, blobs.New(t.TempDir(), st)), w)
+	srv := NewServer(ctx, Deps{Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: blobs.New(t.TempDir(), st)})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -62,7 +55,9 @@ func TestAPIAuthAndSessionLifecycle(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201, got %v (%v)", resp, err)
 	}
-	var created struct{ ID string `json:"id"` }
+	var created struct {
+		ID string `json:"id"`
+	}
 	_ = json.NewDecoder(resp.Body).Decode(&created)
 	resp.Body.Close()
 	if created.ID == "" {
@@ -80,18 +75,10 @@ func TestAPIAuthAndSessionLifecycle(t *testing.T) {
 }
 
 func TestSessionArchiveAndDelete(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	st, err := store.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	ws := t.TempDir()
 	w, err := wiki.New(ws)
@@ -106,8 +93,8 @@ func TestSessionArchiveAndDelete(t *testing.T) {
 			Models:       map[string]config.ModelConfig{"main": {Model: "mock", ContextWindow: 32000}},
 		},
 	}
-	mgr := agent.NewManager(cfg, st, llm.NewClient("http://127.0.0.1:1", ""), tools.NewRegistry(cfg, st, w), w)
-	srv := NewServer(ctx, cfg, st, mgr, w, nil)
+	mgr := agent.NewManager(cfg, st, llm.NewClient("http://127.0.0.1:1", ""), tools.NewRegistry(cfg, st, w, blobs.New(t.TempDir(), st)), w)
+	srv := NewServer(ctx, Deps{Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: blobs.New(t.TempDir(), st)})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -154,7 +141,9 @@ func TestSessionArchiveAndDelete(t *testing.T) {
 
 	// Hidden from default list.
 	resp = doAuth(http.MethodGet, "/api/sessions", "")
-	var listRes struct{ Sessions []store.Session `json:"sessions"` }
+	var listRes struct {
+		Sessions []store.Session `json:"sessions"`
+	}
 	_ = json.NewDecoder(resp.Body).Decode(&listRes)
 	resp.Body.Close()
 	for _, s := range listRes.Sessions {
@@ -165,7 +154,9 @@ func TestSessionArchiveAndDelete(t *testing.T) {
 
 	// Still returned in search with archived=true.
 	resp = doAuth(http.MethodGet, "/api/search?q="+needle, "")
-	var searchRes struct{ Hits []store.SearchHit `json:"hits"` }
+	var searchRes struct {
+		Hits []store.SearchHit `json:"hits"`
+	}
 	_ = json.NewDecoder(resp.Body).Decode(&searchRes)
 	resp.Body.Close()
 	if len(searchRes.Hits) != 1 || searchRes.Hits[0].SessionID != created.ID || !searchRes.Hits[0].Archived {

@@ -1,0 +1,258 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Settings is the part of Config that can change while the server runs.
+type Settings struct {
+	DefaultAlias    string                  `json:"default_alias"`
+	Models          map[string]ModelSetting `json:"models"`
+	PiModelAlias    string                  `json:"pi_model_alias"`
+	AutoTitleMode   string                  `json:"auto_title_mode"`
+	MaxSteps        int                     `json:"max_steps"`
+	Threshold       float64                 `json:"compaction_threshold"`
+	KeepRecentTurns int                     `json:"keep_recent_turns"`
+	PruneMinBytes   int                     `json:"prune_min_bytes"`
+	SearXNGURL      string                  `json:"searxng_url"`
+	FirecrawlURL    string                  `json:"firecrawl_url"`
+	Approvals       []ApprovalRule          `json:"approvals"`
+	AutoMemory      bool                    `json:"auto_memory"`
+	ShowThinking    bool                    `json:"show_thinking"`
+}
+
+// ModelSetting is ModelConfig with the field names the API uses.
+type ModelSetting struct {
+	Model string `json:"model"`
+	// ContextWindow is 0 when the gateway's own limit applies.
+	ContextWindow int  `json:"context_window"`
+	TextOnly      bool `json:"text_only"`
+}
+
+// ErrInvalidSettings marks errors caused by the submitted values rather than by saving them.
+var ErrInvalidSettings = errors.New("invalid settings")
+
+// invalidError matches ErrInvalidSettings but reads as just the problem, since it is shown to the user.
+type invalidError struct{ error }
+
+func (invalidError) Is(target error) bool { return target == ErrInvalidSettings }
+
+var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+// Settings returns a consistent copy of the live settings.
+func (c *Config) Settings() Settings {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	return c.settingsLocked()
+}
+
+func (c *Config) settingsLocked() Settings {
+	models := make(map[string]ModelSetting, len(c.LiteLLM.Models))
+	for alias, m := range c.LiteLLM.Models {
+		models[alias] = ModelSetting(m)
+	}
+	return Settings{
+		DefaultAlias:    c.LiteLLM.DefaultAlias,
+		Models:          models,
+		PiModelAlias:    c.Pi.ModelAlias,
+		AutoTitleMode:   c.Sessions.AutoTitleMode,
+		MaxSteps:        c.Agent.MaxSteps,
+		Threshold:       c.Compaction.Threshold,
+		KeepRecentTurns: c.Compaction.KeepRecentTurns,
+		PruneMinBytes:   c.Compaction.PruneMinBytes,
+		SearXNGURL:      c.Search.SearXNGURL,
+		FirecrawlURL:    c.Search.FirecrawlURL,
+		Approvals:       append([]ApprovalRule{}, c.approvalsLocked()...),
+		AutoMemory:      !c.Memory.Off,
+		ShowThinking:    c.UI.ShowThinking,
+	}
+}
+
+// UpdateSettings validates next, writes the values that changed to config.yaml, then applies them.
+func (c *Config) UpdateSettings(next Settings) error {
+	if err := next.validate(); err != nil {
+		return invalidError{err}
+	}
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
+	old := c.settingsLocked()
+	models := make(map[string]ModelConfig, len(next.Models))
+	for alias, m := range next.Models {
+		models[alias] = ModelConfig(m)
+	}
+	if err := c.saveSettings(old, next, models); err != nil {
+		return fmt.Errorf("save config.yaml: %w", err)
+	}
+	c.LiteLLM.DefaultAlias = next.DefaultAlias
+	c.LiteLLM.Models = models
+	c.Pi.ModelAlias = next.PiModelAlias
+	c.Sessions.AutoTitleMode = next.AutoTitleMode
+	c.Agent.MaxSteps = next.MaxSteps
+	c.Compaction.Threshold = next.Threshold
+	c.Compaction.KeepRecentTurns = next.KeepRecentTurns
+	c.Compaction.PruneMinBytes = next.PruneMinBytes
+	c.Search.SearXNGURL = next.SearXNGURL
+	c.Search.FirecrawlURL = next.FirecrawlURL
+	if !slices.Equal(old.Approvals, next.Approvals) {
+		c.Approvals = &next.Approvals
+	}
+	c.Memory.Off = !next.AutoMemory
+	c.UI.ShowThinking = next.ShowThinking
+	return nil
+}
+
+func (s Settings) validate() error {
+	for alias, m := range s.Models {
+		if !aliasPattern.MatchString(alias) {
+			return fmt.Errorf("model key %q may only use letters, digits, dots, slashes, dashes and underscores", alias)
+		}
+		// Loading config.yaml expands $NAME, so a literal $ would not survive a restart.
+		if strings.TrimSpace(m.Model) == "" || strings.Contains(m.Model, "$") {
+			return fmt.Errorf("model alias %q needs a model name without $", alias)
+		}
+		if m.ContextWindow != 0 && m.ContextWindow < 1024 {
+			return fmt.Errorf("context window for %q must be at least 1024 tokens", alias)
+		}
+	}
+	if _, ok := s.Models[s.DefaultAlias]; !ok {
+		return fmt.Errorf("default model %q is not a configured alias", s.DefaultAlias)
+	}
+	if _, ok := s.Models[s.PiModelAlias]; !ok {
+		return fmt.Errorf("coding agent model %q is not a configured alias", s.PiModelAlias)
+	}
+	switch s.AutoTitleMode {
+	case "start", "completion", "off":
+	default:
+		return errors.New("auto_title_mode must be start, completion, or off")
+	}
+	if s.MaxSteps < 1 || s.MaxSteps > 1000 {
+		return errors.New("steps per turn must be between 1 and 1000")
+	}
+	if !(s.Threshold >= 0.1 && s.Threshold <= 0.95) {
+		return errors.New("compaction threshold must be between 10% and 95%")
+	}
+	if s.KeepRecentTurns < 1 || s.KeepRecentTurns > 100 {
+		return errors.New("recent turns to keep must be between 1 and 100")
+	}
+	if s.PruneMinBytes < 256 {
+		return errors.New("tool results can only be shortened from 256 bytes up")
+	}
+	for _, r := range s.Approvals {
+		if err := r.validate(); err != nil {
+			return err
+		}
+	}
+	if err := checkURL("SearXNG", s.SearXNGURL); err != nil {
+		return err
+	}
+	return checkURL("Firecrawl", s.FirecrawlURL)
+}
+
+func checkURL(name, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Contains(raw, "$") {
+		return fmt.Errorf("%s address must be a plain http or https URL", name)
+	}
+	return nil
+}
+
+// saveSettings writes only the keys that changed, so ${VAR} references behind untouched settings survive.
+func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig) error {
+	edits := []struct {
+		changed      bool
+		section, key string
+		value        any
+	}{
+		{old.DefaultAlias != next.DefaultAlias, "litellm", "default_alias", next.DefaultAlias},
+		{!maps.Equal(old.Models, next.Models), "litellm", "models", models},
+		{old.PiModelAlias != next.PiModelAlias, "pi", "model_alias", next.PiModelAlias},
+		{old.AutoTitleMode != next.AutoTitleMode, "sessions", "auto_title_mode", next.AutoTitleMode},
+		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
+		{old.Threshold != next.Threshold, "compaction", "threshold", next.Threshold},
+		{old.KeepRecentTurns != next.KeepRecentTurns, "compaction", "keep_recent_turns", next.KeepRecentTurns},
+		{old.PruneMinBytes != next.PruneMinBytes, "compaction", "prune_min_bytes", next.PruneMinBytes},
+		{old.SearXNGURL != next.SearXNGURL, "search", "searxng_url", next.SearXNGURL},
+		{old.FirecrawlURL != next.FirecrawlURL, "search", "firecrawl_url", next.FirecrawlURL},
+		{old.AutoMemory != next.AutoMemory, "memory", "off", !next.AutoMemory},
+		{old.ShowThinking != next.ShowThinking, "ui", "show_thinking", next.ShowThinking},
+		{!slices.Equal(old.Approvals, next.Approvals), "", "approvals", next.Approvals},
+	}
+	if c.path == "" {
+		return errors.New("no config file is loaded")
+	}
+	raw, err := os.ReadFile(c.path)
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return errors.New("the file is not a YAML mapping")
+	}
+	changed := false
+	for _, e := range edits {
+		if !e.changed {
+			continue
+		}
+		changed = true
+		var value yaml.Node
+		if err := value.Encode(e.value); err != nil {
+			return err
+		}
+		parent := doc.Content[0]
+		if e.section != "" {
+			parent = child(parent, e.section, yaml.MappingNode)
+		}
+		target := child(parent, e.key, value.Kind)
+		value.LineComment = target.LineComment
+		*target = value
+	}
+	if !changed {
+		return nil
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	return replaceFile(c.path, out.Bytes())
+}
+
+// replaceFile swaps in new content atomically, keeping the file's permissions and following symlinks.
+func replaceFile(path string, data []byte) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err := errors.Join(err, tmp.Chmod(info.Mode().Perm()), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

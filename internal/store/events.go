@@ -22,6 +22,10 @@ const (
 	KindPiEvent          = "pi/event"
 	KindSystemNotice     = "system/notice"
 	KindRunInterrupted   = "run/interrupted"
+	KindRunResumed       = "run/resumed"
+	KindApprovalRequest  = "approval/request"
+	KindApprovalDecision = "approval/decision"
+	KindFileUndo         = "file/undo"
 )
 
 type Event struct {
@@ -32,7 +36,7 @@ type Event struct {
 	Source     string          `json:"source"`
 	Payload    json.RawMessage `json:"payload"`
 	Telemetry  json.RawMessage `json:"telemetry,omitempty"`
-	SearchText string          `json:"search_text,omitempty"`
+	SearchText string          `json:"-"`
 	CreatedAt  time.Time       `json:"created_at"`
 }
 
@@ -53,6 +57,8 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID uuid.UUID, in EventIn
 	if err != nil {
 		return nil, fmt.Errorf("marshal payload: %w", err)
 	}
+	payloadBytes = cleanJSON(payloadBytes)
+	searchText := Truncate(cleanText(in.SearchText), maxSearchText)
 	var telemetryBytes []byte
 	if in.Telemetry != nil {
 		telemetryBytes, err = marshalRaw(in.Telemetry)
@@ -78,7 +84,7 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID uuid.UUID, in EventIn
 		INSERT INTO session_events (session_id, seq, kind, source, payload, telemetry, search_text)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, session_id, seq, kind, source, payload, telemetry, search_text, created_at
-	`, sessionID, nextSeq, in.Kind, in.Source, payloadBytes, telemetryBytes, in.SearchText).Scan(
+	`, sessionID, nextSeq, in.Kind, in.Source, payloadBytes, telemetryBytes, searchText).Scan(
 		&ev.ID, &ev.SessionID, &ev.Seq, &ev.Kind, &ev.Source,
 		&ev.Payload, &ev.Telemetry, &ev.SearchText, &ev.CreatedAt,
 	)
@@ -86,7 +92,9 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID uuid.UUID, in EventIn
 		return nil, err
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET last_seq = $2, updated_at = now() WHERE id = $1`, sessionID, nextSeq); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE sessions SET last_seq = $2, updated_at = now(), seen_at = NULL
+		WHERE id = $1 AND last_seq = $3`, sessionID, nextSeq, lastSeq); err != nil {
 		return nil, err
 	}
 
@@ -110,12 +118,13 @@ func (s *Store) ListEvents(ctx context.Context, sessionID uuid.UUID) ([]Event, e
 	return s.ReadEventsRange(ctx, sessionID, 1, 0)
 }
 
+// ReadEventsRange returns events in seq order. Request bodies are omitted because they are rebuilt from the log on demand.
 func (s *Store) ReadEventsRange(ctx context.Context, sessionID uuid.UUID, startSeq, endSeq int64) ([]Event, error) {
 	if startSeq < 1 {
 		startSeq = 1
 	}
 	query := `
-		SELECT id, session_id, seq, kind, source, payload, telemetry, search_text, created_at
+		SELECT id, session_id, seq, kind, source, payload - 'request_json', telemetry, search_text, created_at
 		FROM session_events
 		WHERE session_id = $1 AND seq >= $2`
 	args := []any{sessionID, startSeq}

@@ -1,17 +1,20 @@
 package tools
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"chaski/internal/blobs"
+	"chaski/internal/store"
 )
 
 type FileObservation struct {
@@ -42,183 +45,166 @@ func (f *FileObserver) Get(path string) (FileObservation, bool) {
 }
 
 func resolvePath(workspace, p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = home + p[1:]
+		}
+	}
 	if filepath.IsAbs(p) {
 		return filepath.Clean(p)
 	}
 	return filepath.Clean(filepath.Join(workspace, p))
 }
 
-func hashBytes(b []byte) string {
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:])
+type readArgs struct {
+	Path   string `json:"path"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
 }
 
-func runRead(workspace string, obs *FileObserver, path string, offset, limit int) (string, error) {
-	full := resolvePath(workspace, path)
+type writeArgs struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type editArgs struct {
+	Path       string `json:"path"`
+	OldString  string `json:"old_string"`
+	NewString  string `json:"new_string"`
+	ReplaceAll bool   `json:"replace_all"`
+}
+
+type searchArgs struct {
+	Pattern string `json:"pattern"`
+	Path    string `json:"path"`
+	Glob    string `json:"glob"`
+}
+
+func (r *Registry) registerFileTools() {
+	r.Register("read", Typed(r.runRead))
+	r.Register("write", Typed(r.runWrite))
+	r.Register("edit", Typed(r.runEdit))
+	r.Register("glob", Typed(func(_ context.Context, ec ExecContext, a searchArgs) (Output, error) {
+		return Text(runGlob(ec.Workspace, a.Pattern, a.Path))
+	}))
+	r.Register("grep", Typed(func(ctx context.Context, ec ExecContext, a searchArgs) (Output, error) {
+		return Text(runGrep(ctx, ec.Workspace, a.Pattern, a.Path, a.Glob))
+	}))
+}
+
+func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Output, error) {
+	full := resolvePath(ec.Workspace, a.Path)
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", err
+		return Output{}, explainMissingFile(full, err)
+	}
+	if info.IsDir() {
+		return Output{}, fmt.Errorf("%s is a directory; use glob to list files", full)
 	}
 	data, err := os.ReadFile(full)
 	if err != nil {
-		return "", err
+		return Output{}, err
 	}
-	obs.Record(full, info.ModTime(), hashBytes(data))
+	ec.Observer.Record(full, info.ModTime(), blobs.Hash(data))
+
+	if strings.HasPrefix(http.DetectContentType(data), "image/") {
+		img, err := r.blobs.PutImage(ctx, data, filepath.Base(full))
+		if err != nil {
+			return Output{}, err
+		}
+		return Output{Text: fmt.Sprintf("Image %s, shown to you at %d x %d. The user does not see it; to show it, put ![description](path) in your reply, with a file in the workspace.", a.Path, img.Width, img.Height), Images: []store.Attachment{img}}, nil
+	}
+	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
+		return Output{}, fmt.Errorf("%s is a binary file (%d bytes); inspect it with execute", a.Path, len(data))
+	}
 
 	lines := strings.Split(string(data), "\n")
-	if offset < 1 {
-		offset = 1
-	}
-	if offset > len(lines) {
-		return fmt.Sprintf("(file has %d lines; offset %d is past EOF)", len(lines), offset), nil
+	start := max(a.Offset, 1)
+	if start > len(lines) {
+		return Output{Text: fmt.Sprintf("(file has %d lines; offset %d is past EOF)", len(lines), start)}, nil
 	}
 	end := len(lines)
-	if limit > 0 && offset-1+limit < end {
-		end = offset - 1 + limit
+	if a.Limit > 0 {
+		end = min(end, start-1+a.Limit)
 	}
-
 	var b strings.Builder
-	for i := offset - 1; i < end; i++ {
+	for i := start - 1; i < end; i++ {
 		fmt.Fprintf(&b, "%d: %s\n", i+1, lines[i])
 	}
-	return b.String(), nil
+	return Output{Text: b.String()}, nil
 }
 
-func runWrite(workspace string, obs *FileObserver, path, content string) (string, error) {
-	full := resolvePath(workspace, path)
-	if _, err := os.Stat(full); err == nil {
-		if _, seen := obs.Get(full); !seen {
-			return "", fmt.Errorf("refusing to overwrite existing file %q without reading it via read first", path)
+func (r *Registry) runWrite(ctx context.Context, ec ExecContext, a writeArgs) (Output, error) {
+	full := resolvePath(ec.Workspace, a.Path)
+	before, err := os.ReadFile(full)
+	exists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Output{}, err
+	}
+	if exists {
+		prev, seen := ec.Observer.Get(full)
+		if !seen {
+			return Output{}, fmt.Errorf("refusing to overwrite existing file %q without reading it via read first", a.Path)
+		}
+		if prev.SHA256 != blobs.Hash(before) {
+			return Output{}, fmt.Errorf("FS_STALE_VERSION: %s changed since last read; re-read before overwriting", a.Path)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return "", err
+		return Output{}, err
 	}
-	data := []byte(content)
-	if err := os.WriteFile(full, data, 0o644); err != nil {
-		return "", err
-	}
-	if info, err := os.Stat(full); err == nil {
-		obs.Record(full, info.ModTime(), hashBytes(data))
-	}
-	return fmt.Sprintf("wrote %d bytes to %s", len(data), path), nil
+	change, err := r.commitChange(ctx, ec, full, before, []byte(a.Content), exists, 0o644)
+	return Output{Text: fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path), Change: change}, err
 }
 
-func runEdit(workspace string, obs *FileObserver, path, oldStr, newStr string, replaceAll bool) (string, error) {
-	full := resolvePath(workspace, path)
+func (r *Registry) runEdit(ctx context.Context, ec ExecContext, a editArgs) (Output, error) {
+	full := resolvePath(ec.Workspace, a.Path)
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", err
+		return Output{}, explainMissingFile(full, err)
 	}
 	data, err := os.ReadFile(full)
 	if err != nil {
-		return "", err
+		return Output{}, err
 	}
-	currentHash := hashBytes(data)
-	if prev, ok := obs.Get(full); ok {
-		if prev.SHA256 != currentHash && !prev.ModTime.Equal(info.ModTime()) {
-			return "", fmt.Errorf("FS_STALE_VERSION: %s changed since last read; re-read before editing", path)
-		}
+	if prev, ok := ec.Observer.Get(full); ok && prev.SHA256 != blobs.Hash(data) && !prev.ModTime.Equal(info.ModTime()) {
+		return Output{}, fmt.Errorf("FS_STALE_VERSION: %s changed since last read; re-read before editing", a.Path)
+	}
+	if a.OldString == "" {
+		return Output{}, errors.New("old_string is empty; use write to create a file")
 	}
 
 	body := string(data)
-	count := strings.Count(body, oldStr)
-	if count == 0 {
-		return "", fmt.Errorf("old_string not found in %s", path)
+	count := strings.Count(body, a.OldString)
+	switch {
+	case count == 0:
+		return Output{}, fmt.Errorf("old_string not found in %s; read the file and copy the text exactly", a.Path)
+	case count > 1 && !a.ReplaceAll:
+		return Output{}, fmt.Errorf("old_string matched %d times in %s; set replace_all or provide more context", count, a.Path)
 	}
-	if count > 1 && !replaceAll {
-		return "", fmt.Errorf("old_string matched %d times in %s; set replace_all or provide more context", count, path)
-	}
-
-	var updated string
-	if replaceAll {
-		updated = strings.ReplaceAll(body, oldStr, newStr)
-	} else {
-		updated = strings.Replace(body, oldStr, newStr, 1)
-	}
-	if err := os.WriteFile(full, []byte(updated), info.Mode().Perm()); err != nil {
-		return "", err
-	}
-	if newInfo, err := os.Stat(full); err == nil {
-		obs.Record(full, newInfo.ModTime(), hashBytes([]byte(updated)))
-	}
-	return fmt.Sprintf("replaced %d occurrence(s) in %s", count, path), nil
+	updated := strings.ReplaceAll(body, a.OldString, a.NewString)
+	change, err := r.commitChange(ctx, ec, full, data, []byte(updated), true, info.Mode().Perm())
+	return Output{Text: fmt.Sprintf("replaced %d occurrence(s) in %s", count, a.Path), Change: change}, err
 }
 
-func runGlob(workspace, pattern, base string) (string, error) {
-	root := workspace
-	if base != "" {
-		root = resolvePath(workspace, base)
+// explainMissingFile names the nearest folder that exists and what is in it, so the model does not guess again.
+func explainMissingFile(full string, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	var matches []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	dir := filepath.Dir(full)
+	entries, derr := os.ReadDir(dir)
+	for derr != nil && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		entries, derr = os.ReadDir(dir)
+	}
+	names := make([]string, 0, 30)
+	for _, e := range entries {
+		if len(names) == 30 {
+			names = append(names, "…")
+			break
 		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return nil
-		}
-		if matchGlob(pattern, filepath.ToSlash(rel)) {
-			matches = append(matches, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
+		names = append(names, e.Name())
 	}
-	if len(matches) == 0 {
-		return "(no matches)", nil
-	}
-	return strings.Join(matches, "\n"), nil
-}
-
-func matchGlob(pattern, rel string) bool {
-	if !strings.Contains(pattern, "**") {
-		ok, _ := filepath.Match(pattern, rel)
-		if ok {
-			return true
-		}
-		ok, _ = filepath.Match(pattern, filepath.Base(rel))
-		return ok
-	}
-	parts := strings.Split(pattern, "**")
-	prefix := strings.TrimSuffix(parts[0], "/")
-	suffix := strings.TrimPrefix(parts[len(parts)-1], "/")
-	if prefix != "" && !strings.HasPrefix(rel, prefix) {
-		return false
-	}
-	if suffix == "" {
-		return true
-	}
-	ok, _ := filepath.Match(suffix, filepath.Base(rel))
-	return ok || strings.HasSuffix(rel, suffix)
-}
-
-func runGrep(ctx context.Context, workspace, pattern, pathArg, globFilter string) (string, error) {
-	target := workspace
-	if pathArg != "" {
-		target = resolvePath(workspace, pathArg)
-	}
-	args := []string{"--line-number", "--no-heading", "--color=never"}
-	if globFilter != "" {
-		args = append(args, "--glob", globFilter)
-	}
-	args = append(args, pattern, target)
-	cmd := exec.CommandContext(ctx, "rg", args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-			return "(no matches)", nil
-		}
-		return "", fmt.Errorf("rg: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
+	return fmt.Errorf("%s does not exist; %s contains: %s", full, dir, strings.Join(names, ", "))
 }

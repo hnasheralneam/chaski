@@ -11,6 +11,9 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
+    "@fontsource-variable/google-sans-code": "^5.3.3",
+    "@fontsource-variable/google-sans-flex": "^5.3.5",
+    "@material/material-color-utilities": "^0.4.0",
     "@mui/icons-material": "^7.0.1",
     "@mui/material": "^7.0.1",
     "react": "^19.1.0",

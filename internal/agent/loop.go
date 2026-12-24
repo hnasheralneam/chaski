@@ -1,105 +1,138 @@
 package agent
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
-	"time"
 
 	"chaski/internal/llm"
 	"chaski/internal/store"
-	"chaski/internal/tools"
 )
 
-const maxStepsPerTurn = 30
-
-func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) {
-	sess, err := a.mgr.store.GetSession(ctx, a.sessionID)
+func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnResult {
+	sess, err := a.mgr.store.GetSession(context.Background(), a.sessionID)
 	if err != nil {
-		return
+		log.Printf("session %s: load: %v", a.sessionID, err)
+		return failed(err)
 	}
-
-	surface, err := a.mgr.store.DeriveSurface(ctx, a.sessionID)
+	events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID)
 	if err != nil {
-		return
+		log.Printf("session %s: load history: %v", a.sessionID, err)
+		return failed(err)
 	}
+	events = store.ActiveEvents(events)
+	surface := store.BuildSurface(events)
 	if surface.HasUnmatchedCompact {
-		_, _ = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-			Kind:    store.KindCompactionEnd,
-			Source:  "system",
-			Payload: map[string]any{"recovered": true},
-		})
+		a.record(store.EventInput{Kind: store.KindCompactionEnd, Source: "system", Payload: map[string]any{"recovered": true}})
 	}
 
-	wireContent, ctxHash := a.attachVolatileContext(sess.WorkspacePath, msg.Text, surface.LastContextHash)
-	_, err = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-		Kind:   store.KindUserMessage,
-		Source: msg.Source,
-		Payload: map[string]any{
-			"content":      msg.Text,
-			"wire_content": wireContent,
-			"context_hash": ctxHash,
-		},
+	a.repeats.reset()
+	if msg.resume {
+		if !resumable(events) {
+			return TurnResult{Status: TurnStopped}
+		}
+		if !a.record(store.EventInput{
+			Kind: store.KindRunResumed, Source: msg.Source,
+			Payload: map[string]any{"wire_content": resumeNote(events, surface)},
+		}) {
+			return TurnResult{Status: TurnFailed, Problem: "The session could not be continued."}
+		}
+		return a.runSteps(ctx, sess)
+	}
+	if !a.record(store.EventInput{
+		Kind:       store.KindUserMessage,
+		Source:     msg.Source,
+		Payload:    a.userPayload(sess, msg, events, surface),
 		SearchText: msg.Text,
-	})
-	if err != nil {
-		return
+	}) {
+		return TurnResult{Status: TurnFailed, Problem: "The message could not be saved."}
+	}
+	if msg.jobID != "" {
+		a.mgr.tools.Jobs.MarkReported(msg.jobID)
 	}
 
-	if a.mgr.cfg.Sessions.AutoTitleMode == "start" {
-		a.maybeGenerateTitle(sess, msg.Text, "")
+	titleMode := a.mgr.cfg.AutoTitleMode()
+	if titleMode == "start" {
+		a.generateTitle(sess, msg.Text, "")
+	}
+	result := a.runSteps(ctx, sess)
+	if titleMode == "completion" {
+		a.generateTitle(sess, msg.Text, result.Answer)
+	}
+	return result
+}
+
+func failed(err error) TurnResult {
+	return TurnResult{Status: TurnFailed, Problem: err.Error()}
+}
+
+// runSteps alternates model calls and tool calls until the model answers.
+func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnResult {
+	answer := ""
+	fail := func(code, message string, err error) TurnResult {
+		a.appendProblem(code, message, err)
+		return TurnResult{Status: TurnFailed, Answer: answer, Problem: message}
+	}
+	stopped := func(partial string) TurnResult {
+		reason := "stopped"
+		if a.isClosed() {
+			reason = "restart"
+		}
+		a.appendInterrupted(partial, reason)
+		return TurnResult{Status: TurnStopped, Answer: cmp.Or(partial, answer)}
 	}
 
-	_, modelCfg, err := a.mgr.cfg.ResolveModel(sess.ModelAlias)
+	_, model, err := a.mgr.cfg.ResolveModel(sess.ModelAlias)
 	if err != nil {
-		a.appendNotice(fmt.Sprintf("Model error: %v", err))
-		return
+		return fail("model_missing", "This session's model is not set up. Continue with another one.", err)
+	}
+	maxSteps := a.mgr.cfg.Settings().MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = 100
 	}
 
 	overflowRetried := false
-	for step := 0; step < maxStepsPerTurn; step++ {
+	for step := 0; step < maxSteps; step++ {
 		if ctx.Err() != nil {
-			a.persistInterrupted("")
-			return
+			return stopped("")
 		}
-
 		if a.mgr.compactor != nil {
-			if _, err := a.mgr.compactor.MaybeCompact(ctx, sess); err != nil {
-				a.appendNotice(fmt.Sprintf("Compaction warning: %v", err))
+			if _, err := a.mgr.compactor.MaybeCompact(ctx, sess); err != nil && ctx.Err() == nil {
+				a.appendNotice("Compaction warning: %v", err)
 			}
 		}
-
-		surface, err = a.mgr.store.DeriveSurface(ctx, a.sessionID)
+		surface, err := a.mgr.store.DeriveSurface(context.Background(), a.sessionID)
 		if err != nil {
-			a.appendNotice(fmt.Sprintf("Surface error: %v", err))
-			return
+			return fail("failed", "The conversation could not be loaded.", err)
 		}
 
 		var partial strings.Builder
 		resp, err := a.mgr.llm.StreamChat(ctx, llm.ChatRequest{
-			Model:        modelCfg.Model,
+			Model:        model.Model,
 			SystemPrompt: sess.RequestHeader.SystemPrompt,
 			ToolsJSON:    sess.RequestHeader.ToolsJSON,
 			Messages:     surface.Messages,
+			Effort:       sess.Effort,
+			TextOnly:     model.TextOnly,
 		}, func(d llm.StreamDelta) {
-			if d.ContentDelta != "" {
-				partial.WriteString(d.ContentDelta)
-				a.mgr.Broadcast(StreamEvent{
-					Type:      "assistant_delta",
-					SessionID: a.sessionID.String(),
-					Delta:     d.ContentDelta,
-				})
+			if d.Retry != nil {
+				code, message := llm.Explain(d.Retry)
+				a.mgr.Broadcast(StreamEvent{Type: "stream_retry", SessionID: a.sessionID.String(), Status: code, Data: message})
+				return
 			}
+			if d.ReasoningDelta != "" {
+				a.mgr.Broadcast(StreamEvent{Type: "reasoning_delta", SessionID: a.sessionID.String(), Delta: d.ReasoningDelta})
+				return
+			}
+			partial.WriteString(d.ContentDelta)
+			a.mgr.Broadcast(StreamEvent{Type: "assistant_delta", SessionID: a.sessionID.String(), Delta: d.ContentDelta})
 		})
-
 		if err != nil {
 			if ctx.Err() != nil {
-				a.persistInterrupted(partial.String())
-				return
+				return stopped(partial.String())
 			}
 			if errors.Is(err, llm.ErrContextOverflow) && a.mgr.compactor != nil && !overflowRetried {
 				overflowRetried = true
@@ -107,163 +140,52 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) {
 					continue
 				}
 			}
-			a.appendNotice(fmt.Sprintf("LLM error: %v", err))
-			return
+			if partial.Len() > 0 {
+				a.appendInterrupted(partial.String(), "error")
+			}
+			code, message := llm.Explain(err)
+			return fail(code, message, err)
 		}
 		overflowRetried = false
 
-		_, err = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-			Kind:   store.KindAssistantMessage,
-			Source: "system",
-			Payload: map[string]any{
-				"content":      resp.Content,
-				"tool_calls":   resp.ToolCalls,
-				"request_json": json.RawMessage(resp.RequestJSON),
-			},
-			Telemetry:  resp.Telemetry,
-			SearchText: resp.Content,
-		})
-		if err != nil {
-			return
+		repairArguments(resp.ToolCalls)
+		if !a.recordAnswer(sess, model.Model, resp) {
+			return TurnResult{Status: TurnFailed, Answer: answer, Problem: "The answer could not be saved."}
 		}
-
+		answer = cmp.Or(resp.Content, answer)
 		if len(resp.ToolCalls) == 0 {
-			if mode := a.mgr.cfg.Sessions.AutoTitleMode; mode == "completion" || mode == "" {
-				a.maybeGenerateTitle(sess, msg.Text, resp.Content)
+			if resp.Truncated {
+				a.appendProblem("truncated", "The answer was cut off at the model's output limit.", nil)
+			} else if resp.Content == "" {
+				return fail("empty", "The model returned an empty answer.", nil)
 			}
-			return
+			return TurnResult{Status: TurnOK, Answer: answer}
 		}
-
-		for _, tc := range resp.ToolCalls {
-			if ctx.Err() != nil {
-				a.persistInterrupted("")
-				return
-			}
-			_, _ = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-				Kind:   store.KindToolCall,
-				Source: "system",
-				Payload: map[string]any{
-					"tool_call_id": tc.ID,
-					"name":         tc.Function.Name,
-					"arguments":    tc.Function.Arguments,
-				},
-				SearchText: tc.Function.Name + " " + tc.Function.Arguments,
-			})
-
-			ec := tools.ExecContext{
-				SessionID: a.sessionID,
-				Workspace: sess.WorkspacePath,
-				Observer:  a.observer,
-				OnOutput: func(chunk string) {
-					a.mgr.Broadcast(StreamEvent{
-						Type:       "tool_output",
-						SessionID:  a.sessionID.String(),
-						ToolCallID: tc.ID,
-						ToolName:   tc.Function.Name,
-						Delta:      chunk,
-					})
-				},
-			}
-			res, terr := a.mgr.tools.Execute(ctx, ec, sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
-			outText := res.Text
-			isErr := false
-			if terr != nil {
-				if ctx.Err() != nil {
-					a.persistInterrupted("")
-					return
-				}
-				outText = "Error: " + terr.Error()
-				isErr = true
-			}
-
-			_, _ = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-				Kind:   store.KindToolResult,
-				Source: "system",
-				Payload: map[string]any{
-					"tool_call_id": tc.ID,
-					"name":         tc.Function.Name,
-					"content":      outText,
-					"is_error":     isErr,
-					"spilled":      res.Spilled,
-					"spill_path":   res.SpillPath,
-					"spill_sha256": res.SHA256,
-					"orig_bytes":   res.OrigBytes,
-				},
-				SearchText: outText,
-			})
+		if !a.runToolCalls(ctx, sess, resp.ToolCalls) {
+			return stopped("")
 		}
 	}
+	problem := fmt.Sprintf("Paused after %d steps without a final answer.", maxSteps)
+	a.appendProblem("paused", problem, nil)
+	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem}
 }
 
-func (a *SessionActor) attachVolatileContext(workspace, userText, lastHash string) (string, string) {
-	var pages []string
-	if a.mgr.wiki != nil {
-		pages, _ = a.mgr.wiki.List()
+func (a *SessionActor) recordAnswer(sess *store.Session, model string, resp *llm.ChatResponse) bool {
+	payload := map[string]any{
+		"content":     resp.Content,
+		"tool_calls":  resp.ToolCalls,
+		"model":       model,
+		"effort":      resp.Effort,
+		"header_hash": sess.RequestHeader.HeaderHash,
 	}
-	block := fmt.Sprintf("[Context: date=%s | workspace=%s | wiki_pages=%s]",
-		time.Now().Format("2006-01-02"), workspace, strings.Join(pages, ","))
-	sum := sha256.Sum256([]byte(block))
-	h := hex.EncodeToString(sum[:8])
-	if h == lastHash {
-		return userText, lastHash
+	if resp.Truncated {
+		payload["truncated"] = true
 	}
-	return block + "\n\n" + userText, h
-}
-
-func (a *SessionActor) persistInterrupted(partial string) {
-	_, _ = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-		Kind:       store.KindRunInterrupted,
-		Source:     "system",
-		Payload:    map[string]any{"partial_content": partial},
-		SearchText: partial,
+	if resp.Reasoning != "" {
+		payload["reasoning"] = resp.Reasoning
+	}
+	return a.record(store.EventInput{
+		Kind: store.KindAssistantMessage, Source: "system", Payload: payload,
+		Telemetry: resp.Telemetry, SearchText: resp.Content,
 	})
-}
-
-func (a *SessionActor) appendNotice(msg string) {
-	_, _ = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
-		Kind:       store.KindSystemNotice,
-		Source:     "system",
-		Payload:    map[string]any{"message": msg},
-		SearchText: msg,
-	})
-}
-
-func (a *SessionActor) maybeGenerateTitle(sess *store.Session, userMsg, assistantMsg string) {
-	if sess.Title != "New Session" {
-		return
-	}
-	_, fastModel, err := a.mgr.cfg.ResolveModel("fast")
-	if err != nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var prompt string
-		if assistantMsg == "" {
-			prompt = fmt.Sprintf("Generate a crisp 3-6 word title (plain text, no quotes) for this conversation.\nUser: %s",
-				truncate(userMsg, 300))
-		} else {
-			prompt = fmt.Sprintf("Generate a crisp 3-6 word title (plain text, no quotes) for this conversation.\nUser: %s\nAssistant: %s",
-				truncate(userMsg, 300), truncate(assistantMsg, 300))
-		}
-		resp, err := a.mgr.llm.StreamChat(ctx, llm.ChatRequest{
-			Model:    fastModel.Model,
-			Messages: []store.WireMessage{{Role: "user", Content: prompt}},
-		}, nil)
-		if err != nil {
-			return
-		}
-		title := strings.Trim(strings.TrimSpace(resp.Content), `"'`)
-		if title != "" && len(title) <= 80 {
-			_ = a.mgr.store.UpdateSessionTitle(ctx, sess.ID, title)
-		}
-	}()
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }

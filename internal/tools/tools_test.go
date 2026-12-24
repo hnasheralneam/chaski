@@ -10,34 +10,52 @@ import (
 	"testing"
 	"time"
 
+	"chaski/internal/blobs"
 	"chaski/internal/config"
+	"chaski/internal/store/storetest"
+	"chaski/internal/wiki"
+
+	"github.com/google/uuid"
 )
+
+func newTestRegistry(t *testing.T, ws string) (*Registry, ExecContext) {
+	t.Helper()
+	st := storetest.New(t)
+	w, err := wiki.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRegistry(&config.Config{Workspace: config.WorkspaceConfig{Path: ws}}, st, w, blobs.New(t.TempDir(), st))
+	t.Cleanup(r.Close)
+	return r, ExecContext{SessionID: uuid.New(), Workspace: ws, Observer: NewFileObserver()}
+}
 
 func TestFileSafetyCASAndSpill(t *testing.T) {
 	ws := t.TempDir()
-	obs := NewFileObserver()
+	r, ec := newTestRegistry(t, ws)
+	ctx := context.Background()
 	existing := filepath.Join(ws, "hello.txt")
 	if err := os.WriteFile(existing, []byte("line1\nline2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	// write must refuse overwriting an unread existing file
-	if _, err := runWrite(ws, obs, "hello.txt", "clobber"); err == nil {
+	if _, err := r.runWrite(ctx, ec, writeArgs{Path: "hello.txt", Content: "clobber"}); err == nil {
 		t.Fatalf("expected write refusal for unread existing file")
 	}
 	// edit works even without prior read
-	if _, err := runEdit(ws, obs, "hello.txt", "line2", "line2-edited", false); err != nil {
+	if _, err := r.runEdit(ctx, ec, editArgs{Path: "hello.txt", OldString: "line2", NewString: "line2-edited"}); err != nil {
 		t.Fatalf("edit should succeed without prior read: %v", err)
 	}
 	// read records observation; subsequent external change triggers FS_STALE_VERSION
-	if _, err := runRead(ws, obs, "hello.txt", 1, 10); err != nil {
+	if _, err := r.runRead(ctx, ec, readArgs{Path: "hello.txt", Limit: 10}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(15 * time.Millisecond)
 	if err := os.WriteFile(existing, []byte("external-change\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runEdit(ws, obs, "hello.txt", "external", "x", false); err == nil || !strings.Contains(err.Error(), "FS_STALE_VERSION") {
+	if _, err := r.runEdit(ctx, ec, editArgs{Path: "hello.txt", OldString: "external", NewString: "x"}); err == nil || !strings.Contains(err.Error(), "FS_STALE_VERSION") {
 		t.Fatalf("expected FS_STALE_VERSION, got %v", err)
 	}
 
@@ -56,13 +74,15 @@ func TestFileSafetyCASAndSpill(t *testing.T) {
 func TestExecuteInterruptKillsProcessGroup(t *testing.T) {
 	ws := t.TempDir()
 	pidFile := filepath.Join(ws, "child.pid")
+	r, ec := newTestRegistry(t, ws)
 	ctx, cancel := context.WithCancel(context.Background())
-
-	_, err := RunBash(ctx, ws, "", "sleep 30 & echo $! > child.pid; echo READY; wait", 10, func(chunk string) {
+	ec.OnOutput = func(chunk string) {
 		if strings.Contains(chunk, "READY") {
 			cancel()
 		}
-	})
+	}
+
+	_, err := r.runExecute(ctx, ec, executeArgs{Command: "sleep 30 & echo $! > child.pid; echo READY; wait", TimeoutSec: 10})
 	if err == nil {
 		t.Fatalf("expected cancellation error")
 	}

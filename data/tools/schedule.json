@@ -1,0 +1,20 @@
+{
+  "name": "schedule",
+  "description": "Create and manage reminders and repeating tasks. At each time, the prompt is sent to you as a message and the user is notified of your answer.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": { "type": "string", "enum": ["create", "list", "update", "delete"] },
+      "title": { "type": "string", "description": "Short task name without the timing" },
+      "prompt": { "type": "string", "description": "What to do or say each time, written as an instruction to you" },
+      "in_minutes": { "type": "integer", "description": "Run once, this many minutes from now" },
+      "at": { "type": "string", "description": "Run once at this local time, as 2026-01-31T17:00" },
+      "cron": { "type": "string", "description": "Repeat on this 5-field cron schedule in local time, such as 0 9 * * 1-5" },
+      "new_session": { "type": "boolean", "description": "Give each run its own session instead of continuing this one; best for repeating reports" },
+      "id": { "type": "string", "description": "Task id, for update and delete" },
+      "enabled": { "type": "boolean", "description": "With update: false pauses the task, true resumes it" }
+    },
+    "required": ["action"]
+  },
+  "handler": "builtin"
+}

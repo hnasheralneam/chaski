@@ -1,0 +1,164 @@
+// Package blobs keeps file contents on disk by hash: images in conversations, and files as they were before an edit.
+package blobs
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	"image/jpeg"
+	"image/png"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"chaski/internal/store"
+
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+)
+
+const (
+	maxImagePixels = 50_000_000
+	maxImageSide   = 1568
+	maxImageBytes  = 1 << 20
+)
+
+// ErrNotImage is returned for data in no supported image format.
+var ErrNotImage = errors.New("not a PNG, JPEG, GIF, or WebP image")
+
+var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+type Store struct {
+	dir string
+	db  *store.Store
+}
+
+func New(dir string, db *store.Store) *Store {
+	return &Store{dir: dir, db: db}
+}
+
+func Hash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Store) Put(ctx context.Context, data []byte, mime string) (string, error) {
+	sha := Hash(data)
+	path := filepath.Join(s.dir, sha)
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		tmp, err := os.CreateTemp(s.dir, "put-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		_, werr := tmp.Write(data)
+		if err := errors.Join(werr, tmp.Close()); err != nil {
+			return "", err
+		}
+		if err := os.Rename(tmp.Name(), path); err != nil {
+			return "", err
+		}
+	}
+	return sha, s.db.PutBlob(ctx, sha, mime, int64(len(data)), path)
+}
+
+func (s *Store) Read(sha string) ([]byte, error) {
+	if !hashPattern.MatchString(sha) {
+		return nil, fmt.Errorf("invalid blob hash %q", sha)
+	}
+	return os.ReadFile(filepath.Join(s.dir, sha))
+}
+
+// PutImage stores an image as a PNG or JPEG small enough for a model request.
+func (s *Store) PutImage(ctx context.Context, data []byte, name string) (store.Attachment, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return store.Attachment{}, ErrNotImage
+	}
+	if cfg.Width*cfg.Height > maxImagePixels {
+		return store.Attachment{}, fmt.Errorf("image is too large (%d x %d pixels)", cfg.Width, cfg.Height)
+	}
+	w, h, mime := cfg.Width, cfg.Height, "image/"+format
+	if max(w, h) > maxImageSide || len(data) > maxImageBytes || (format != "png" && format != "jpeg") {
+		img, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return store.Attachment{}, fmt.Errorf("decode image: %w", err)
+		}
+		img = shrink(img)
+		w, h = img.Bounds().Dx(), img.Bounds().Dy()
+		if data, mime, err = encode(img); err != nil {
+			return store.Attachment{}, err
+		}
+	}
+	sha, err := s.Put(ctx, data, mime)
+	return store.Attachment{SHA256: sha, Mime: mime, Name: name, Width: w, Height: h}, err
+}
+
+func shrink(img image.Image) image.Image {
+	b := img.Bounds()
+	side := max(b.Dx(), b.Dy())
+	if side <= maxImageSide {
+		return img
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, b.Dx()*maxImageSide/side), max(1, b.Dy()*maxImageSide/side)))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	return dst
+}
+
+// encode prefers PNG, which keeps screenshots sharp, and falls back to JPEG for photos.
+func encode(img image.Image) ([]byte, string, error) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, "", err
+	}
+	if buf.Len() <= maxImageBytes {
+		return buf.Bytes(), "image/png", nil
+	}
+	flat := image.NewRGBA(img.Bounds())
+	draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), img, img.Bounds().Min, draw.Over)
+	buf.Reset()
+	err := jpeg.Encode(&buf, flat, &jpeg.Options{Quality: 85})
+	return buf.Bytes(), "image/jpeg", err
+}
+
+// DataURL returns an image in the form model requests carry it.
+func (s *Store) DataURL(a store.Attachment) (string, error) {
+	data, err := s.Read(a.SHA256)
+	if err != nil {
+		return "", err
+	}
+	return "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// Receive stores a file the user sent. Images become part of the conversation; anything else is saved under its
+// own name in the uploads folder, where the agent can open it.
+func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.Attachment, error) {
+	name = filepath.Base(filepath.Clean("/" + name))
+	if name == "/" || name == "." {
+		name = "file"
+	}
+	img, err := s.PutImage(ctx, data, name)
+	if !errors.Is(err, ErrNotImage) {
+		return img, err
+	}
+	sha := Hash(data)
+	path := filepath.Join(filepath.Dir(s.dir), "uploads", sha[:12], name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return store.Attachment{}, err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return store.Attachment{}, err
+	}
+	return store.Attachment{SHA256: sha, Mime: http.DetectContentType(data), Name: name, Path: path}, nil
+}

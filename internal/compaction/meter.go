@@ -24,6 +24,7 @@ func Measure(events []store.Event, surface *store.Surface) TokenStats {
 	var anchorSeq int64
 	var anchorTokens int
 
+	events = store.ActiveEvents(events)
 	for _, ev := range events {
 		if len(ev.Telemetry) == 0 {
 			continue
@@ -37,6 +38,11 @@ func Measure(events []store.Event, surface *store.Surface) TokenStats {
 			stats.CumulativeCached += tel.CachedTokens
 			stats.PromptTokens = tel.PromptTokens
 			stats.CachedTokens = tel.CachedTokens
+			if ev.Kind == store.KindCompactionSum {
+				// Its usage measures the history it replaced, not what remains.
+				anchorSeq, anchorTokens = 0, 0
+				continue
+			}
 			anchorSeq = ev.Seq
 			anchorTokens = tel.PromptTokens + tel.CompletionTokens
 		}
@@ -88,10 +94,13 @@ func Measure(events []store.Event, surface *store.Surface) TokenStats {
 	return stats
 }
 
+// imageTokens is a typical cost of one image at the size Chaski sends.
+const imageTokens = 1500
+
 func estimateMessageTokens(m store.WireMessage) int {
 	n := len(m.Content) + len(m.Role) + len(m.Name) + 12
 	for _, tc := range m.ToolCalls {
 		n += len(tc.Function.Name) + len(tc.Function.Arguments) + 16
 	}
-	return max(1, n/4)
+	return max(1, n/4+len(m.Images)*imageTokens)
 }

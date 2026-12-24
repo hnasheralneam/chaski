@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"time"
 
 	"chaski/internal/config"
@@ -15,10 +13,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/*.sql
-var migrationsFS embed.FS
-
 const NotifyChannel = "chaski_events"
+
+// DefaultTitle marks a session that has not been named by the user or the title generator.
+const DefaultTitle = "New Session"
+
+const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
+	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at`
+
+const sessionColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
+	request_header, ` + sessionFields
+
+// Approval modes: ApprovalAsk applies the approval rules, ApprovalFull runs every allowed call without asking.
+const (
+	ApprovalAsk  = "ask"
+	ApprovalFull = "full"
+)
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -26,18 +36,42 @@ type Store struct {
 }
 
 type Session struct {
-	ID              uuid.UUID            `json:"id"`
-	Title           string               `json:"title"`
-	ModelAlias      string               `json:"model_alias"`
-	WorkspacePath   string               `json:"workspace_path"`
-	DiscordMsgID    *string              `json:"discord_msg_id,omitempty"`
-	DiscordThreadID *string              `json:"discord_thread_id,omitempty"`
-	RequestHeader   config.RequestHeader `json:"request_header"`
-	LastSeq         int64                `json:"last_seq"`
-	Status          string               `json:"status"`
-	ArchivedAt      *time.Time           `json:"archived_at,omitempty"`
-	CreatedAt       time.Time            `json:"created_at"`
-	UpdatedAt       time.Time            `json:"updated_at"`
+	ID              uuid.UUID             `json:"id"`
+	Title           string                `json:"title"`
+	ModelAlias      string                `json:"model_alias"`
+	WorkspacePath   string                `json:"workspace_path"`
+	DiscordMsgID    *string               `json:"discord_msg_id,omitempty"`
+	DiscordThreadID *string               `json:"discord_thread_id,omitempty"`
+	RequestHeader   *config.RequestHeader `json:"request_header,omitempty"`
+	LastSeq         int64                 `json:"last_seq"`
+	Status          string                `json:"status"`
+	ArchivedAt      *time.Time            `json:"archived_at,omitempty"`
+	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       time.Time             `json:"updated_at"`
+	Effort          string                `json:"effort"`
+	Approval        string                `json:"approval"`
+	// Hidden keeps subagents and scheduled runs out of the session list.
+	Hidden       bool       `json:"hidden,omitempty"`
+	ParentID     *uuid.UUID `json:"parent_id,omitempty"`
+	ParentCallID string     `json:"parent_call_id,omitempty"`
+	// BranchSeq is the last event copied from the session this one was branched from.
+	BranchSeq int64 `json:"branch_seq,omitempty"`
+	MemorySeq int64 `json:"-"`
+	// SeenAt is the moment the session was last opened. A session with events after it is unread.
+	SeenAt *time.Time `json:"seen_at,omitempty"`
+}
+
+// NewSession holds the choices made when a session is created. Zero values mean the defaults.
+type NewSession struct {
+	Title         string
+	ModelAlias    string
+	WorkspacePath string
+	Header        *config.RequestHeader
+	Effort        string
+	Approval      string
+	Hidden        bool
+	ParentID      *uuid.UUID
+	ParentCallID  string
 }
 
 func New(ctx context.Context, dsn string) (*Store, error) {
@@ -61,107 +95,64 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-func (s *Store) Migrate(ctx context.Context) error {
-	entries, err := migrationsFS.ReadDir("migrations")
+func (s *Store) CreateSession(ctx context.Context, n NewSession) (*Session, error) {
+	if n.Title == "" {
+		n.Title = DefaultTitle
+	}
+	if n.ModelAlias == "" {
+		n.ModelAlias = "main"
+	}
+	if n.Approval == "" {
+		n.Approval = ApprovalAsk
+	}
+	headerJSON, err := json.Marshal(n.Header)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			names = append(names, e.Name())
-		}
+	sess, err := s.scanSession(s.pool.QueryRow(ctx, `
+		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, hidden, parent_id, parent_call_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING `+sessionColumns, cleanText(n.Title), n.ModelAlias, n.WorkspacePath, headerJSON,
+		n.Effort, n.Approval, n.Hidden, n.ParentID, n.ParentCallID))
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return err
-		}
-		if _, err := s.pool.Exec(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
-	}
-	return nil
+	s.notify(ctx, "session_created", sess.ID)
+	return sess, nil
 }
 
-func (s *Store) CreateSession(ctx context.Context, title, modelAlias, workspacePath string, header *config.RequestHeader) (*Session, error) {
-	if title == "" {
-		title = "New Session"
-	}
-	if modelAlias == "" {
-		modelAlias = "main"
-	}
-	headerJSON, err := json.Marshal(header)
-	if err != nil {
-		return nil, err
-	}
-
-	var sess Session
-	var rawHeader []byte
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (title, model_alias, workspace_path, request_header)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		          request_header, last_seq, status, archived_at, created_at, updated_at
-	`, title, modelAlias, workspacePath, headerJSON).Scan(
-		&sess.ID, &sess.Title, &sess.ModelAlias, &sess.WorkspacePath,
-		&sess.DiscordMsgID, &sess.DiscordThreadID, &rawHeader,
-		&sess.LastSeq, &sess.Status, &sess.ArchivedAt, &sess.CreatedAt, &sess.UpdatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(rawHeader, &sess.RequestHeader); err != nil {
-		return nil, err
-	}
+func (s *Store) notify(ctx context.Context, kind string, id uuid.UUID) {
 	_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
-		fmt.Sprintf(`{"type":"session_created","session_id":"%s"}`, sess.ID))
-	return &sess, nil
+		fmt.Sprintf(`{"type":"%s","session_id":"%s"}`, kind, id))
 }
 
 func (s *Store) GetSession(ctx context.Context, id uuid.UUID) (*Session, error) {
-	return s.scanSession(s.pool.QueryRow(ctx, `
-		SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		       request_header, last_seq, status, archived_at, created_at, updated_at
-		FROM sessions WHERE id = $1
-	`, id))
+	return s.scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = $1`, id))
 }
 
 func (s *Store) GetSessionByDiscordThread(ctx context.Context, threadID string) (*Session, error) {
-	return s.scanSession(s.pool.QueryRow(ctx, `
-		SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		       request_header, last_seq, status, archived_at, created_at, updated_at
-		FROM sessions WHERE discord_thread_id = $1
-	`, threadID))
+	return s.scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE discord_thread_id = $1`, threadID))
 }
 
+// ListSessions returns recent sessions without their request_header, which only a single-session read needs.
 func (s *Store) ListSessions(ctx context.Context, limit int, includeArchived ...bool) ([]Session, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	incArchived := len(includeArchived) > 0 && includeArchived[0]
-	rows, err := s.pool.Query(ctx, `
+	return s.listSessions(ctx, `
 		SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		       request_header, last_seq, status, archived_at, created_at, updated_at
+		       NULL::jsonb, `+sessionFields+`
 		FROM sessions
-		WHERE ($2 OR archived_at IS NULL)
+		WHERE NOT hidden AND ($2 OR archived_at IS NULL)
 		ORDER BY updated_at DESC LIMIT $1
 	`, limit, incArchived)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+}
 
-	var out []Session
-	for rows.Next() {
-		sess, err := s.scanSession(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *sess)
-	}
-	return out, rows.Err()
+// MarkSessionSeen records that the session was opened now, clearing its unread state.
+func (s *Store) MarkSessionSeen(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET seen_at = now() WHERE id = $1`, id)
+	return err
 }
 
 func (s *Store) UpdateSessionStatus(ctx context.Context, id uuid.UUID, status string) error {
@@ -174,17 +165,73 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, id uuid.UUID, status st
 }
 
 func (s *Store) UpdateSessionTitle(ctx context.Context, id uuid.UUID, title string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE sessions SET title = $2, updated_at = now() WHERE id = $1`, id, title)
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET title = $2, updated_at = now() WHERE id = $1`, id, cleanText(title))
 	if err == nil {
-		_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
-			fmt.Sprintf(`{"type":"session_updated","session_id":"%s"}`, id))
+		s.notify(ctx, "session_updated", id)
 	}
 	return err
 }
 
-func (s *Store) UpdateSessionModel(ctx context.Context, id uuid.UUID, modelAlias string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE sessions SET model_alias = $2, updated_at = now() WHERE id = $1`, id, modelAlias)
+// SetGeneratedTitle names a session only while it still has the default title, so a user's rename always wins.
+func (s *Store) SetGeneratedTitle(ctx context.Context, id uuid.UUID, title string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET title = $2 WHERE id = $1 AND title = $3`, id, cleanText(title), DefaultTitle)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.notify(ctx, "session_updated", id)
+	}
 	return err
+}
+
+// ActiveSessionIDs lists sessions whose stored status is not idle.
+func (s *Store) ActiveSessionIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM sessions WHERE status <> 'idle'`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// UpdateSessionOptions changes how the next turns run. Empty model and approval, and nil effort, stay as they are.
+func (s *Store) UpdateSessionOptions(ctx context.Context, id uuid.UUID, modelAlias, approval string, effort *string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sessions SET model_alias = COALESCE(NULLIF($2, ''), model_alias),
+			approval = COALESCE(NULLIF($3, ''), approval), effort = COALESCE($4, effort), updated_at = now()
+		WHERE id = $1`, id, modelAlias, approval, effort)
+	if err == nil {
+		s.notify(ctx, "session_updated", id)
+	}
+	return err
+}
+
+// ShowSession lists a hidden top-level session, once the user has joined it.
+func (s *Store) ShowSession(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET hidden = false WHERE id = $1 AND hidden AND parent_id IS NULL`, id)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.notify(ctx, "session_updated", id)
+	}
+	return err
+}
+
+// ChildSessions lists the subagent sessions a session started, oldest first, without their headers.
+func (s *Store) ChildSessions(ctx context.Context, id uuid.UUID) ([]Session, error) {
+	return s.listSessions(ctx, `SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
+		NULL::jsonb, `+sessionFields+` FROM sessions WHERE parent_id = $1 ORDER BY created_at`, id)
+}
+
+func (s *Store) listSessions(ctx context.Context, sql string, args ...any) ([]Session, error) {
+	rows, err := s.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Session{}
+	for rows.Next() {
+		sess, err := s.scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sess)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpdateSessionHeader(ctx context.Context, id uuid.UUID, header *config.RequestHeader) error {
@@ -210,8 +257,7 @@ func (s *Store) SetSessionArchived(ctx context.Context, id uuid.UUID, archived b
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
-		fmt.Sprintf(`{"type":"session_updated","session_id":"%s"}`, id))
+	s.notify(ctx, "session_updated", id)
 	return nil
 }
 
@@ -223,8 +269,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
-		fmt.Sprintf(`{"type":"session_deleted","session_id":"%s"}`, id))
+	s.notify(ctx, "session_deleted", id)
 	return nil
 }
 
@@ -252,12 +297,15 @@ func (s *Store) scanSession(row pgx.Row) (*Session, error) {
 		&sess.ID, &sess.Title, &sess.ModelAlias, &sess.WorkspacePath,
 		&sess.DiscordMsgID, &sess.DiscordThreadID, &rawHeader,
 		&sess.LastSeq, &sess.Status, &sess.ArchivedAt, &sess.CreatedAt, &sess.UpdatedAt,
+		&sess.Effort, &sess.Approval, &sess.Hidden, &sess.ParentID, &sess.ParentCallID, &sess.BranchSeq, &sess.MemorySeq, &sess.SeenAt,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(rawHeader, &sess.RequestHeader); err != nil {
-		return nil, err
+	if rawHeader != nil {
+		if err := json.Unmarshal(rawHeader, &sess.RequestHeader); err != nil {
+			return nil, err
+		}
 	}
 	return &sess, nil
 }

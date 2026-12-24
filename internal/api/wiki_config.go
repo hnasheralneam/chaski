@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"chaski/internal/config"
+	"chaski/internal/wiki"
 )
 
 func (s *Server) handleWikiList(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +30,9 @@ func (s *Server) handleWikiRead(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleWikiWrite(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	var body struct{ Content string `json:"content"` }
+	var body struct {
+		Content string `json:"content"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -56,7 +58,7 @@ func (s *Server) handleWikiHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"commits": commits})
+	writeJSON(w, http.StatusOK, map[string]any{"commits": append([]wiki.Commit{}, commits...)})
 }
 
 func (s *Server) handleWikiDiff(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +81,9 @@ func (s *Server) handleGetPrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutPrompt(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Content string `json:"content"` }
+	var body struct {
+		Content string `json:"content"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -93,7 +97,7 @@ func (s *Server) handlePutPrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetTools(w http.ResponseWriter, r *http.Request) {
-	snap, err := config.LoadSnapshot(s.cfg.Workspace.ConfigDir)
+	snap, err := s.cfg.Snapshot()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -102,34 +106,9 @@ func (s *Server) handleGetTools(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetModels(w http.ResponseWriter, r *http.Request) {
+	settings := s.cfg.Settings()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"default_alias": s.cfg.LiteLLM.DefaultAlias,
-		"models":        s.cfg.LiteLLM.Models,
-	})
-}
-
-func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{
-		"auto_title_mode": s.cfg.Sessions.AutoTitleMode,
-	})
-}
-
-func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		AutoTitleMode string `json:"auto_title_mode"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	switch body.AutoTitleMode {
-	case "start", "completion", "off":
-		s.cfg.Sessions.AutoTitleMode = body.AutoTitleMode
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auto_title_mode must be start, completion, or off"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"auto_title_mode": s.cfg.Sessions.AutoTitleMode,
+		"default_alias": settings.DefaultAlias,
+		"models":        settings.Models,
 	})
 }

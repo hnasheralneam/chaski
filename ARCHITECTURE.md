@@ -16,14 +16,17 @@ Every file in this repository must adhere to these rules:
 
 | Layer | Technology |
 |---|---|
-| Backend | Go 1.24+ (single static binary with `//go:embed web/dist`) |
+| Backend | Go 1.27+ (single static binary with `//go:embed web/dist`) |
 | Database & Search | PostgreSQL 17 (`pgx/v5`, native `tsvector` GIN, `LISTEN/NOTIFY`) |
 | LLM Gateway | LiteLLM (OpenAI-compatible `/v1/chat/completions` SSE, `stream_options: {"include_usage": true}`) |
 | Discord Adapter | `discordgo` (dedicated guild text channel only; DMs ignored; 1-to-1 auto-threads) |
 | Coding Sub-Agents | Pi CLI (`pi --mode rpc --no-session`) JSONL stdin/stdout RPC |
 | Web Search / Fetch | SearXNG (`/search?format=json`) + Firecrawl (`/v2/scrape`) |
+| Browser | `agent-browser` CLI, one browser session per Chaski session |
+| External tools | Model Context Protocol servers (`modelcontextprotocol/go-sdk`, stdio and streamable HTTP) |
+| Notifications | Web Push (VAPID) through the PWA's service worker |
 | Web / Mobile UI | React 19 + TypeScript + Vite + `@mui/material` (Material Design 3 tokens) + PWA |
-| Auth | Optional single-token Bearer / `HttpOnly` cookie (`AUTH_TOKEN`; open when unset) |
+| Auth | Optional single-token Bearer / `HttpOnly` cookie (`AUTH_TOKEN`; open when unset, on loopback by default) |
 
 ## 2. Single Data Directory (`CHASKI_HOME`), Config & KV-Cache Invariance
 
@@ -32,84 +35,148 @@ All config and agent-related state lives inside one directory (`CHASKI_HOME`, `-
 ```text
 $CHASKI_HOME/
 ├── .env                # Optional local secrets (LITELLM_API_KEY, DISCORD_BOT_TOKEN, AUTH_TOKEN)
-├── config.yaml         # Server, Postgres DSN, LiteLLM aliases, Search, Pi, Discord
+├── config.yaml         # Server, Postgres DSN, LiteLLM aliases, Search, Pi, Discord, approvals, memory, ui
+├── mcp.json            # Optional MCP servers, in the common `mcpServers` format
 ├── system_prompt.md    # Concise (< 450 tokens) static system prompt
 ├── tools/              # Flat JSON tool schemas (builtin + model-authored) + bin/
 └── workspace/          # Agent working directory
     ├── wiki/           # Git-tracked canonical present-tense wiki pages
-    └── .chaski/spills/ # Spilled large tool outputs
+    └── .chaski/        # spills/ (large tool outputs), blobs/ (images, earlier file versions), uploads/, pi/
 ```
 
-The model request envelope contains strictly two config sources plus the derived session surface:
-- `$CHASKI_HOME/system_prompt.md` — concise (< 450 tokens) static prompt covering tone, autonomy, present-tense wiki rules, and tool authoring.
+The model request envelope contains strictly three config sources plus the derived session surface:
+- `$CHASKI_HOME/system_prompt.md` — concise (< 450 tokens) static prompt covering how to work, approvals, memory, tool authoring, and inline graphics.
 - `$CHASKI_HOME/tools/*.json` — flat JSON schemas for every tool (built-in and model-authored).
+- The tools of connected MCP servers, named `mcp__<server>__<tool>`.
 
 Tool handlers:
 - `"handler": "builtin"` — compiled Go handler matching `name`.
 - `"handler": "exec"` — runs `command` in workspace with raw JSON args on stdin and flat top-level scalar args mirrored as `TOOL_ARG_<UPPER>`, piped through the byte-cap/spill pipeline.
 - `"handler": "http"` — JSON POST to `url`, piped through the byte-cap/spill pipeline.
+- `"handler": "mcp"` — a call to an MCP server; only set for tools those servers report, never read from files.
 
 KV-cache rules:
 1. **Frozen Session Snapshot**: On session creation (or `/reload-tools`), snapshot `system_prompt.md` and alphabetically sorted canonical `tools[]` JSON into `sessions.request_header` (`{system_prompt, tools, tools_json, header_hash}`). Every turn sends byte-identical headers.
 2. **Zero Volatile Data in System Prompt**: Never inject timestamps, git status, or wiki index into `system_prompt.md`.
-3. **Per-Turn Context Attachment**: Prepend volatile metadata (date/time, workspace path, wiki page index) to the new user message only when it changes; never mutate prior messages.
+3. **Per-Turn Context Attachment**: Prepend volatile metadata (date, workspace path, wiki page index, project instructions, files the user undid, attached files) to the new user message only when it changes; never mutate prior messages.
 4. **Canonical JSON Serialization**: Sort JSON object keys deterministically before sending to LiteLLM.
+5. **Model Thinking Is Display-Only**: `reasoning_content` is stored with its answer and streamed to the UI, never sent back to the model.
 
 ## 3. PostgreSQL Event-Sourced Schema
 
 Tables:
-- `sessions`: `id`, `title`, `model_alias`, `workspace_path`, `discord_msg_id`, `discord_thread_id`, `request_header` (JSONB), `last_seq`, `status` (`idle | running | compacting`), `created_at`, `updated_at`.
-- `session_events`: `id`, `session_id`, `seq` (unique per session), `kind`, `source` (`web | discord | system | subagent`), `payload` (JSONB), `telemetry` (JSONB), `search_text`, `search_tsv` (generated `tsvector` with GIN index), `created_at`.
-  - Event kinds: `user/message`, `assistant/message`, `tool/call`, `tool/result`, `compaction/start`, `compaction/prune`, `compaction/summary`, `compaction/end`, `subagent/event`, `pi/event`, `system/notice`, `run/interrupted`.
+- `schema_migrations`: `name`, `applied_at`. Each file in `internal/store/migrations` runs once, in one transaction under an advisory lock.
+- `sessions`: `id`, `title`, `model_alias`, `workspace_path`, `discord_msg_id`, `discord_thread_id`, `request_header` (JSONB), `last_seq`, `status` (`idle | running | waiting | compacting`), `effort`, `approval` (`ask | full`), `hidden`, `parent_id` and `parent_call_id` (subagents), `branch_seq` (events up to here were copied from another session), `memory_seq` (reviewed for memory up to here), `seen_at` (set when the session was last opened; cleared by each new event), `created_at`, `updated_at`.
+- `session_events`: `id`, `session_id`, `seq` (unique per session), `kind`, `source` (`web | discord | schedule | job | subagent | agent | system`), `payload` (JSONB), `telemetry` (JSONB), `search_text`, `search_tsv` (generated `tsvector` with GIN index), `created_at`.
+  - Event kinds: `user/message`, `assistant/message`, `tool/call`, `tool/result`, `compaction/start`, `compaction/prune`, `compaction/summary`, `compaction/end`, `run/resumed`, `subagent/event`, `pi/event`, `system/notice`, `run/interrupted`, `approval/request`, `approval/decision`, `session/rewind`, `file/undo`.
 - `session_blobs`: `sha256`, `mime_type`, `byte_size`, `disk_path`, `created_at`.
+- `schedules`: `id`, `title`, `prompt`, `cron` (empty for one-time tasks), `session_id` (empty when each run gets its own session), `model_alias`, `workspace_path`, `enabled`, `next_run`; `schedule_runs`: `schedule_id`, `session_id`, `trigger` (`schedule | manual`), `status` (`running | ok | failed | stopped | paused | skipped`), `summary`, `started_at`, `finished_at`.
+- `push_subscriptions` (one per browser) and `app_state` (server-wide values such as the VAPID key pair).
+
+The log is append-only. `session/rewind` `{from_seq}` takes back a user message and everything after it; the surface, compaction, export, and UI all skip what was taken back.
 
 Cross-client sync:
 - Every event append locks `sessions(id)` (`FOR UPDATE`), increments `last_seq`, inserts `session_events`, and fires `pg_notify('chaski_events', ...)`.
-- `session_search` uses `websearch_to_tsquery('english', $1)` ranked by `ts_rank_cd` with `ts_headline` snippets across full pre-compaction history.
+- Text is cleaned of NUL bytes and invalid UTF-8 before storage. Model requests are not stored: `GET /api/sessions/{id}/events/{seq}/request` rebuilds them from the log.
+- The derived surface always answers every tool call exactly once; calls cut off by an interrupt or crash get a placeholder result.
+- Search ranks `websearch_to_tsquery('english', $1)` by `ts_rank_cd`, with conversation text above tool traffic, across full pre-compaction history. With no match it widens to any term, then to a literal substring. Calls to the session tools are never results.
 
 ## 4. Core Tools
 
 Large tool outputs (> 12 KB or > 300 lines) are truncated with head+tail preservation and spilled to `workspace/.chaski/spills/<sha256>.txt` (recorded in `session_blobs`).
 
-- `read`: Line-numbered read (`path`, `offset`, `limit`); records `mtime` + `SHA-256` in session observation map.
+- `read`: Line-numbered read (`path`, `offset`, `limit`); shows images to the model; expands `~/`; records `mtime` + `SHA-256` in session observation map.
 - `edit`: Literal unique `old_string` -> `new_string` replacement (`replace_all` optional); does not reject files inspected via `execute`; triggers `FS_STALE_VERSION` only if `read` observed an older version.
-- `write`: Creates/overwrites a file; refuses to overwrite an existing file not previously read via `read`.
+- `write`: Creates/overwrites a file; refuses to overwrite an existing file not previously read via `read`. `edit` and `write` record a diff and the earlier version, which the user can put back while the file is unchanged since.
 - `glob` / `grep`: Fast globbing and ripgrep-backed regex search.
-- `execute`: `bash -lc` in `workspace_path` (or `cwd`) with `SysProcAttr{Setpgid: true}` for `-pgid` kill on interrupt; supports `timeout_sec` and `run_in_background` with `job_id` polling.
+- `execute`: `bash -lc` in `workspace_path` (or `cwd`) with `SysProcAttr{Setpgid: true}` for `-pgid` kill on interrupt; supports `timeout_sec` and `run_in_background`. A command that reaches its timeout moves to the background. When a background job ends, its last output arrives as a new message and starts a turn; `job_id` reads or kills a job. Commands and jobs keep only the last 8 MB / 256 KB of output, and jobs end with the server.
+- `browser`: Runs `agent-browser` commands (open, snapshot, click, fill, screenshot, console); screenshots are shown to the model. A browser closes with its session, with the server, or after 30 idle minutes.
+- `todo_write`: Replaces the session's task list; the newest call is the state, shown as **Plan** above the composer and kept through compaction.
+- `schedule`: Creates, lists, updates, and deletes scheduled tasks (section 10).
 - `web_search` / `web_read`: SearXNG JSON search + Firecrawl `/v2/scrape` markdown.
 - `wiki_list`, `wiki_read`, `wiki_write`, `wiki_edit`, `wiki_delete`: Present-tense markdown strictly inside `workspace/wiki/` with automatic Git commits (`wiki: <op> <slug>`).
-- `session_search` / `session_read`: Postgres FTS across all sessions + range inspection by `seq`.
-- `subagent`: In-process child loop with clean context, selectable `fast`/`main` alias, step cap (default 20), `subagent` stripped from tools, streams `subagent/event`, returns final report.
-- `pi_agent`: Spawns `pi --mode rpc --no-session --provider <litellm> --model <code_alias>` in any `cwd`, reads LF-delimited JSONL RPC events, forwards `pi/event`, waits for `agent_settled`, returns summary + git status/diff; sends RPC `abort` + `-pgid` kill on interrupt.
+- `session_search` / `session_read`: Search across the other sessions (or one given session) + a readable transcript of a `seq` range.
+- `subagent`: A hidden child session with its own context, compaction, transcript, and stop button, the parent's model unless `model_alias` is given, and without `subagent` and `schedule`. Returns its final message, or with `run_in_background` delivers it later as a message. Several delegated calls in one response run in parallel.
+- `pi_agent`: Spawns `pi --mode rpc --no-session` in any `cwd` with a generated `workspace/.chaski/pi/models.json` describing the gateway, records tool activity as `pi/event`, waits for `agent_settled`, returns Pi's last message + git status/diff; `-pgid` kill on interrupt.
+
+Tools that cannot work on this machine (no `pi` or `agent-browser` binary, no search URL) are left out of new session headers. Configured secrets are removed from the process environment at startup and redacted from tool output.
+
+### Approvals
+
+Before a tool runs, the `approvals` rules in `config.yaml` are checked in order. A rule has an `action` (`allow | ask | deny`), a `tool` glob, a `pattern` (regular expression over the command, the path, or else the raw arguments), and a `reason`. The first match decides. Without a match, calls run, except changes to `config.yaml` or `mcp.json` and MCP tools not marked read-only, which ask. The defaults ask for Git history changes, deletions, administrator rights, stopping programs, publishing, secrets, and `pi_agent`.
+
+- `ask` pauses the turn (`waiting`) until the user allows it once, allows that tool and reason for the rest of the session, or declines with an optional note. Requests show in the web UI and as Discord buttons; a subagent's requests show in its parent session.
+- Sessions with `approval = full` skip `ask` but still obey `deny`.
+- Rules guard against mistakes, not against a hostile model: a command can be written to avoid a pattern.
+
+### Images and files
+
+Pasted, dropped, picked, and Discord attachments are uploaded first. Images are scaled to at most 1568 px and 1 MB, stored as blobs, and sent as image parts; models marked `text_only` get a note instead. Other files are saved under `.chaski/uploads/` and named by path.
+
+Markdown images in replies (`![description](path)`) load from the web or, for local paths, from the session's folder through `GET /api/sessions/{id}/file`. Images a tool returns show only inside its step.
 
 ## 5. Compaction & Token Metering
 
 - **Replay-Aware Token Meter**: Anchors `totalTokens` to latest `usage.prompt_tokens + usage.completion_tokens` plus signed heuristic deltas for subsequent surface appends/prunes/folds.
 - **Triggers**: Automatic pre-step (> 75% context window), overflow repair on context-length error, manual `/compact`.
 - **Stage 1 (`compaction/prune`)**: Replaces oversized older `tool/result` payloads on the derived surface with compact pointers; skips Stage 2 if pressure drops below threshold.
-- **Stage 2 (`compaction/start`, `compaction/summary`, `compaction/end`)**: Locks session, picks oldest span `[startSeq, endSeq]` with `toolPairingBalancedBefore(startSeq)` and `toolPairingBalancedAfter(endSeq)`, summarizes using the frozen `request_header`, appends `compaction/summary` with `surfaceOp: {"op": "replace", "startSeq": X, "endSeq": Y}`, and always closes with `compaction/end` in `defer` (unmatched `compaction/start` triggers recovery on reload).
+- **Stage 2 (`compaction/start`, `compaction/summary`, `compaction/end`)**: Locks session, picks oldest span `[startSeq, endSeq]` with `toolPairingBalancedBefore(startSeq)` and `toolPairingBalancedAfter(endSeq)`, summarizes by replaying that span unchanged behind the frozen `request_header` (a KV-cache hit; the span is halved if it overflows), appends `compaction/summary` with `surfaceOp: {"op": "replace", "startSeq": X, "endSeq": Y}`, and always closes with `compaction/end` in `defer` (unmatched `compaction/start` triggers recovery on reload).
 
 ## 6. Per-Session Actor
 
-One owning Go goroutine per active session:
+One owning Go goroutine per active session. Turns and manual compaction are mutually exclusive:
 - **Queue (default while busy)**: Appends to ordered session inbox; editable/cancellable before pickup; drains on turn settle.
 - **Interrupt**: Cancels turn context, closes SSE stream, kills `-pgid` subprocesses, persists `run/interrupted` preserving partial assistant text, immediately starts fresh turn.
-- **Stop**: Cancels active work without enqueuing a new prompt.
+- **Stop**: Cancels active work and holds queued messages until the user sends again.
+- **Continue**: `POST /api/sessions/{id}/resume` runs the last turn on from its newest step when it ended without a complete answer (stopped, failed, paused, cut off, or restarted). It records `run/resumed`, which adds a note for the model only when it was cut off or its own words come last; after a plain failure the same request is sent again. It runs before held messages. `POST /api/sessions/{id}/queue/send` releases held messages on their own.
+- **Problems**: A failed turn records a `system/notice` with a readable `message`, a stable `problem` code, and the raw error in `detail`.
+- **Edit and retry**: Sending with `replace_seq` stops the session, rewinds to that user message, and sends the new text. Branching copies the log up to an event into a new session.
+- **Limits**: A turn pauses with a notice after `agent.max_steps` (default 100). The same call made 3, 5, or 8 times in a row gets a reminder in its result. Model calls retry transient failures twice, and rate limits or an unreachable gateway for about 90 seconds, only before any answer text has streamed, and fail after 10 minutes of silence.
+- **Restart**: Shutdown records `run/interrupted` with reason `restart` and any unsent queued messages, which the UI offers to send; startup settles sessions left active by a crash.
 
 ## 7. Discord Dedicated-Channel Thread Bridge
 
 - Ignores all DMs (`m.GuildID == ""`). Listens only to `DISCORD_CHANNEL_ID` and child threads (`ParentID == DISCORD_CHANNEL_ID`).
-- Two-way auto-thread sync (Web <-> Discord), thread title auto-updated after turn 1.
+- Two-way auto-thread sync (Web <-> Discord), thread title auto-updated after turn 1. Subagents and scheduled runs with their own session get no thread.
 - Streaming editor throttled to 1 edit / 1000 ms, rolling over near 1900 chars or attaching `.md` for large outputs.
-- `!interrupt`, `/interrupt`, `/stop`, `/compact`, and `⏳` reaction on queued messages until picked up.
+- `!interrupt`, `/interrupt`, `/stop`, `/continue`, `/compact`, and `⏳` reaction on queued messages until picked up. Attachments work as in the web UI.
 
 ## 8. Material 3 Web PWA & Telemetry UI
 
-- React 19 + TypeScript + Vite + `@mui/material` styled strictly to Material Design 3 (tonal elevation, pill shapes, desktop Navigation Rail -> mobile Bottom Bar/Drawer, installable PWA).
-- **Chat**: Navigation Rail plus a session list grouped by day. Events render as turns: each tool call is paired with its result as one step, and a finished turn folds its steps into a single "Worked for" row above the answer. The composer holds the model picker and Queue/Interrupt/Stop; queued messages are edited inline. A session is created with its first message.
+- React 19 + TypeScript + Vite + `@mui/material` styled to Material 3 Expressive (tonal panes, shape-morphing controls, spring motion, desktop Navigation Rail -> mobile Bottom Bar/Drawer, installable PWA).
+- **Theme** (`web/src/theme/m3.ts`): Light and dark schemes in marigold and teal, or generated from any color with Google's `material-color-utilities` (`palettes.ts`): four styles in shades of one color and four with several. The choice is kept per browser (`appearance.ts`); chart and error colors never change. Components take colors from `m3Tokens`, which are CSS variables that follow `data-theme` on the root element; `useColors` has the literal values for sandboxed frames. System, Light, or Dark is chosen in Settings, kept per browser, and applied before the first paint by a script in `index.html`. Google Sans Flex and Google Sans Code are bundled, so nothing loads from outside.
+- **Chat**: Navigation Rail plus a session list grouped by day. Events render as turns: each tool call is paired with its result as one step, and a finished turn folds its steps into a single "Worked for" row above the answer. The composer holds attachments, the pickers for model, thinking effort, and approvals (and the project folder before the first message), and Queue/Interrupt/Stop. Above it sit, when present, running subagents, background jobs, the plan, queued messages, and the approval card. Messages nobody typed render as a folded row. Answers can be copied, retried with any model, and branched; user messages can be edited and sent again; sessions export as Markdown or JSON. `/btw <question>` (`!btw` or `/btw` in Discord) asks a side question through `POST /api/sessions/{id}/btw`: the model sees the conversation behind an unchanged prompt prefix, a running turn goes on, and neither question nor answer is saved. Queued messages are edited inline. A session is created with its first message. Sessions with events after `sessions.seen_at` carry an unread dot; opening a session marks it read server-side.
+- **Thinking**: With `ui.show_thinking` (off by default) reasoning shows as a folded row with a one-line summary, live while it streams.
+- **Files**: A drawer lists the files `write` and `edit` changed in a session and its subagents, with diffs, undo, and download. Downloads are limited to the session's folder and those files.
+- **Tasks**: Scheduled tasks with their next run, run history linking to sessions, run now, pause, edit, and delete.
+- **Usage**: Tokens per day and model, cache rates, median speeds, the largest sessions, and the slowest calls, which open in the Turn Inspector.
+- **Start page picture** (`internal/backdrop`): Off by default. `GET /api/backdrop?source=bing|nasa|any` picks from Bing's last two weeks or NASA's image library, neither of which needs a key. The server downloads the image, so the browser contacts no third party and can read the picture's main color for the theme. Only these services' hosts are fetched.
+- **Inline Graphics**: Fenced `html` and `svg` blocks render inside a sandboxed `<iframe sandbox="allow-scripts">` (opaque origin, no `allow-same-origin`, self-contained CSP) with Preview/Code toggle, copy, expand dialog, auto-height via `postMessage`, and CSS variables of the active theme; streaming blocks stay as code until finished. The page replaces the workspace image paths in a block with `data:` URLs (`web/src/lib/graphicImages.ts`), because the sandbox itself can load nothing; paths that fail are listed under the graphic.
 - **Telemetry**: Session header shows context usage and cache rate; each answer shows `TTFT`, `% cached`, `Prefill`, and `Decode`, opening the Turn Inspector side sheet (`Summary`, `Payload`, `Result`, `Schema`, `Timing`).
-- **Search**: `Cmd/Ctrl+K` FTS modal that jumps to the matching turn. Snippets render as text, never as HTML.
+- **Navigation**: The rail holds New, Search, Sessions, Tasks, and Wiki at the top, and Usage, Tools, and Settings at the bottom. The mobile bar holds Sessions (tapped again, it opens the session list), Tasks, New, Search, and More.
+- **Command palette**: `Cmd/Ctrl+K` lists recent sessions and commands (`web/src/hooks/useCommands.ts`): views, actions on the open session, and themes. Typing filters them and adds full-text message results, which jump to the matching turn. Snippets render as text, never as HTML.
 - **Wiki**: Rendered pages with an explicit edit mode and a human-only Git diff history drawer.
-- **Tools**: System prompt editor, tool schemas, and a reload prompt when the open session uses an older header.
-- **Sync**: Hash routes (`#/chat/<id>`, `#/wiki`, `#/tools`). WebSocket events patch local state; refetches are coalesced, and a reconnect triggers a full refresh. Failed requests always surface to the user.
+- **Tools**: System prompt editor, tool schemas, MCP servers (add, edit, reconnect, turn off; saved secrets are never sent back), and a reload prompt when the open session uses an older header.
+- **Model limits**: Context sizes come from the gateway (`/model/info`, else `/v1/models`) at startup and every 15 minutes. A model with several deployments gets the smallest, since any of them can serve a request. `context_window` in `config.yaml` overrides this; 131072 applies until a limit is known. When a model refuses a reasoning effort, the client learns the accepted levels from the error, retries with the nearest, and the picker then offers only those.
+- **Settings**: Edits the live settings (model aliases, titles, step limit, thinking, memory, approval rules, compaction, search URLs) through `/api/config/settings`, which applies them and writes only changed keys to `config.yaml`, keeping comments and `${VAR}` references. Startup configuration is read-only and secrets are reported only as set or not set.
+- **Sync**: Hash routes (`#/chat/<id>`, `#/tasks`, `#/wiki`, `#/tools`, `#/usage`, `#/settings`). WebSocket events patch local state; refetches are coalesced, and a reconnect triggers a full refresh. Failed requests always surface to the user.
 - Optional M3 Auth unlock dialog.
+- **Request safety**: Cross-origin writes and WebSocket connections are rejected. Without `AUTH_TOKEN`, only private host names and IP addresses are served, which stops DNS rebinding. A WebSocket client that falls behind is disconnected and resyncs with `GET /api/sessions/{id}?after=<seq>`.
+
+## 9. Project Folders
+
+Each session works in one folder, chosen before its first message; the default is `workspace/`. `AGENTS.md`, or `CLAUDE.md` where there is none, is read from that folder and its parents up to the repository root (24 KB in all) and put in front of the next user message whenever it changes.
+
+## 10. Background Services
+
+- **Scheduled tasks** (`internal/schedule`): Checked every 5 seconds. `cron` has five fields in the server's time zone. A task either continues the session it was created in or gives every run its own hidden session without the `schedule` tool. After downtime a missed task runs once. A run that is due while the last one is still going is recorded as `skipped`.
+- **Notifications** (`internal/notify`): Pushes to every subscribed browser when a session needs approval, and when a turn ends. The service worker drops them while a Chaski window has focus. Subscriptions a push service reports as gone are removed. Browsers require HTTPS or localhost.
+- **Memory** (`internal/memory`): Every 5 minutes, sessions quiet for 30 minutes are reviewed with the `fast` model. Only what the user typed is read, at most three new lasting facts are appended to the wiki page `user`, and the prompt prefers saving nothing. `memory.off` turns it off.
+- **MCP** (`internal/mcp`): Connects to the servers in `mcp.json` in the background and reconnects once when a call finds a server gone. `${VAR}` in environment values, headers, and URLs is expanded. New sessions pick up tool changes.
+
+## 11. Tests
+
+`cmd/chaski-eval` scores each model alias on a fixed set of small tasks in temporary folders with a temporary database. Checks look at files, tool calls, and stored state rather than wording where possible.
+
+
+Database tests need `TEST_DATABASE_URL` and create and drop their own databases; they never use `DATABASE_URL`.

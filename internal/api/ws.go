@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
+	"time"
 
 	"chaski/internal/agent"
 	"chaski/internal/store"
@@ -12,8 +15,14 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const (
+	wsWriteTimeout = 10 * time.Second
+	wsPingInterval = 30 * time.Second
+)
+
+// WSHub fans events out to connected browsers.
 type WSHub struct {
-	mu       sync.RWMutex
+	mu       sync.Mutex
 	clients  map[*wsClient]struct{}
 	upgrader websocket.Upgrader
 }
@@ -25,25 +34,47 @@ type wsClient struct {
 
 func NewWSHub() *WSHub {
 	return &WSHub{
-		clients: make(map[*wsClient]struct{}),
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool { return true },
-		},
+		clients:  make(map[*wsClient]struct{}),
+		upgrader: websocket.Upgrader{CheckOrigin: sameOrigin},
 	}
 }
 
+// sameOrigin trusts the browser's own verdict when present, because a dev proxy may rewrite Host.
+func sameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin" || site == "none"
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && strings.EqualFold(u.Host, r.Host)
+}
+
+// Broadcast never blocks. A client that falls too far behind is disconnected; it reconnects and reloads,
+// which is safer than silently missing events.
 func (h *WSHub) Broadcast(v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for c := range h.clients {
 		select {
 		case c.send <- data:
 		default:
+			h.removeLocked(c)
 		}
+	}
+}
+
+// removeLocked is the only place that closes send, always together with leaving the map.
+func (h *WSHub) removeLocked(c *wsClient) {
+	if _, ok := h.clients[c]; ok {
+		delete(h.clients, c)
+		close(c.send)
 	}
 }
 
@@ -52,28 +83,42 @@ func (h *WSHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &wsClient{conn: conn, send: make(chan []byte, 128)}
+	c := &wsClient{conn: conn, send: make(chan []byte, 1024)}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
+	go c.writeLoop()
 
-	go func() {
-		defer func() {
-			h.mu.Lock()
-			delete(h.clients, c)
-			h.mu.Unlock()
-			_ = conn.Close()
-		}()
-		for msg := range c.send {
-			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-				return
-			}
-		}
-	}()
-
+	conn.SetReadLimit(4096)
+	extend := func(string) error { return conn.SetReadDeadline(time.Now().Add(2 * wsPingInterval)) }
+	_ = extend("")
+	conn.SetPongHandler(extend)
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
-			close(c.send)
+			break
+		}
+	}
+	h.mu.Lock()
+	h.removeLocked(c)
+	h.mu.Unlock()
+}
+
+func (c *wsClient) writeLoop() {
+	defer c.conn.Close()
+	ping := time.NewTicker(wsPingInterval)
+	defer ping.Stop()
+	for {
+		kind, msg := websocket.PingMessage, []byte(nil)
+		select {
+		case data, ok := <-c.send:
+			if !ok {
+				return
+			}
+			kind, msg = websocket.TextMessage, data
+		case <-ping.C:
+		}
+		_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+		if err := c.conn.WriteMessage(kind, msg); err != nil {
 			return
 		}
 	}

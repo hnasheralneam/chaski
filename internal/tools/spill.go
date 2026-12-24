@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"chaski/internal/store"
 )
@@ -45,6 +46,7 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 
 	sum := sha256.Sum256([]byte(text))
 	hexSum := hex.EncodeToString(sum[:])
+	text = strings.ToValidUTF8(text, "\uFFFD")
 	spillDir := filepath.Join(m.workspace, ".chaski", "spills")
 	_ = os.MkdirAll(spillDir, 0o755)
 	diskPath := filepath.Join(spillDir, hexSum+".txt")
@@ -53,18 +55,22 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 		_ = m.store.PutBlob(ctx, hexSum, "text/plain", int64(len(text)), diskPath)
 	}
 
-	var head, tail string
+	head, tail := text, text
 	if len(lines) > HeadLines+TailLines {
 		head = strings.Join(lines[:HeadLines], "\n")
 		tail = strings.Join(lines[len(lines)-TailLines:], "\n")
-	} else {
-		half := MaxOutputBytes / 3
-		head = text[:min(half, len(text))]
-		tail = text[max(0, len(text)-half):]
+	}
+	const budget = MaxOutputBytes - 512 // room for the marker line
+	head = store.Truncate(head, budget*3/5)
+	if cut := len(tail) - budget*2/5; cut > 0 {
+		for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+			cut++
+		}
+		tail = tail[cut:]
 	}
 
 	relPath := filepath.Join(".chaski", "spills", hexSum+".txt")
-	capped := fmt.Sprintf("%s\n\n... [truncated %d bytes / %d lines; full output spilled to %s (sha256: %s) — paginate with read] ...\n\n%s",
+	capped := fmt.Sprintf("%s\n\n... [shortened from %d bytes / %d lines; full output spilled to %s (sha256: %s) — paginate with read] ...\n\n%s",
 		head, len(text), len(lines), relPath, hexSum[:12], tail)
 	return SpillResult{
 		Text:      capped,

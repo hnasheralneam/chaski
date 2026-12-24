@@ -1,0 +1,123 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Approval actions.
+const (
+	ActionAllow = "allow"
+	ActionAsk   = "ask"
+	ActionDeny  = "deny"
+)
+
+// ApprovalRule decides what happens to matching tool calls. Tool is a glob over tool names. Pattern is a regular
+// expression over the command, the path, or for other tools the raw arguments; empty matches every call.
+type ApprovalRule struct {
+	Action  string `yaml:"action" json:"action"`
+	Tool    string `yaml:"tool" json:"tool"`
+	Pattern string `yaml:"pattern,omitempty" json:"pattern"`
+	Reason  string `yaml:"reason,omitempty" json:"reason"`
+}
+
+const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
+
+// DefaultApprovals apply when config.yaml has no approvals list.
+func DefaultApprovals() []ApprovalRule {
+	return []ApprovalRule{
+		{ActionAsk, "execute", `\bgit\b[^|;&\n]*\s(commit|push|rebase|merge|tag|clean|filter-branch)\b|\bgit\b[^|;&\n]*\s(reset\s+--hard|checkout\s+--|restore|branch\s+-D|stash\s+(drop|clear))`, "Changes Git history or discards work"},
+		{ActionAsk, "execute", `(^|[\s;&|(])(rm|rmdir|shred|unlink|truncate|mkfs\S*|dd)\s|\s-delete\b`, "Deletes or destroys files"},
+		{ActionAsk, "execute", `(^|[\s;&|(])(sudo|doas|su|pkexec)\s`, "Runs with administrator rights"},
+		{ActionAsk, "execute", `(^|[\s;&|(])(kill|pkill|killall|shutdown|reboot|systemctl\s+(stop|restart|disable|mask))\b`, "Stops programs or services"},
+		{ActionAsk, "execute", `\b(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z|fi)?sh\b|\b(npm|cargo|gem|twine|docker)\s+(publish|push|upload)\b|\bgh\s+(pr|release|repo|issue)\s+(create|merge|delete|edit|close)\b`, "Publishes something or runs a downloaded script"},
+		{ActionAsk, "execute", secretFiles, "Touches secrets"},
+		{ActionAsk, "read", secretFiles, "Reads secrets"},
+		{ActionAsk, "write", secretFiles, "Changes secrets"},
+		{ActionAsk, "edit", secretFiles, "Changes secrets"},
+		{ActionAsk, "grep", secretFiles, "Reads secrets"},
+		{ActionAsk, "browser", secretFiles, "Reads secrets"},
+		{ActionAsk, "pi_agent", "", "Pi runs its own commands without asking"},
+	}
+}
+
+func (r ApprovalRule) validate() error {
+	switch r.Action {
+	case ActionAllow, ActionAsk, ActionDeny:
+	default:
+		return errors.New("an approval rule must allow, ask, or deny")
+	}
+	if _, err := path.Match(r.Tool, ""); err != nil || strings.TrimSpace(r.Tool) == "" {
+		return errors.New("an approval rule needs a tool name; * matches any")
+	}
+	if _, err := regexp.Compile(r.Pattern); err != nil {
+		return fmt.Errorf("approval pattern for %q: %w", r.Tool, err)
+	}
+	// Loading config.yaml expands $NAME, so such a pattern would not survive a restart.
+	if os.Expand(r.Pattern, func(string) string { return "" }) != r.Pattern {
+		return fmt.Errorf("approval pattern for %q must not contain $ followed by a name", r.Tool)
+	}
+	return nil
+}
+
+func (r ApprovalRule) matches(tool, subject string) bool {
+	if ok, _ := path.Match(r.Tool, tool); !ok {
+		return false
+	}
+	re, err := regexp.Compile(r.Pattern)
+	return err != nil || re.MatchString(subject)
+}
+
+// CallSubject returns the part of a tool call that approval rules match and people review.
+func CallSubject(args json.RawMessage) string {
+	var a struct {
+		Command string `json:"command"`
+		Path    string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &a)
+	switch {
+	case a.Command != "":
+		return a.Command
+	case a.Path != "":
+		return a.Path
+	}
+	return string(args)
+}
+
+// CheckApproval returns the action for a tool call and why. The first matching rule wins; without one, calls are
+// allowed, except changes to Chaski's own configuration and MCP tools not marked read-only, which ask.
+func (c *Config) CheckApproval(spec ToolSpec, args json.RawMessage) (action, reason string) {
+	c.sessionsMu.RLock()
+	rules := c.approvalsLocked()
+	c.sessionsMu.RUnlock()
+	subject := CallSubject(args)
+	for _, r := range rules {
+		if r.matches(spec.Name, subject) {
+			return r.Action, r.Reason
+		}
+	}
+	if spec.Name == "write" || spec.Name == "edit" {
+		if base := filepath.Base(subject); base == "config.yaml" || base == "mcp.json" {
+			if filepath.Dir(filepath.Clean(subject)) == c.Workspace.ConfigDir || strings.HasPrefix(subject, "..") {
+				return ActionAsk, "Changes Chaski's own configuration"
+			}
+		}
+	}
+	if spec.Handler == "mcp" && !spec.ReadOnly {
+		return ActionAsk, "This MCP tool may change things outside Chaski"
+	}
+	return ActionAllow, ""
+}
+
+func (c *Config) approvalsLocked() []ApprovalRule {
+	if c.Approvals == nil {
+		return DefaultApprovals()
+	}
+	return *c.Approvals
+}

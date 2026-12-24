@@ -24,13 +24,30 @@ function coalesce(fn: () => Promise<void>, delayMs: number): () => void {
   return schedule;
 }
 
+/** Model output that is not saved yet. */
+export interface Streaming {
+  text: string;
+  thinking: string;
+  /** Why the last attempt failed, while the server tries again. */
+  retry?: string;
+}
+
+const NOTHING: Streaming = { text: '', thinking: '' };
+
 const byRecent = (a: Session, b: Session) => b.updated_at.localeCompare(a.updated_at);
+
+/** A session is unread when it has events after the moment it was last opened. */
+export function isUnread(s: Session): boolean {
+  if (s.last_seq === 0) return false;
+  return !s.seen_at || s.updated_at > s.seen_at;
+}
 
 export function useSessions(ready: boolean, activeId: string | null, showArchived: boolean, onError: (e: unknown) => void) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
-  const [streamingText, setStreamingText] = useState('');
+  const [streaming, setStreaming] = useState<Streaming>(NOTHING);
+  const [schedulesVersion, setSchedulesVersion] = useState(0);
   const [liveOutput, setLiveOutput] = useState<Record<string, string>>({});
   const [connected, setConnected] = useState(true);
 
@@ -38,12 +55,14 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   activeRef.current = activeId;
   const archivedRef = useRef(showArchived);
   archivedRef.current = showArchived;
-  const streamRef = useRef('');
-  const commitRef = useRef(0);
+  const streamRef = useRef(NOTHING);
+  const commitRef = useRef<Streaming | null>(null);
+  const detailRef = useRef<SessionDetail | null>(null);
+  detailRef.current = detail;
 
-  const setStream = (text: string) => {
-    streamRef.current = text;
-    setStreamingText(text);
+  const setStream = (next: Streaming) => {
+    streamRef.current = next;
+    setStreaming(next);
   };
 
   const refreshSessions = useCallback(async () => {
@@ -61,19 +80,28 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     if (!id) return;
     const committed = commitRef.current;
     try {
-      const next = await api.getSession(id);
+      const have = detailRef.current?.session.id === id ? detailRef.current : null;
+      const next = await api.getSession(id, have?.events[have.events.length - 1]?.seq, have?.session.request_header?.header_hash);
       if (activeRef.current !== id) return;
       next.events = next.events || [];
       // Events are immutable, so keep existing objects and let memoized rows skip rendering.
       setDetail((prev) => {
         if (prev?.session.id !== id) return next;
         const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
-        return { ...next, events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)] };
+        const session = { ...next.session, request_header: next.session.request_header ?? prev.session.request_header };
+        return { ...next, session, events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)] };
       });
+      // Opening the session marks it read in the list right away.
+      if (next.session.seen_at) {
+        const seenAt = next.session.seen_at;
+        setSessions((list) => list.map((s) => (s.id === id ? { ...s, seen_at: seenAt } : s)));
+      }
       // Drop only the streamed prefix that is now persisted; newer deltas belong to the next step.
-      if (committed > 0) {
-        setStream(streamRef.current.slice(committed));
-        commitRef.current = Math.max(0, commitRef.current - committed);
+      if (committed) {
+        const now = streamRef.current;
+        setStream({ retry: now.retry, text: now.text.slice(committed.text.length), thinking: now.thinking.slice(committed.thinking.length) });
+        const later = commitRef.current;
+        commitRef.current = later === committed || !later ? null : { text: later.text.slice(committed.text.length), thinking: later.thinking.slice(committed.thinking.length) };
       }
     } catch (e) {
       if (activeRef.current !== id) return;
@@ -87,8 +115,8 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   }, [ready, showArchived, refreshSessions]);
 
   useEffect(() => {
-    setStream('');
-    commitRef.current = 0;
+    setStream(NOTHING);
+    commitRef.current = null;
     setLiveOutput({});
     setDetail(null);
     if (ready && activeId) refreshDetail();
@@ -103,7 +131,22 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
       const active = ev.session_id === activeRef.current;
       switch (ev.type) {
         case 'assistant_delta':
-          if (active) setStream(streamRef.current + (ev.delta || ''));
+          if (active) setStream({ ...streamRef.current, retry: undefined, text: streamRef.current.text + (ev.delta || '') });
+          return;
+        case 'reasoning_delta':
+          if (active) setStream({ ...streamRef.current, retry: undefined, thinking: streamRef.current.thinking + (ev.delta || '') });
+          return;
+        case 'stream_retry':
+          // The failed attempt's output is void; only what is already being saved stays.
+          if (active) setStream({ ...(commitRef.current ?? NOTHING), retry: String(ev.data || '') });
+          return;
+        case 'approval':
+        case 'children_updated':
+        case 'jobs_updated':
+          if (active) queueDetail();
+          return;
+        case 'schedules_updated':
+          setSchedulesVersion((v) => v + 1);
           return;
         case 'tool_output': {
           const callId = ev.tool_call_id;
@@ -118,17 +161,21 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
           setSessions((list) => list.map((s) => (s.id === ev.session_id ? { ...s, status } : s)));
           if (active) {
             setDetail((d) => (d ? { ...d, session: { ...d.session, status } } : d));
+            if (status === 'idle' && streamRef.current.retry) setStream({ ...streamRef.current, retry: undefined });
             queueDetail();
           }
           return;
         }
         case 'pg_event': {
           const now = new Date().toISOString();
+          // A persisted event makes the session unread again unless it is the one open.
           setSessions((list) =>
-            list.map((s) => (s.id === ev.session_id ? { ...s, updated_at: now } : s)).sort(byRecent));
+            list.map((s) => (s.id === ev.session_id && !active
+              ? { ...s, updated_at: now, seen_at: undefined }
+              : s)).sort(byRecent));
           if (active) {
             if (ev.data?.kind === 'assistant/message' || ev.data?.kind === 'run/interrupted') {
-              commitRef.current = streamRef.current.length;
+              commitRef.current = streamRef.current;
             }
             queueDetail();
           }
@@ -148,13 +195,13 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     return connectWS(onEvent, (up, isReconnect) => {
       setConnected(up);
       if (up && isReconnect) {
-        setStream('');
-        commitRef.current = 0;
+        setStream(NOTHING);
+        commitRef.current = null;
         queueList();
         queueDetail();
       }
     });
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, loaded, detail, streamingText, liveOutput, connected, refreshSessions, refreshDetail };
+  return { sessions, loaded, detail, streaming, schedulesVersion, liveOutput, connected, refreshSessions, refreshDetail };
 }

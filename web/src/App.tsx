@@ -1,33 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, CircularProgress, CssBaseline, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, ThemeProvider, Typography, useMediaQuery } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
-import { m3Theme, m3Tokens } from './theme/m3';
+import type { SettingsResponse } from './lib/settings';
+import { useColors } from './theme/appearance';
+import { m3Tokens, useScheme } from './theme/m3';
 import type { Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
 import { useRoute } from './hooks/useRoute';
+import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar } from './components/NavRail';
 import { SessionList } from './components/SessionList';
-import { SessionHeader } from './components/SessionHeader';
 import type { SessionActions } from './components/SessionMenu';
-import { ChatView } from './components/ChatView';
-import { Composer, type SendMode } from './components/Composer';
+import { ChatPage } from './components/ChatPage';
+import { TasksView } from './components/TasksView';
+import { UsageView } from './components/UsageView';
 import { TurnInspector } from './components/TurnInspector';
-import { SearchModal } from './components/SearchModal';
+import { CommandPalette } from './components/CommandPalette';
 import { WikiView } from './components/WikiView';
 import { ConfigView } from './components/ConfigView';
+import { SettingsView } from './components/SettingsView';
 import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 
 export function App() {
   const isMobile = useMediaQuery('(max-width:900px)');
   const { view, sessionId, navigate } = useRoute();
+  const canvas = useColors()[useScheme()].canvas;
   const [auth, setAuth] = useState<'checking' | 'locked' | 'ready'>('checking');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
-  const [newModel, setNewModel] = useState('');
-  const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null);
+  const [config, setConfig] = useState<SettingsResponse | null>(null);
+  const [focus, setFocus] = useState<{ id: string; seq: number; inspect?: boolean } | null>(null);
   const [inspect, setInspect] = useState<SessionEvent | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [renaming, setRenaming] = useState<{ session: Session; title: string } | null>(null);
@@ -38,26 +42,24 @@ export function App() {
     else setToast(e instanceof Error ? e.message : 'Something went wrong');
   }, []);
 
-  const { sessions, loaded, detail, streamingText, liveOutput, connected, refreshSessions, refreshDetail } =
-    useSessions(auth === 'ready', sessionId, showArchived, onError);
+  const live = useSessions(auth === 'ready', sessionId, showArchived, onError);
+  const { sessions, loaded, detail, connected, refreshSessions, refreshDetail } = live;
 
   useEffect(() => {
     api.authStatus().then((s) => setAuth(s.required && !s.authorized ? 'locked' : 'ready')).catch(onError);
   }, [onError]);
 
+  const loadConfig = useCallback(() => api.getSettings().then(setConfig).catch(onError), [onError]);
+
   useEffect(() => {
-    if (auth !== 'ready') return;
-    api.getModels().then((m) => {
-      setModels(Object.keys(m.models || {}).sort());
-      setNewModel(m.default_alias);
-    }).catch(onError);
-  }, [auth, onError]);
+    if (auth === 'ready') loadConfig();
+  }, [auth, loadConfig]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSearchOpen(true);
+        setPaletteOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -74,19 +76,6 @@ export function App() {
       return false;
     }
   }, [onError]);
-
-  const send = useCallback((text: string, mode: SendMode) => attempt(async () => {
-    if (sessionId) {
-      await api.sendMessage(sessionId, text, mode);
-      return;
-    }
-    // A session is created with its first message, so opening the start screen leaves no empty rows.
-    const s = await api.createSession(newModel);
-    navigate('chat', s.id);
-    await api.sendMessage(s.id, text, mode);
-  }), [attempt, navigate, newModel, sessionId]);
-
-  const resend = useCallback((text: string) => { send(text, 'queue'); }, [send]);
 
   const actions: SessionActions = {
     rename: (session) => setRenaming({ session, title: session.title }),
@@ -115,77 +104,107 @@ export function App() {
     if (r?.title.trim()) await api.patchSession(r.session.id, { title: r.title.trim() });
   });
 
-  const openSession = (id: string, seq?: number) => {
-    setFocus(seq ? { id, seq } : null);
+  const openSession = useCallback((id: string, seq?: number, inspectEvent = false) => {
+    setFocus(seq ? { id, seq, inspect: inspectEvent } : null);
     navigate('chat', id);
     setDrawerOpen(false);
-  };
+  }, [navigate]);
+  const openChat = useCallback((id: string) => openSession(id), [openSession]);
+
+  useEffect(() => setInspect(null), [view]);
+
+  // The browser's own bars take the color behind the panes.
+  useEffect(() => { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', canvas); }, [canvas]);
+
+  // Clicking a notification asks an open page to show its session.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => { if (typeof e.data?.open === 'string') location.hash = e.data.open.split('#')[1] ?? ''; };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, []);
+
+  // A call opened from the usage page shows its details once its session has loaded.
+  useEffect(() => {
+    if (!focus?.inspect || detail?.session.id !== focus.id) return;
+    setInspect(detail.events.find((e) => e.seq === focus.seq) ?? null);
+    setFocus({ id: focus.id, seq: focus.seq });
+  }, [focus, detail]);
+
   const startNew = () => { navigate('chat', null); setDrawerOpen(false); };
+  const commands = useCommands({
+    view,
+    session: view === 'chat' && detail?.session.id === sessionId ? detail?.session ?? null : null,
+    actions,
+    onNew: startNew,
+    onNavigate: (v) => navigate(v),
+    onStop: (id) => attempt(() => api.stopSession(id)),
+  });
 
   const list = (
     <SessionList sessions={sessions} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
   );
-  const composer = (
-    <Composer
-      key={sessionId ?? 'new'}
-      busy={Boolean(detail && detail.session.status !== 'idle')}
-      queue={detail?.queue || []}
-      models={models}
-      model={detail?.session.model_alias ?? newModel}
-      onSelectModel={(alias) => (sessionId ? attempt(async () => { await api.patchSession(sessionId, { model_alias: alias }); await refreshDetail(); }) : setNewModel(alias))}
-      onSend={send}
-      onStop={() => sessionId && attempt(() => api.stopSession(sessionId))}
-      onEditQueue={(qid, text) => sessionId && attempt(() => api.editQueue(sessionId, qid, text))}
-      onDeleteQueue={(qid) => sessionId && attempt(() => api.deleteQueue(sessionId, qid))}
-    />
-  );
+  const rawModels = config?.settings.models ?? {};
+  const modelLabels = Object.fromEntries(Object.entries(rawModels).map(([alias, m]) => [alias, m.model || alias]));
+  const models = (() => {
+    const byLabel = new Map<string, string>();
+    const def = config?.settings.default_alias;
+    for (const alias of Object.keys(rawModels).sort()) {
+      const label = modelLabels[alias];
+      if (!byLabel.has(label) || alias === def) byLabel.set(label, alias);
+    }
+    return [...byLabel.values()].sort((a, b) => modelLabels[a].localeCompare(modelLabels[b]));
+  })();
+  const modelNames = Object.values(rawModels).map((m) => m.model);
   const focusSeq = focus && focus.id === sessionId ? focus.seq : undefined;
 
   return (
-    <ThemeProvider theme={m3Theme}>
-      <CssBaseline />
-      <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.surface }}>
-        {!isMobile && <NavRail view={view} onNavigate={(v) => navigate(v)} onNew={startNew} onSearch={() => setSearchOpen(true)} />}
+    <>
+      <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
+        {!isMobile && <NavRail view={view} onNavigate={(v) => navigate(v)} onNew={startNew} onSearch={() => setPaletteOpen(true)} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
-          <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+          <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
             {list}
-            <Box sx={{ p: 1.5, bgcolor: m3Tokens.surfaceContainerLow }}><Button fullWidth variant="contained" onClick={startNew}>New session</Button></Box>
+            <Box sx={{ p: 1.5 }}><Button fullWidth variant="contained" onClick={startNew}>New session</Button></Box>
           </Drawer>
         )}
 
-        <Stack component="main" sx={{ flex: 1, minWidth: 0, height: '100%' }}>
+        <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...(view === 'wiki' && { bgcolor: 'transparent' }) }) }}>
           {!connected && (
             <Typography role="status" variant="caption" sx={{ py: 0.75, textAlign: 'center', bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
               Connection lost. Reconnecting…
             </Typography>
           )}
           {view === 'chat' && (
-            <>
-              <SessionHeader detail={detail} isMobile={isMobile} actions={actions} onOpenDrawer={() => setDrawerOpen(true)} onSearch={() => setSearchOpen(true)} />
-              {!sessionId ? (
-                <Stack justifyContent="center" sx={{ flex: 1, pb: 12 }}>
-                  <Typography component="p" sx={{ mb: 3, textAlign: 'center', fontSize: 26, fontWeight: 600 }}>What needs doing?</Typography>
-                  {composer}
-                </Stack>
-              ) : detail ? (
-                <>
-                  <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} streamingText={streamingText} liveOutput={liveOutput} focusSeq={focusSeq} onInspect={setInspect} onResend={resend} />
-                  {composer}
-                </>
-              ) : (
-                <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><CircularProgress size={28} aria-label="Loading session" /></Box>
-              )}
-            </>
+            <ChatPage
+              sessionId={sessionId}
+              live={live}
+              models={models}
+              modelLabels={modelLabels}
+              defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
+              effortLevels={config?.effort_levels ?? {}}
+              showThinking={config?.settings.show_thinking ?? false}
+              focusSeq={focusSeq}
+              isMobile={isMobile}
+              actions={actions}
+              onOpen={openChat}
+              onInspect={setInspect}
+              onOpenDrawer={() => setDrawerOpen(true)}
+              attempt={attempt}
+              onError={onError}
+            />
           )}
+          {view === 'tasks' && auth === 'ready' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
+          {view === 'usage' && auth === 'ready' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
           {view === 'wiki' && auth === 'ready' && <WikiView isMobile={isMobile} onError={onError} />}
           {view === 'tools' && auth === 'ready' && <ConfigView session={detail?.session ?? null} onReloadTools={actions.reloadTools} onError={onError} />}
-          {isMobile && <BottomBar view={view} onNavigate={(v) => navigate(v)} />}
+          {view === 'settings' && auth === 'ready' && <SettingsView onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
+          {isMobile && <BottomBar view={view} onNavigate={(v) => navigate(v)} onNew={startNew} onSearch={() => setPaletteOpen(true)} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 
-      <TurnInspector event={inspect} tools={detail?.session.request_header.tools || []} onClose={() => setInspect(null)} />
-      <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onSelect={openSession} />
+      <TurnInspector event={inspect} tools={detail?.session.request_header?.tools || []} onClose={() => setInspect(null)} />
+      <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
       <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>
@@ -199,6 +218,6 @@ export function App() {
         </DialogActions>
       </Dialog>
       <Snackbar open={Boolean(toast)} autoHideDuration={6000} onClose={() => setToast('')} message={toast} />
-    </ThemeProvider>
+    </>
   );
 }

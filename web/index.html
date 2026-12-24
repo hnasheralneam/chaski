@@ -3,7 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F1416" />
+    <meta name="theme-color" content="#DCEAE6" />
+    <style>html { background: #DCEAE6; } html[data-theme="dark"] { background: #07100E; }</style>
+    <script>
+      // Sets the saved theme before the first paint. MUI keeps it under this key.
+      (() => {
+        const mode = localStorage.getItem('mui-mode') || 'system';
+        const dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        const canvas = localStorage.getItem('chaski-canvas')?.split(',')[dark ? 1 : 0];
+        if (canvas) document.documentElement.style.background = canvas;
+      })();
+    </script>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Chaski</title>
   </head>

@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Box, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import BackIcon from '@mui/icons-material/ArrowBack';
+import FilesIcon from '@mui/icons-material/DifferenceOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
-import SearchIcon from '@mui/icons-material/Search';
 import { compactNumber } from '../lib/format';
 import { m3Tokens } from '../theme/m3';
 import type { SessionDetail } from '../types';
+import { WavyMeter } from './Shapes';
 import { SessionMenu, type SessionActions } from './SessionMenu';
 
 interface Props {
@@ -13,10 +15,11 @@ interface Props {
   isMobile: boolean;
   actions: SessionActions;
   onOpenDrawer: () => void;
-  onSearch: () => void;
+  onOpenFiles: () => void;
+  onOpenParent: (id: string) => void;
 }
 
-export function SessionHeader({ detail, isMobile, actions, onOpenDrawer, onSearch }: Props) {
+export function SessionHeader({ detail, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const session = detail?.session ?? null;
   const used = detail?.token_stats.total_tokens ?? 0;
@@ -26,11 +29,13 @@ export function SessionHeader({ detail, isMobile, actions, onOpenDrawer, onSearc
   const barColor = pct > 90 ? m3Tokens.error : pct > 70 ? m3Tokens.primary : m3Tokens.tertiary;
 
   return (
-    <Stack component="header" direction="row" alignItems="center" sx={{ height: 60, flexShrink: 0, px: { xs: 1, md: 3 }, gap: { xs: 1, md: 2 } }}>
+    <Stack component="header" direction="row" alignItems="center" sx={{ height: { xs: 64, md: 76 }, flexShrink: 0, px: { xs: 1, md: 3 }, gap: { xs: 1, md: 2 } }}>
       {isMobile && <IconButton aria-label="Open sessions" onClick={onOpenDrawer}><MenuIcon /></IconButton>}
-      <Typography component="h1" variant="subtitle1" noWrap sx={{ flex: 1, minWidth: 0 }}>
-        {session?.title ?? 'New session'}
-      </Typography>
+      {session?.parent_id && <Button size="small" color="inherit" startIcon={<BackIcon />} onClick={() => onOpenParent(session.parent_id!)} sx={{ flexShrink: 0, color: 'text.secondary' }}>{isMobile ? 'Back' : 'Main session'}</Button>}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography component="h1" variant="h6" noWrap sx={{ fontSize: { xs: 17, md: 20 }, lineHeight: 1.3 }}>{session?.title ?? 'New session'}</Typography>
+        {session && <Typography variant="caption" color="text.secondary" noWrap title={session.workspace_path} sx={{ display: 'block', lineHeight: 1.2 }}>{session.parent_id ? 'Subagent in ' : ''}{session.workspace_path.split('/').slice(-2).join('/')}</Typography>}
+      </Box>
       {session?.archived_at && <Chip size="small" label="Archived" variant="outlined" />}
       {detail && used > 0 && (
         <Tooltip title={`${used.toLocaleString()} of ${limit.toLocaleString()} context tokens (${pct.toFixed(1)}%). ${cache.toFixed(0)}% of all prompt tokens in this session came from cache.`}>
@@ -40,17 +45,15 @@ export function SessionHeader({ detail, isMobile, actions, onOpenDrawer, onSearc
                 {cache.toFixed(0)}% cached
               </Typography>
             )}
-            <Box sx={{ width: { xs: 32, md: 88 }, height: 6, borderRadius: 3, bgcolor: m3Tokens.surfaceContainerHighest, overflow: 'hidden' }}>
-              <Box sx={{ width: `${Math.max(pct, 3)}%`, height: '100%', borderRadius: 3, bgcolor: barColor }} />
-            </Box>
+            <WavyMeter percent={pct} width={isMobile ? 40 : 112} color={barColor} />
             <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
               {compactNumber(used)}{isMobile ? '' : ` / ${compactNumber(limit)}`}
             </Typography>
           </Stack>
         </Tooltip>
       )}
-      {isMobile && <IconButton aria-label="Search all sessions" onClick={onSearch}><SearchIcon /></IconButton>}
-      {session && (
+      {session && <Tooltip title="Changed files"><IconButton aria-label="Changed files" onClick={onOpenFiles}><FilesIcon sx={{ fontSize: 21 }} /></IconButton></Tooltip>}
+      {session && !session.parent_id && (
         <IconButton aria-label="Session actions" edge="end" onClick={(e) => setAnchor(e.currentTarget)}><MoreVertIcon /></IconButton>
       )}
       <SessionMenu anchor={anchor} session={session} actions={actions} onClose={() => setAnchor(null)} />

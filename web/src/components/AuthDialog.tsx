@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
-import { api } from '../api';
+import { api, UnauthorizedError } from '../api';
 
 interface Props {
   open: boolean;
@@ -18,7 +18,7 @@ export function AuthDialog({ open, onUnlocked }: Props) {
       setToken('');
       onUnlocked();
     } catch (e: any) {
-      setError(e.message || 'Invalid token');
+      setError(e instanceof UnauthorizedError ? 'That token is not correct.' : e.message);
     }
   };
 

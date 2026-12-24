@@ -2,19 +2,23 @@ package llm
 
 import (
 	"encoding/json"
-	"errors"
 
 	"chaski/internal/store"
 )
-
-var ErrContextOverflow = errors.New("context length exceeded")
 
 type ChatRequest struct {
 	Model        string
 	SystemPrompt string
 	ToolsJSON    json.RawMessage
 	Messages     []store.WireMessage
+	// Effort is the reasoning effort to ask for; empty leaves it to the model.
+	Effort string
+	// TextOnly replaces images with a note, for models that cannot see them.
+	TextOnly bool
 }
+
+// ImageLoader returns the URL a request carries for an image.
+type ImageLoader func(store.Attachment) (string, error)
 
 type Telemetry struct {
 	PromptTokens     int             `json:"prompt_tokens"`
@@ -30,13 +34,20 @@ type Telemetry struct {
 }
 
 type StreamDelta struct {
-	ContentDelta string
-	ToolCall     *store.WireToolCall
+	ContentDelta   string
+	ReasoningDelta string
+	// Retry is set when an attempt failed and another follows. Everything streamed for this request so far is void.
+	Retry error
 }
 
 type ChatResponse struct {
-	Content     string
-	ToolCalls   []store.WireToolCall
-	Telemetry   Telemetry
-	RequestJSON json.RawMessage
+	Content string
+	// Reasoning is kept for display and never sent back to a model.
+	Reasoning string
+	ToolCalls []store.WireToolCall
+	Telemetry Telemetry
+	// Effort is the reasoning effort the request ended up with.
+	Effort string
+	// Truncated is set when the model hit its output limit mid-answer.
+	Truncated bool
 }

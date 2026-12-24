@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,110 +12,80 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"chaski/internal/config"
-
-	"github.com/google/uuid"
 )
 
-type Job struct {
-	ID       string
-	mu       sync.Mutex
-	buf      bytes.Buffer
-	done     bool
-	exitCode int
-	errText  string
+func withTimeout(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
+	d := time.Duration(seconds) * time.Second
+	return context.WithTimeoutCause(ctx, d, fmt.Errorf("timed out after %s", d))
 }
 
-type JobManager struct {
-	mu   sync.Mutex
-	jobs map[string]*Job
+type executeArgs struct {
+	Command         string `json:"command"`
+	Cwd             string `json:"cwd"`
+	TimeoutSec      int    `json:"timeout_sec"`
+	RunInBackground bool   `json:"run_in_background"`
+	JobID           string `json:"job_id"`
+	Kill            bool   `json:"kill"`
 }
 
-func NewJobManager() *JobManager {
-	return &JobManager{jobs: make(map[string]*Job)}
-}
-
-func (jm *JobManager) Start(workspace, cwd, command string) (string, error) {
-	dir := workspace
-	if cwd != "" {
-		dir = resolvePath(workspace, cwd)
+// runExecute runs a command, or checks on one that runs in the background. A command that outlives its timeout
+// keeps running in the background instead of losing its work.
+func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs) (Output, error) {
+	if a.JobID != "" {
+		return r.checkJob(ec, a)
 	}
-	cmd := exec.Command("bash", "-lc", command)
-	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-
-	job := &Job{ID: uuid.NewString()[:8]}
-	cmd.Stdout = &lockedWriter{mu: &job.mu, buf: &job.buf}
-	cmd.Stderr = &lockedWriter{mu: &job.mu, buf: &job.buf}
-	if err := cmd.Start(); err != nil {
-		return "", err
+	if strings.TrimSpace(a.Command) == "" {
+		return Output{}, errors.New("command is required")
 	}
-
-	jm.mu.Lock()
-	jm.jobs[job.ID] = job
-	jm.mu.Unlock()
-
-	go func() {
-		err := cmd.Wait()
-		job.mu.Lock()
-		defer job.mu.Unlock()
-		job.done = true
-		if err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
-				job.exitCode = ee.ExitCode()
-			} else {
-				job.exitCode = -1
-			}
-			job.errText = err.Error()
+	dir := ec.Workspace
+	if a.Cwd != "" {
+		dir = resolvePath(ec.Workspace, a.Cwd)
+	}
+	job, err := r.Jobs.Start(ec.SessionID, dir, a.Command, ec.OnOutput)
+	if err != nil {
+		return Output{}, err
+	}
+	if a.RunInBackground && r.Jobs.Detach(job) {
+		return Output{Text: fmt.Sprintf("Started in the background as job_id=%s. You are told when it finishes, so do not wait or poll unless you need its output now.", job.ID)}, nil
+	}
+	if a.TimeoutSec <= 0 {
+		a.TimeoutSec = 60
+	}
+	timeout := time.NewTimer(time.Duration(a.TimeoutSec) * time.Second)
+	defer timeout.Stop()
+	select {
+	case <-job.done:
+	case <-ctx.Done():
+		job.kill()
+		<-job.done
+		return Output{Text: job.output.String()}, ctx.Err()
+	case <-timeout.C:
+		if r.Jobs.Detach(job) {
+			return Output{Text: fmt.Sprintf("%s\n[Still running after %ds, now in the background as job_id=%s. You are told when it finishes; stop it with job_id and kill.]",
+				job.output.String(), a.TimeoutSec, job.ID)}, nil
 		}
-	}()
-	return fmt.Sprintf("started background job_id=%s", job.ID), nil
+	}
+	return Output{Text: job.text()}, nil
 }
 
-func (jm *JobManager) Poll(jobID string) (string, error) {
-	jm.mu.Lock()
-	job, ok := jm.jobs[jobID]
-	jm.mu.Unlock()
-	if !ok {
-		return "", fmt.Errorf("unknown job_id %q", jobID)
+func (r *Registry) checkJob(ec ExecContext, a executeArgs) (Output, error) {
+	job, err := r.Jobs.Get(ec.SessionID, a.JobID)
+	if err != nil {
+		return Output{}, err
 	}
-	job.mu.Lock()
-	defer job.mu.Unlock()
-	status := "running"
-	if job.done {
-		status = fmt.Sprintf("exited(%d)", job.exitCode)
+	if a.Kill {
+		if err := r.Jobs.Kill(ec.SessionID, a.JobID); err != nil {
+			return Output{}, err
+		}
 	}
-	return fmt.Sprintf("job_id=%s status=%s\n%s", job.ID, status, job.buf.String()), nil
-}
-
-type lockedWriter struct {
-	mu  *sync.Mutex
-	buf *bytes.Buffer
-}
-
-func (w *lockedWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-
-// RunBash runs bash -lc in a dedicated process group and kills -pgid on cancellation or timeout.
-func RunBash(ctx context.Context, workspace, cwd, command string, timeoutSec int, onOutput func(string)) (string, error) {
-	if timeoutSec <= 0 {
-		timeoutSec = 60
+	if !job.running() {
+		job.reported.Store(true)
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
-	defer cancel()
-
-	dir := workspace
-	if cwd != "" {
-		dir = resolvePath(workspace, cwd)
-	}
-	return runProcessGroup(runCtx, dir, nil, nil, onOutput, "bash", "-lc", command)
+	return Output{Text: fmt.Sprintf("job_id=%s status=%s\n%s", job.ID, job.Status(), job.output)}, nil
 }
 
 // RunExecTool executes a custom config/tools/*.json exec handler with JSON stdin and TOOL_ARG_* env vars.
@@ -123,7 +94,7 @@ func RunExecTool(ctx context.Context, workspace, configDir string, spec config.T
 	if timeout <= 0 {
 		timeout = 30
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	runCtx, cancel := withTimeout(ctx, timeout)
 	defer cancel()
 
 	bin := spec.Command[0]
@@ -148,7 +119,7 @@ func RunHTTPTool(ctx context.Context, spec config.ToolSpec, argsJSON json.RawMes
 	if timeout <= 0 {
 		timeout = 30
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	runCtx, cancel := withTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(runCtx, http.MethodPost, spec.URL, bytes.NewReader(argsJSON))
@@ -161,7 +132,7 @@ func RunHTTPTool(ctx context.Context, spec config.ToolSpec, argsJSON json.RawMes
 		return "", err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCommandOutput))
 	if err != nil {
 		return "", err
 	}
@@ -172,65 +143,30 @@ func RunHTTPTool(ctx context.Context, spec config.ToolSpec, argsJSON json.RawMes
 }
 
 func runProcessGroup(ctx context.Context, dir string, env []string, stdin []byte, onOutput func(string), name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = env
-	}
+	cmd.Env = env
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	// A process left behind with "&" keeps the output pipe open; do not wait for it once the command itself exits.
+	cmd.WaitDelay = time.Second
+	out := &tailBuffer{limit: maxCommandOutput, onWrite: onOutput}
+	cmd.Stdout, cmd.Stderr = out, out
 
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		return "", err
+	err := cmd.Run()
+	text := out.String()
+	switch {
+	case ctx.Err() != nil:
+		return text, fmt.Errorf("command stopped: %w", context.Cause(ctx))
+	case errors.Is(err, exec.ErrWaitDelay):
+		return text + "\n[A background process is still attached; use run_in_background for long-running commands.]", nil
+	case cmd.ProcessState == nil:
+		return text, err
+	case err != nil:
+		return fmt.Sprintf("%s\n[exit error: %v]", text, err), nil
 	}
-	cmd.Stdout = pw
-	cmd.Stderr = pw
-
-	if err := cmd.Start(); err != nil {
-		pr.Close()
-		pw.Close()
-		return "", err
-	}
-	pw.Close()
-
-	pgid := cmd.Process.Pid
-	doneKill := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		case <-doneKill:
-		}
-	}()
-
-	var out bytes.Buffer
-	buf := make([]byte, 4096)
-	for {
-		n, rerr := pr.Read(buf)
-		if n > 0 {
-			chunk := string(buf[:n])
-			out.WriteString(chunk)
-			if onOutput != nil {
-				onOutput(chunk)
-			}
-		}
-		if rerr != nil {
-			break
-		}
-	}
-	pr.Close()
-
-	waitErr := cmd.Wait()
-	close(doneKill)
-
-	if ctx.Err() != nil {
-		return out.String(), fmt.Errorf("command interrupted: %w", ctx.Err())
-	}
-	if waitErr != nil {
-		return fmt.Sprintf("%s\n[exit error: %v]", out.String(), waitErr), nil
-	}
-	return out.String(), nil
+	return text, nil
 }

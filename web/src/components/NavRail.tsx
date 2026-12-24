@@ -1,18 +1,32 @@
-import { BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, Stack, Tooltip, Typography } from '@mui/material';
+import { useState } from 'react';
+import { BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
 import BookIcon from '@mui/icons-material/MenuBookOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
-import { m3Tokens } from '../theme/m3';
+import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
+import UsageIcon from '@mui/icons-material/BarChart';
+import MoreIcon from '@mui/icons-material/MoreHoriz';
+import SettingsIcon from '@mui/icons-material/SettingsOutlined';
+import { m3Tokens, motion, rounded } from '../theme/m3';
 
-export type View = 'chat' | 'wiki' | 'tools';
+export type View = 'chat' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings';
 
-const DESTINATIONS = [
-  { view: 'chat' as const, label: 'Sessions', Icon: ChatIcon },
-  { view: 'wiki' as const, label: 'Wiki', Icon: BookIcon },
-  { view: 'tools' as const, label: 'Tools', Icon: TuneIcon },
+/** Where work happens, then what is only visited now and then. Keywords help the command palette find them. */
+const WORK = [
+  { view: 'chat' as const, label: 'Sessions', keywords: 'chat', Icon: ChatIcon },
+  { view: 'tasks' as const, label: 'Tasks', keywords: 'schedule cron', Icon: ScheduleIcon },
+  { view: 'wiki' as const, label: 'Wiki', keywords: 'notes pages', Icon: BookIcon },
 ];
+const MANAGE = [
+  { view: 'usage' as const, label: 'Usage', keywords: 'tokens stats telemetry', Icon: UsageIcon },
+  { view: 'tools' as const, label: 'Tools', keywords: 'mcp system prompt', Icon: TuneIcon },
+  { view: 'settings' as const, label: 'Settings', keywords: 'config preferences models appearance', Icon: SettingsIcon },
+];
+export const DESTINATIONS = [...WORK, ...MANAGE];
+
+const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
 
 interface RailProps {
   view: View;
@@ -27,44 +41,67 @@ function RailItem({ label, Icon, selected, onClick }: { label: string; Icon: typ
       onClick={onClick}
       aria-current={selected ? 'page' : undefined}
       sx={{
-        flexDirection: 'column', gap: 0.5, width: 72, py: 0.5, borderRadius: 3,
+        flexDirection: 'column', gap: 0.5, width: 76, py: 0.5, borderRadius: 3,
         color: selected ? m3Tokens.onSurface : m3Tokens.onSurfaceVariant,
-        '&:hover .pill, &.Mui-focusVisible .pill': { bgcolor: selected ? m3Tokens.primaryContainer : m3Tokens.surfaceContainerHigh },
+        '&:hover .pill, &.Mui-focusVisible .pill': { bgcolor: selected ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainerHighest },
+        '&:active .pill': { borderRadius: '10px' },
       }}
     >
-      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: 56, height: 32, borderRadius: 99, bgcolor: selected ? m3Tokens.primaryContainer : 'transparent', color: selected ? m3Tokens.onPrimaryContainer : 'inherit' }}>
+      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 34, borderRadius: '17px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
         <Icon sx={{ fontSize: 22 }} />
       </Box>
-      <Typography variant="caption" fontWeight={selected ? 600 : 500}>{label}</Typography>
+      <Typography variant="caption" fontWeight={selected ? 700 : 500} sx={rounded}>{label}</Typography>
     </ButtonBase>
   );
 }
 
 export function NavRail({ view, onNavigate, onNew, onSearch }: RailProps) {
+  const items = (group: typeof DESTINATIONS) => group.map((d) => (
+    <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
+  ));
   return (
-    <Stack component="nav" alignItems="center" sx={{ width: 84, flexShrink: 0, py: 2, gap: 1.5, bgcolor: m3Tokens.surface }}>
+    <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
       <Tooltip title="New session" placement="right">
-        <Fab color="primary" size="medium" aria-label="New session" onClick={onNew} sx={{ borderRadius: 4, boxShadow: 'none', mb: 1.5 }}>
+        <Fab color="primary" aria-label="New session" onClick={onNew} sx={{ flexShrink: 0, borderRadius: '18px', mb: 1.5, '&:hover': { borderRadius: '28px' }, '&:active': { borderRadius: '12px' }, '& svg': { transition: `transform ${motion.spatial}` }, '&:hover svg': { transform: 'rotate(90deg)' } }}>
           <AddIcon />
         </Fab>
       </Tooltip>
-      {DESTINATIONS.map((d) => (
-        <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
-      ))}
-      <Box sx={{ flex: 1 }} />
-      <Tooltip title="Search all sessions (Ctrl+K)" placement="right">
+      <Tooltip title={`Search and commands (${SHORTCUT})`} placement="right">
         <span><RailItem label="Search" Icon={SearchIcon} onClick={onSearch} /></span>
       </Tooltip>
+      {items(WORK)}
+      <Box sx={{ flex: 1 }} />
+      {items(MANAGE)}
     </Stack>
   );
 }
 
-export function BottomBar({ view, onNavigate }: Pick<RailProps, 'view' | 'onNavigate'>) {
+/** A phone's bar holds what is used most, with New in the middle; everything else opens from More. */
+const MORE = DESTINATIONS.filter((d) => d.view !== 'chat' && d.view !== 'tasks');
+
+interface BarProps extends RailProps {
+  /** Opens the session list, when Sessions is tapped while already there. */
+  onOpenSessions: () => void;
+}
+
+export function BottomBar({ view, onNavigate, onNew, onSearch, onOpenSessions }: BarProps) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
-    <BottomNavigation value={view} showLabels onChange={(_, v) => onNavigate(v)} sx={{ flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow }}>
-      {DESTINATIONS.map(({ view: v, label, Icon }) => (
-        <BottomNavigationAction key={v} value={v} label={label} icon={<Icon />} />
-      ))}
-    </BottomNavigation>
+    <>
+      <BottomNavigation value={MORE.some((d) => d.view === view) ? 'more' : view} showLabels sx={{ flexShrink: 0, height: 68, bgcolor: m3Tokens.canvas, '& .MuiBottomNavigationAction-root': { color: 'text.secondary', gap: 0.25, minWidth: 0, px: 0.5 }, '& .MuiBottomNavigationAction-root svg': { width: 56, height: 32, p: 0.5, borderRadius: '16px', transition: `background-color ${motion.effects}` }, '& .Mui-selected': { color: 'text.primary' }, '& .Mui-selected svg': { bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }, '& .MuiBottomNavigationAction-root.new svg': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }, '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 12, fontWeight: 600, ...rounded } }}>
+        <BottomNavigationAction value="chat" label="Sessions" icon={<ChatIcon />} onClick={() => (view === 'chat' ? onOpenSessions() : onNavigate('chat'))} />
+        <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />
+        <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
+        <BottomNavigationAction value="search" label="Search" icon={<SearchIcon />} onClick={onSearch} />
+        <BottomNavigationAction value="more" label="More" icon={<MoreIcon />} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
+      </BottomNavigation>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        {MORE.map(({ view: v, label, Icon }) => (
+          <MenuItem key={v} selected={v === view} onClick={() => { setAnchor(null); onNavigate(v); }}>
+            <ListItemIcon><Icon fontSize="small" /></ListItemIcon>{label}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
   );
 }

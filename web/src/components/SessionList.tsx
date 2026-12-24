@@ -4,10 +4,13 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
+import ApprovalIcon from '@mui/icons-material/FrontHandOutlined';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import { dayGroup } from '../lib/format';
-import { m3Tokens } from '../theme/m3';
+import { isUnread } from '../hooks/useSessions';
+import { m3Tokens, rounded } from '../theme/m3';
 import type { Session } from '../types';
+import { Loader } from './Shapes';
 import { SessionMenu, type SessionActions } from './SessionMenu';
 
 interface Props {
@@ -32,11 +35,11 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
   }
 
   return (
-    <Stack sx={{ width: 272, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 }, bgcolor: m3Tokens.surfaceContainerLow }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pl: 2.5, pr: 1.5, height: 60, flexShrink: 0 }}>
-        <Typography variant="h6">Chaski</Typography>
+    <Stack sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
+        <Typography variant="h5">Chaski</Typography>
         <Tooltip title={showArchived ? 'Hide archived' : 'Show archived'}>
-          <ToggleButton value="archived" size="small" selected={showArchived} onChange={onToggleArchived} aria-label="Show archived sessions" sx={{ border: 0, borderRadius: 99, p: 0.75 }}>
+          <ToggleButton value="archived" size="small" selected={showArchived} onChange={onToggleArchived} aria-label="Show archived sessions" sx={{ minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } }}>
             <ArchiveIcon sx={{ fontSize: 18 }} />
           </ToggleButton>
         </Tooltip>
@@ -51,7 +54,7 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
         {groups.map((g) => (
           <Box component="li" key={g.label} sx={{ listStyle: 'none', pb: 1 }}>
             <Box component="ul" sx={{ p: 0 }}>
-              <ListSubheader sx={{ bgcolor: m3Tokens.surfaceContainerLow, lineHeight: '32px', px: 1.5, fontSize: 12, fontWeight: 600 }}>
+              <ListSubheader sx={{ bgcolor: m3Tokens.canvas, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
                 {g.label}
               </ListSubheader>
               {g.items.map((s) => (
@@ -69,13 +72,17 @@ export function SessionList({ sessions, loaded, activeId, showArchived, onToggle
                     '@media (hover: none)': { '& .MuiListItemSecondaryAction-root': { opacity: 1 } },
                   }}
                 >
-                  <ListItemButton selected={s.id === activeId} onClick={() => onSelect(s.id)} sx={{ minHeight: 38, px: 1.5, gap: 1 }}>
-                    {s.status !== 'idle' && (
-                      <Box role="img" aria-label={s.status} sx={{ width: 8, height: 8, flexShrink: 0, borderRadius: 9, bgcolor: m3Tokens.tertiary, animation: 'pulse 1.4s ease-in-out infinite', '@keyframes pulse': { '50%': { opacity: 0.35 } } }} />
+                  <ListItemButton selected={s.id === activeId} onClick={() => onSelect(s.id)} sx={{ minHeight: 42, px: 1.75, gap: 1.25 }}>
+                    {s.status === 'waiting' && <ApprovalIcon titleAccess="Needs your approval" color="primary" sx={{ fontSize: 18 }} />}
+                    {s.status !== 'idle' && s.status !== 'waiting' && (
+                      <Loader size={18} label={s.status} />
+                    )}
+                    {s.status === 'idle' && isUnread(s) && (
+                      <Box role="img" aria-label="Unread" title="Unread" sx={{ mx: '4px', width: 10, height: 10, flexShrink: 0, borderRadius: 9, bgcolor: m3Tokens.primary }} />
                     )}
                     <ListItemText
                       primary={s.title}
-                      slotProps={{ primary: { noWrap: true, variant: 'body2', sx: { opacity: s.archived_at ? 0.6 : 1 } } }}
+                      slotProps={{ primary: { noWrap: true, variant: 'body2', fontWeight: s.id === activeId || (s.status === 'idle' && isUnread(s)) ? 600 : 450, sx: { opacity: s.archived_at ? 0.6 : 1 } } }}
                     />
                     {s.discord_thread_id && <ForumIcon titleAccess="Linked to Discord" sx={{ fontSize: 15, opacity: 0.7 }} />}
                     {s.archived_at && <ArchiveIcon titleAccess="Archived" sx={{ fontSize: 15, opacity: 0.7 }} />}

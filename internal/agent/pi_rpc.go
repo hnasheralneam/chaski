@@ -2,70 +2,169 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"chaski/internal/config"
 	"chaski/internal/store"
-
-	"github.com/google/uuid"
+	"chaski/internal/tools"
 )
 
-type piRPCEvent struct {
-	Type    string `json:"type"`
-	Text    string `json:"text,omitempty"`
-	Delta   string `json:"delta,omitempty"`
-	Tool    string `json:"tool,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Error   string `json:"error,omitempty"`
+// piEvent holds the fields Chaski reads from Pi's RPC records.
+type piEvent struct {
+	Type         string          `json:"type"`
+	Success      *bool           `json:"success"`
+	Error        string          `json:"error"`
+	ErrorMessage string          `json:"errorMessage"`
+	ToolName     string          `json:"toolName"`
+	Args         json.RawMessage `json:"args"`
+	IsError      bool            `json:"isError"`
+	Message      struct {
+		Role         string          `json:"role"`
+		Content      json.RawMessage `json:"content"`
+		StopReason   string          `json:"stopReason"`
+		ErrorMessage string          `json:"errorMessage"`
+	} `json:"message"`
 }
 
-// RunPiAgent spawns Pi CLI in strict JSONL RPC mode, streams events, and waits for agent_settled.
-func (m *Manager) RunPiAgent(ctx context.Context, sessionID uuid.UUID, argsJSON json.RawMessage) (string, error) {
-	var a struct {
-		Prompt     string `json:"prompt"`
-		Cwd        string `json:"cwd"`
-		ModelAlias string `json:"model_alias"`
+// text joins the text blocks of an assistant message.
+func (ev piEvent) text() string {
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
 	}
-	if err := json.Unmarshal(argsJSON, &a); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(a.Prompt) == "" {
-		return "", fmt.Errorf("pi_agent prompt is required")
-	}
-
-	sess, err := m.store.GetSession(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	cwd := sess.WorkspacePath
-	if a.Cwd != "" {
-		if filepath.IsAbs(a.Cwd) {
-			cwd = filepath.Clean(a.Cwd)
-		} else {
-			cwd = filepath.Clean(filepath.Join(sess.WorkspacePath, a.Cwd))
+	_ = json.Unmarshal(ev.Message.Content, &blocks)
+	var b strings.Builder
+	for _, block := range blocks {
+		if block.Type == "text" {
+			b.WriteString(block.Text)
 		}
 	}
+	return strings.TrimSpace(b.String())
+}
 
-	alias := a.ModelAlias
-	if alias == "" {
-		alias = m.cfg.Pi.ModelAlias
+type piArgs struct {
+	Prompt     string `json:"prompt"`
+	Cwd        string `json:"cwd"`
+	ModelAlias string `json:"model_alias"`
+}
+
+// RunPiAgent runs one prompt through Pi's JSONL RPC mode and returns its final message plus the git state.
+func (m *Manager) RunPiAgent(ctx context.Context, ec tools.ExecContext, a piArgs) (tools.Output, error) {
+	if strings.TrimSpace(a.Prompt) == "" {
+		return tools.Output{}, errors.New("pi_agent prompt is required")
 	}
-	_, modelCfg, err := m.cfg.ResolveModel(alias)
+	sess, err := m.store.GetSession(ctx, ec.SessionID)
 	if err != nil {
-		return "", err
+		return tools.Output{}, err
+	}
+	cwd := sess.WorkspacePath
+	if filepath.IsAbs(a.Cwd) {
+		cwd = a.Cwd
+	} else if a.Cwd != "" {
+		cwd = filepath.Join(cwd, a.Cwd)
+	}
+	if a.ModelAlias == "" {
+		a.ModelAlias = m.cfg.Settings().PiModelAlias
+	}
+	_, model, err := m.cfg.ResolveModel(a.ModelAlias)
+	if err != nil {
+		return tools.Output{}, err
+	}
+	cmd, err := m.piCommand(ctx, cwd, model)
+	if err != nil {
+		return tools.Output{}, err
 	}
 
-	cmd := exec.Command(m.cfg.Pi.Binary, "--mode", "rpc", "--no-session", "--provider", m.cfg.Pi.Provider, "--model", modelCfg.Model)
-	cmd.Dir = cwd
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	report := func(status, detail string) {
+		m.recordActivity(store.KindPiEvent, ec.SessionID, map[string]any{
+			"tool_call_id": ec.CallID, "status": status, "detail": m.cfg.Redact(detail),
+		})
+	}
+	report("started", store.Truncate(a.Prompt, 160))
+	answer, err := runPi(cmd, a.Prompt, report)
+	if ctx.Err() != nil {
+		return tools.Output{Text: answer}, fmt.Errorf("pi_agent interrupted: %w", ctx.Err())
+	}
+	if err != nil {
+		return tools.Output{Text: answer}, err
+	}
+	return tools.Output{Text: strings.TrimSpace(answer + "\n\n" + collectGitSummary(ctx, cwd))}, nil
+}
 
+// piCommand builds the Pi process. The "litellm" provider is described to Pi from Chaski's own gateway settings;
+// any other provider uses the user's Pi configuration.
+func (m *Manager) piCommand(ctx context.Context, cwd string, model config.ModelConfig) (*exec.Cmd, error) {
+	args := []string{"--mode", "rpc", "--no-session", "--provider", m.cfg.Pi.Provider, "--model", model.Model}
+	env := os.Environ()
+	if m.cfg.Pi.Provider == "litellm" {
+		dir := filepath.Join(m.cfg.Workspace.Path, ".chaski", "pi")
+		if err := writePiModels(dir, m.cfg.LiteLLM.BaseURL, m.cfg.ResolvedModels()); err != nil {
+			return nil, fmt.Errorf("configure pi: %w", err)
+		}
+		args = append(args, "--agent-dir", dir)
+		env = append(env, "LITELLM_API_KEY="+m.cfg.LiteLLM.APIKey)
+	}
+	cmd := exec.CommandContext(ctx, m.cfg.Pi.Binary, args...)
+	cmd.Dir = cwd
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	return cmd, nil
+}
+
+// writePiModels lists the gateway's models for Pi. The key stays in the environment, referenced by name.
+func writePiModels(dir, baseURL string, catalog map[string]config.ModelSetting) error {
+	type piModel struct {
+		ID            string `json:"id"`
+		ContextWindow int    `json:"contextWindow,omitempty"`
+	}
+	models := []piModel{}
+	seen := map[string]bool{}
+	for _, mc := range catalog {
+		if !seen[mc.Model] {
+			seen[mc.Model] = true
+			models = append(models, piModel{ID: mc.Model, ContextWindow: mc.ContextWindow})
+		}
+	}
+	raw, err := json.MarshalIndent(map[string]any{"providers": map[string]any{"litellm": map[string]any{
+		"baseUrl": strings.TrimRight(baseURL, "/") + "/v1",
+		"api":     "openai-completions",
+		"apiKey":  "$LITELLM_API_KEY",
+		"models":  models,
+	}}}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// Parallel runs share the file, so replace it atomically.
+	tmp, err := os.CreateTemp(dir, "models-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.Write(raw)
+	if err := errors.Join(werr, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "models.json"))
+}
+
+// runPi sends one prompt and reads records until agent_settled, returning the last assistant text.
+func runPi(cmd *exec.Cmd, prompt string, progress func(status, detail string)) (string, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err
@@ -74,111 +173,79 @@ func (m *Manager) RunPiAgent(ctx context.Context, sessionID uuid.UUID, argsJSON 
 	if err != nil {
 		return "", err
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return "", err
-	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("start pi rpc: %w", err)
+		return "", fmt.Errorf("start pi: %w", err)
 	}
+	line, _ := json.Marshal(map[string]string{"type": "prompt", "message": prompt})
+	_, _ = stdin.Write(append(line, '\n'))
 
-	pgid := cmd.Process.Pid
-	doneCancel := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_, _ = io.WriteString(stdin, "{\"type\":\"abort\"}\n")
-			time.Sleep(100 * time.Millisecond)
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		case <-doneCancel:
-		}
-	}()
+	answer, settled, runErr := readPi(stdout, progress)
 
-	promptLine, _ := json.Marshal(map[string]any{"type": "prompt", "message": a.Prompt})
-	if _, err := stdin.Write(append(promptLine, '\n')); err != nil {
-		close(doneCancel)
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		return "", err
-	}
-
-	var stderrBuf strings.Builder
-	go func() { _, _ = io.Copy(&stderrBuf, stderr) }()
-
-	var output strings.Builder
-	settled := false
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var ev piRPCEvent
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			continue
-		}
-		m.emitPiEvent(sessionID, ev)
-		if ev.Delta != "" {
-			output.WriteString(ev.Delta)
-		}
-		if ev.Text != "" {
-			output.WriteString(ev.Text)
-		}
-		if ev.Summary != "" {
-			output.WriteString(ev.Summary)
-		}
-		if ev.Type == "agent_settled" {
-			settled = true
-			break
-		}
-	}
-
+	// Closing stdin asks Pi to exit; kill the group if it lingers.
 	_ = stdin.Close()
-	_ = cmd.Wait()
-	close(doneCancel)
+	kill := time.AfterFunc(3*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := cmd.Wait()
+	kill.Stop()
 
-	if ctx.Err() != nil {
-		return "", fmt.Errorf("pi_agent interrupted: %w", ctx.Err())
+	if runErr == nil && !settled {
+		runErr = fmt.Errorf("pi exited before finishing (%v): %s", waitErr, store.Truncate(strings.TrimSpace(stderr.String()), 2000))
 	}
-	if !settled && output.Len() == 0 && stderrBuf.Len() > 0 {
-		return "", fmt.Errorf("pi_agent exited before agent_settled: %s", strings.TrimSpace(stderrBuf.String()))
-	}
-
-	result := strings.TrimSpace(output.String())
-	if gitSummary := collectGitSummary(cwd); gitSummary != "" {
-		result += "\n\n" + gitSummary
-	}
-	return result, nil
+	return answer, runErr
 }
 
-func (m *Manager) emitPiEvent(sessionID uuid.UUID, ev piRPCEvent) {
-	_, _ = m.store.AppendEvent(context.Background(), sessionID, store.EventInput{
-		Kind:       store.KindPiEvent,
-		Source:     "subagent",
-		Payload:    ev,
-		SearchText: ev.Type + " " + ev.Tool + " " + ev.Text + " " + ev.Summary,
-	})
-	m.Broadcast(StreamEvent{
-		Type:      "pi_event",
-		SessionID: sessionID.String(),
-		ToolName:  ev.Tool,
-		Status:    ev.Type,
-		Delta:     ev.Delta + ev.Text + ev.Summary,
-	})
+func readPi(stdout io.Reader, progress func(status, detail string)) (answer string, settled bool, err error) {
+	r := bufio.NewReader(stdout)
+	for {
+		// Records can carry whole conversations, so lines have no fixed maximum length.
+		line, readErr := r.ReadBytes('\n')
+		var ev piEvent
+		if json.Unmarshal(line, &ev) == nil {
+			switch ev.Type {
+			case "response":
+				if ev.Success != nil && !*ev.Success {
+					return answer, false, fmt.Errorf("pi rejected the prompt: %s", ev.Error)
+				}
+			case "tool_execution_start":
+				progress("tool", ev.ToolName+" "+store.Truncate(string(ev.Args), 160))
+			case "tool_execution_end":
+				if ev.IsError {
+					progress("tool failed", ev.ToolName)
+				}
+			case "auto_retry_start":
+				progress("retrying", ev.ErrorMessage)
+			case "message_end":
+				if ev.Message.Role != "assistant" {
+					break
+				}
+				err = nil
+				if ev.Message.StopReason == "error" || ev.Message.StopReason == "aborted" {
+					err = fmt.Errorf("pi model error: %s", ev.Message.ErrorMessage)
+				}
+				if text := ev.text(); text != "" {
+					answer = text
+				}
+			case "agent_settled":
+				progress("completed", store.Truncate(answer, 200))
+				return answer, true, err
+			}
+		}
+		if readErr != nil {
+			return answer, false, err
+		}
+	}
 }
 
-func collectGitSummary(cwd string) string {
-	statusOut, err := exec.Command("git", "-C", cwd, "status", "-sb").Output()
+func collectGitSummary(ctx context.Context, cwd string) string {
+	status, err := exec.CommandContext(ctx, "git", "-C", cwd, "status", "-sb").Output()
 	if err != nil {
 		return ""
 	}
-	diffOut, _ := exec.Command("git", "-C", cwd, "diff", "--stat").Output()
-	var b strings.Builder
-	b.WriteString("git status:\n")
-	b.Write(statusOut)
-	if len(diffOut) > 0 {
-		b.WriteString("\ngit diff --stat:\n")
-		b.Write(diffOut)
+	summary := "git status:\n" + string(status)
+	if diff, _ := exec.CommandContext(ctx, "git", "-C", cwd, "diff", "--stat").Output(); len(diff) > 0 {
+		summary += "\ngit diff --stat:\n" + string(diff)
 	}
-	return strings.TrimSpace(b.String())
+	return summary
 }

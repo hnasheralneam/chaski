@@ -1,10 +1,10 @@
 {
   "name": "read",
-  "description": "Read a file with line numbers. Supports optional 1-based offset and line limit.",
+  "description": "Read a text file with line numbers, or look at a PNG, JPEG, GIF, or WebP image.",
   "parameters": {
     "type": "object",
     "properties": {
-      "path": { "type": "string", "description": "File path relative to workspace or absolute" },
+      "path": { "type": "string", "description": "File path: absolute, ~/, or relative to the workspace" },
       "offset": { "type": "integer", "description": "1-based starting line number" },
       "limit": { "type": "integer", "description": "Maximum number of lines to return" }
     },

@@ -3,9 +3,9 @@ package compaction
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,19 +13,12 @@ import (
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
+	"chaski/internal/store/storetest"
 )
 
 func TestCompactionPruneFoldBalancedAndSearchable(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-	}
 	ctx := context.Background()
-	st, err := store.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -52,7 +45,7 @@ func TestCompactionPruneFoldBalancedAndSearchable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := st.CreateSession(ctx, "Compaction Test", "main", t.TempDir(), header)
+	sess, err := st.CreateSession(ctx, store.NewSession{Title: "Compaction Test", WorkspacePath: t.TempDir(), Header: header})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +99,44 @@ func TestCompactionPruneFoldBalancedAndSearchable(t *testing.T) {
 	hits, err := st.SearchSessions(ctx, uniqueNeedle, store.SearchOptions{SessionID: &sess.ID, Limit: 5})
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("expected pre-compaction FTS hit for %s, got %+v (%v)", uniqueNeedle, hits, err)
+	}
+}
+
+func TestCompactionReusesPrefixAndSettles(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.New(t)
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		if len(bodies) == 1 {
+			http.Error(w, "maximum context length exceeded", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"checkpoint\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3900,\"completion_tokens\":5}}\n\n")
+	}))
+	defer srv.Close()
+	cfg := &config.Config{
+		LiteLLM:    config.LiteLLMConfig{DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m", ContextWindow: 4000}}},
+		Compaction: config.CompactionConfig{Threshold: 0.75, KeepRecentTurns: 2, PruneMinBytes: 512},
+	}
+	sess, err := st.CreateSession(ctx, store.NewSession{Title: "", WorkspacePath: "/w", Header: &config.RequestHeader{SystemPrompt: "sys"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		_, _ = st.AppendEvent(ctx, sess.ID, store.EventInput{Kind: store.KindUserMessage, Payload: map[string]any{"content": fmt.Sprintf("q%d", i)}})
+		_, _ = st.AppendEvent(ctx, sess.ID, store.EventInput{Kind: store.KindAssistantMessage, Payload: map[string]any{"content": fmt.Sprintf("a%d", i)},
+			Telemetry: llm.Telemetry{PromptTokens: 3500, CompletionTokens: 10}})
+	}
+	svc := New(cfg, st, llm.NewClient(srv.URL, ""))
+	if ok, err := svc.MaybeCompact(ctx, sess); err != nil || !ok {
+		t.Fatalf("compact: %v %v", ok, err)
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[1], `{"content":"q0","role":"user"},{"content":"a0","role":"assistant"}`) {
+		t.Fatalf("the summary request must replay the original messages after shrinking: %v", bodies)
+	}
+	if ok, err := svc.MaybeCompact(ctx, sess); err != nil || ok || len(bodies) != 2 {
+		t.Fatalf("compaction must not trigger itself again: %v %v, %d calls", ok, err, len(bodies))
 	}
 }

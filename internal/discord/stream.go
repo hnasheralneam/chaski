@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"chaski/internal/store"
+
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -96,8 +98,8 @@ func (e *StreamEditor) flushLocked(rollover bool) {
 		return
 	}
 	for len(text) > rolloverLimit {
-		chunk := text[:rolloverLimit]
-		text = text[rolloverLimit:]
+		chunk := store.Truncate(text, rolloverLimit)
+		text = text[len(chunk):]
 		if e.msgID == "" {
 			_, _ = e.msg.Send(e.channelID, chunk)
 		} else {

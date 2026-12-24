@@ -7,7 +7,7 @@ COPY web/ ./
 RUN npm run build
 
 # Stage 2: Build the single static Go binary with embedded web/dist
-FROM golang:1.24-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,12 +17,17 @@ COPY web/embed.go ./web/embed.go
 COPY --from=web /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /chaski ./cmd/chaski
 
-# Stage 3: Minimal runtime image
+# Stage 3: Runtime image with the pi coding agent and a browser
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates git bash ripgrep tzdata
+RUN apk add --no-cache ca-certificates git bash ripgrep tzdata nodejs npm chromium \
+    && npm install -g @earendil-works/pi-coding-agent agent-browser \
+    && npm cache clean --force
 COPY --from=builder /chaski /usr/local/bin/chaski
 VOLUME ["/data"]
 EXPOSE 8085
 ENV CHASKI_HOME=/data
+# The container is the sandbox: Chromium cannot start its own as root, and has no GPU and little shared memory here.
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium-browser AGENT_BROWSER_ARGS=--no-sandbox,--disable-gpu,--disable-dev-shm-usage
+ENV CHASKI_LISTEN_ADDR=0.0.0.0:8085
 ENTRYPOINT ["chaski"]
 CMD ["--home", "/data"]

@@ -6,10 +6,13 @@ interface Route {
   sessionId: string | null;
 }
 
-/** Hash routes: #/chat, #/chat/<session id>, #/wiki, #/tools. */
+const VIEWS: View[] = ['tasks', 'wiki', 'tools', 'usage', 'settings'];
+
+/** Hash routes: #/chat, #/chat/<session id>, and #/<view> for the other views. */
 function parse(): Route {
   const [, view, id] = location.hash.split('/');
-  if (view === 'wiki' || view === 'tools') return { view, sessionId: null };
+  const other = VIEWS.find((v) => v === view);
+  if (other) return { view: other, sessionId: null };
   return { view: 'chat', sessionId: id || null };
 }
 
@@ -17,7 +20,7 @@ export function useRoute() {
   const [route, setRoute] = useState<Route>(parse);
 
   useEffect(() => {
-    // Wiki and Tools keep the open session, so returning to chat restores it.
+    // The other views keep the open session, so returning to chat restores it.
     const onHash = () => setRoute((prev) => {
       const next = parse();
       return next.view === 'chat' ? next : { ...next, sessionId: prev.sessionId };

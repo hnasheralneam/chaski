@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"sync"
+	"time"
 
 	"chaski/internal/config"
 	"chaski/internal/llm"
@@ -14,21 +15,25 @@ import (
 )
 
 type StreamEvent struct {
-	Type      string          `json:"type"`
-	SessionID string          `json:"session_id"`
-	Seq       int64           `json:"seq,omitempty"`
-	Delta     string          `json:"delta,omitempty"`
-	ToolName  string          `json:"tool_name,omitempty"`
-	ToolCallID string         `json:"tool_call_id,omitempty"`
-	Status    string          `json:"status,omitempty"`
-	Queue     []QueuedMessage `json:"queue,omitempty"`
-	Data      any             `json:"data,omitempty"`
+	Type       string          `json:"type"`
+	SessionID  string          `json:"session_id"`
+	Seq        int64           `json:"seq,omitempty"`
+	Delta      string          `json:"delta,omitempty"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Status     string          `json:"status,omitempty"`
+	Queue      []QueuedMessage `json:"queue,omitempty"`
+	Data       any             `json:"data,omitempty"`
 }
 
-type QueuedMessage struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	Source string `json:"source"`
+// Notice is something worth telling a user who is not looking.
+type Notice struct {
+	SessionID uuid.UUID
+	Title     string
+	Body      string
+	// Urgent marks work that is blocked on the user.
+	Urgent bool
+	Took   time.Duration
 }
 
 type Compactor interface {
@@ -45,15 +50,23 @@ type Manager struct {
 	wiki      *wiki.Manager
 	compactor Compactor
 
+	// Notify delivers notices outside the app, such as browser push. It must not block.
+	Notify func(Notice)
+
+	approvalMu sync.Mutex
+	approvals  map[uuid.UUID]*Approval
+	grants     map[string]bool // reasons a user allowed for the rest of a session
+
 	mu     sync.Mutex
 	actors map[uuid.UUID]*SessionActor
+	closed bool // set by Shutdown: new actors accept no work
 
 	subMu sync.RWMutex
 	subs  map[chan StreamEvent]struct{}
 }
 
 func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *tools.Registry, w *wiki.Manager) *Manager {
-	return &Manager{
+	m := &Manager{
 		cfg:    cfg,
 		store:  st,
 		llm:    client,
@@ -61,7 +74,36 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 		wiki:   w,
 		actors: make(map[uuid.UUID]*SessionActor),
 		subs:   make(map[chan StreamEvent]struct{}),
+
+		approvals: make(map[uuid.UUID]*Approval),
+		grants:    make(map[string]bool),
 	}
+	reg.Register("subagent", tools.Typed(m.RunSubagent))
+	reg.Register("pi_agent", tools.Typed(m.RunPiAgent))
+	reg.Jobs.OnChange = m.jobChanged
+	return m
+}
+
+func (m *Manager) notify(n Notice) {
+	if m.Notify != nil {
+		m.Notify(n)
+	}
+}
+
+// jobChanged refreshes clients and, when a job ended, wakes its session with the result.
+func (m *Manager) jobChanged(sessionID uuid.UUID, ended *tools.Job) {
+	m.Broadcast(StreamEvent{Type: "jobs_updated", SessionID: sessionID.String()})
+	if ended == nil || m.tools.Jobs.Reported(ended.ID) {
+		return
+	}
+	msg := newMessage(m.cfg.Redact(jobReport(ended.ID, ended.Command, ended.Status(), ended.Tail(2000))), SourceJob, nil)
+	msg.jobID = ended.ID
+	m.Actor(sessionID).enqueue(msg)
+}
+
+// wake continues a session with a message no person sent.
+func (m *Manager) wake(sessionID uuid.UUID, text, source string) {
+	m.Actor(sessionID).enqueue(newMessage(text, source, nil))
 }
 
 func (m *Manager) SetCompactor(c Compactor) {
@@ -69,7 +111,7 @@ func (m *Manager) SetCompactor(c Compactor) {
 }
 
 func (m *Manager) Subscribe() (<-chan StreamEvent, func()) {
-	ch := make(chan StreamEvent, 128)
+	ch := make(chan StreamEvent, 4096)
 	m.subMu.Lock()
 	m.subs[ch] = struct{}{}
 	m.subMu.Unlock()
@@ -98,24 +140,123 @@ func (m *Manager) Actor(sessionID uuid.UUID) *SessionActor {
 		return a
 	}
 	a := newSessionActor(m, sessionID)
+	if m.closed {
+		a.closed = true
+		return a
+	}
 	m.actors[sessionID] = a
 	go a.run()
 	return a
 }
 
-func (m *Manager) Queue(sessionID uuid.UUID, text, source string) QueuedMessage {
-	return m.Actor(sessionID).Enqueue(text, source)
+// ListQueue peeks at a session's pending messages without starting an actor for it.
+func (m *Manager) ListQueue(sessionID uuid.UUID) []QueuedMessage {
+	m.mu.Lock()
+	a, ok := m.actors[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return []QueuedMessage{}
+	}
+	return a.ListQueue()
 }
 
-func (m *Manager) Interrupt(sessionID uuid.UUID, text, source string) {
-	m.Actor(sessionID).Interrupt(text, source)
+// Recover settles sessions a previous process left mid-turn. Call it once, before serving.
+func (m *Manager) Recover(ctx context.Context) error {
+	ids, err := m.store.ActiveSessionIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := m.store.AppendEvent(ctx, id, store.EventInput{
+			Kind:    store.KindRunInterrupted,
+			Source:  "system",
+			Payload: map[string]any{"partial_content": "", "reason": "restart"},
+		}); err != nil {
+			return err
+		}
+		if err := m.store.UpdateSessionStatus(ctx, id, "idle"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Shutdown interrupts every active turn and waits for each to record where it stopped.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	m.closed = true
+	actors := m.actors
+	m.actors = make(map[uuid.UUID]*SessionActor)
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, a := range actors {
+		for _, q := range a.ListQueue() {
+			a.appendUnsent(q)
+		}
+		wg.Go(a.Shutdown)
+	}
+	wg.Wait()
+	m.tools.Close()
+}
+
+func (m *Manager) Queue(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) QueuedMessage {
+	msg := newMessage(text, source, attachments)
+	m.Actor(sessionID).enqueue(msg)
+	return msg
+}
+
+func (m *Manager) Interrupt(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) {
+	m.Actor(sessionID).Interrupt(newMessage(text, source, attachments))
+}
+
+// Release sends a session's messages that Stop put on hold.
+func (m *Manager) Release(sessionID uuid.UUID) { m.Actor(sessionID).Release() }
+
+// Rewind stops the session and takes back a user message with everything after it.
+func (m *Manager) Rewind(ctx context.Context, sessionID uuid.UUID, seq int64) error {
+	a := m.Actor(sessionID)
+	a.Stop()
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	return m.store.Rewind(ctx, sessionID, seq)
+}
+
+// UndoChange takes back one file edit and remembers it, so the agent is told with the next message.
+func (m *Manager) UndoChange(ctx context.Context, sessionID uuid.UUID, seq int64, c tools.FileChange) error {
+	if err := m.tools.Undo(c); err != nil {
+		return err
+	}
+	m.Actor(sessionID).observer.Forget(c.Path)
+	_, err := m.store.AppendEvent(ctx, sessionID, store.EventInput{
+		Kind: store.KindFileUndo, Source: SourceWeb, Payload: map[string]any{"path": c.Path, "seq": seq},
+	})
+	return err
+}
+
+// Jobs lists a session's background commands.
+func (m *Manager) Jobs(sessionID uuid.UUID) []tools.JobInfo { return m.tools.Jobs.List(sessionID) }
+
+func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {
+	return m.tools.Jobs.Kill(sessionID, id)
 }
 
 func (m *Manager) Stop(sessionID uuid.UUID) {
-	m.Actor(sessionID).Stop()
+	m.mu.Lock()
+	a, ok := m.actors[sessionID]
+	m.mu.Unlock()
+	if ok {
+		a.Stop()
+	}
 }
 
+// Delete ends everything a session has running: its turn, subagents, jobs, and browser.
 func (m *Manager) Delete(sessionID uuid.UUID) {
+	children, _ := m.store.ChildSessions(context.Background(), sessionID)
+	for _, c := range children {
+		m.Delete(c.ID)
+	}
+	m.tools.Jobs.KillSession(sessionID)
+	m.tools.CloseBrowser(sessionID)
 	m.mu.Lock()
 	a, ok := m.actors[sessionID]
 	if ok {
@@ -132,7 +273,7 @@ func (m *Manager) Compact(ctx context.Context, sessionID uuid.UUID) error {
 }
 
 func (m *Manager) ReloadTools(ctx context.Context, sessionID uuid.UUID) (*config.RequestHeader, error) {
-	header, err := config.LoadSnapshot(m.cfg.Workspace.ConfigDir)
+	header, err := m.cfg.Snapshot()
 	if err != nil {
 		return nil, err
 	}

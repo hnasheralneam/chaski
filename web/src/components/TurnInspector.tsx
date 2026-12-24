@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, Drawer, IconButton, Stack, Tab, Tabs, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import { api } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
 import type { SessionEvent, ToolSpec } from '../types';
 
@@ -13,6 +14,20 @@ interface Props {
 export function TurnInspector({ event, tools, onClose }: Props) {
   const [tab, setTab] = useState(0);
 
+  const [request, setRequest] = useState<unknown>(null);
+  const isModelCall = event?.kind === 'assistant/message';
+
+  useEffect(() => {
+    if (!event || !isModelCall || tab !== 1) return;
+    let current = true;
+    setRequest('Loading the request…');
+    api.getEventRequest(event.session_id, event.seq).then(
+      (r) => current && setRequest(r.header_exact ? r.request : { note: 'Tools or prompt were reloaded since; the header shown is the current one.', request: r.request }),
+      (e) => current && setRequest(`Could not load the request: ${e instanceof Error ? e.message : e}`),
+    );
+    return () => { current = false; };
+  }, [event, isModelCall, tab]);
+
   if (!event) return null;
 
   const toolName = event.payload?.name;
@@ -23,8 +38,8 @@ export function TurnInspector({ event, tools, onClose }: Props) {
     <Box
       component="pre"
       sx={{
-        p: 1.5,
-        borderRadius: 2,
+        p: 2,
+        borderRadius: 4,
         bgcolor: m3Tokens.surface,
         overflow: 'auto',
         fontFamily: mono,
@@ -39,9 +54,9 @@ export function TurnInspector({ event, tools, onClose }: Props) {
   );
 
   return (
-    <Drawer anchor="right" open={!!event} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 560 }, bgcolor: m3Tokens.surfaceContainer } } }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.5 }}>
-        <Typography variant="subtitle1">
+    <Drawer anchor="right" open={!!event} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 560 } } } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 3, py: 2 }}>
+        <Typography variant="h6">
           Event #{event.seq}, {event.kind}
         </Typography>
         <IconButton size="small" aria-label="Close inspector" onClick={onClose}>
@@ -57,7 +72,7 @@ export function TurnInspector({ event, tools, onClose }: Props) {
       </Tabs>
       <Box sx={{ p: 2, overflow: 'auto', flex: 1 }}>
         {tab === 0 && pre({ seq: event.seq, kind: event.kind, source: event.source, created_at: event.created_at, tool: toolName })}
-        {tab === 1 && pre(event.payload?.request_json ?? event.payload?.arguments ?? event.payload)}
+        {tab === 1 && pre(isModelCall ? request : event.payload?.arguments ?? event.payload)}
         {tab === 2 && pre(event.payload?.content ?? event.payload)}
         {tab === 3 && pre(toolSchema ?? { info: 'No tool schema associated with this event.' })}
         {tab === 4 && pre(tel ?? { info: 'No LLM timing telemetry for this event.' })}

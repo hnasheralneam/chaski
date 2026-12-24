@@ -1,115 +1,94 @@
 package agent
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 
-	"chaski/internal/llm"
 	"chaski/internal/store"
 	"chaski/internal/tools"
 
 	"github.com/google/uuid"
 )
 
-// RunSubagent executes an isolated child agent loop with subagent stripped from its tool catalog.
-func (m *Manager) RunSubagent(ctx context.Context, parentSessionID uuid.UUID, argsJSON json.RawMessage) (string, error) {
-	var a struct {
-		Task       string `json:"task"`
-		ModelAlias string `json:"model_alias"`
-		MaxSteps   int    `json:"max_steps"`
-	}
-	if err := json.Unmarshal(argsJSON, &a); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(a.Task) == "" {
-		return "", fmt.Errorf("subagent task is required")
-	}
-	if a.ModelAlias == "" {
-		a.ModelAlias = "fast"
-	}
-	if a.MaxSteps <= 0 || a.MaxSteps > 30 {
-		a.MaxSteps = 20
-	}
+// delegationTools are kept from subagents: they work on one task and do not start others.
+var delegationTools = []string{"subagent", "schedule"}
 
-	sess, err := m.store.GetSession(ctx, parentSessionID)
-	if err != nil {
-		return "", err
-	}
-	_, modelCfg, err := m.cfg.ResolveModel(a.ModelAlias)
-	if err != nil {
-		return "", err
-	}
-	childHeader, err := sess.RequestHeader.StripTools("subagent")
-	if err != nil {
-		return "", err
-	}
-
-	m.emitSubagent(parentSessionID, "started", a.Task)
-	msgs := []store.WireMessage{{Role: "user", Content: a.Task}}
-	obs := tools.NewFileObserver()
-
-	for step := 0; step < a.MaxSteps; step++ {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		resp, err := m.llm.StreamChat(ctx, llm.ChatRequest{
-			Model:        modelCfg.Model,
-			SystemPrompt: childHeader.SystemPrompt,
-			ToolsJSON:    childHeader.ToolsJSON,
-			Messages:     msgs,
-		}, nil)
-		if err != nil {
-			return "", err
-		}
-		msgs = append(msgs, store.WireMessage{
-			Role:      "assistant",
-			Content:   resp.Content,
-			ToolCalls: resp.ToolCalls,
-		})
-		if len(resp.ToolCalls) == 0 {
-			m.emitSubagent(parentSessionID, "completed", truncate(resp.Content, 200))
-			return resp.Content, nil
-		}
-		for _, tc := range resp.ToolCalls {
-			m.emitSubagent(parentSessionID, "tool", tc.Function.Name)
-			ec := tools.ExecContext{
-				SessionID: parentSessionID,
-				Workspace: sess.WorkspacePath,
-				Observer:  obs,
-			}
-			res, terr := m.tools.Execute(ctx, ec, childHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
-			outText := res.Text
-			if terr != nil {
-				outText = "Error: " + terr.Error()
-			}
-			msgs = append(msgs, store.WireMessage{
-				Role:       "tool",
-				ToolCallID: tc.ID,
-				Name:       tc.Function.Name,
-				Content:    outText,
-			})
-		}
-	}
-	m.emitSubagent(parentSessionID, "max_steps", fmt.Sprintf("reached %d steps", a.MaxSteps))
-	return "Subagent reached max_steps without a final response.", nil
+type subagentArgs struct {
+	Description     string `json:"description"`
+	Task            string `json:"task"`
+	ModelAlias      string `json:"model_alias"`
+	RunInBackground bool   `json:"run_in_background"`
 }
 
-func (m *Manager) emitSubagent(sessionID uuid.UUID, status, detail string) {
-	_, _ = m.store.AppendEvent(context.Background(), sessionID, store.EventInput{
-		Kind:   store.KindSubagentEvent,
-		Source: "subagent",
-		Payload: map[string]any{
-			"status": status,
-			"detail": detail,
-		},
-		SearchText: status + " " + detail,
+// RunSubagent gives a task to a child session, which has its own context, transcript, and stop button, and
+// returns its final message.
+func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subagentArgs) (tools.Output, error) {
+	if strings.TrimSpace(a.Task) == "" {
+		return tools.Output{}, errors.New("subagent task is required")
+	}
+	parent, err := m.store.GetSession(ctx, ec.SessionID)
+	if err != nil {
+		return tools.Output{}, err
+	}
+	alias, _, err := m.cfg.ResolveModel(cmp.Or(a.ModelAlias, parent.ModelAlias))
+	if err != nil {
+		return tools.Output{}, err
+	}
+	header, err := parent.RequestHeader.StripTools(delegationTools...)
+	if err != nil {
+		return tools.Output{}, err
+	}
+	child, err := m.store.CreateSession(ctx, store.NewSession{
+		Title: cleanTitle(cmp.Or(a.Description, a.Task)), ModelAlias: alias, WorkspacePath: parent.WorkspacePath, Header: header,
+		Effort: parent.Effort, Approval: parent.Approval, Hidden: true, ParentID: &parent.ID, ParentCallID: ec.CallID,
 	})
-	m.Broadcast(StreamEvent{
-		Type:      "subagent_event",
-		SessionID: sessionID.String(),
-		Status:    status,
-		Delta:     detail,
+	if err != nil {
+		return tools.Output{}, err
+	}
+	m.recordActivity(store.KindSubagentEvent, parent.ID, map[string]any{
+		"tool_call_id": ec.CallID, "status": "started", "session_id": child.ID,
 	})
+
+	if a.RunInBackground {
+		go func() {
+			res := m.Run(context.Background(), child.ID, a.Task, SourceAgent)
+			m.childChanged(parent.ID)
+			m.wake(parent.ID, "[Subagent \""+child.Title+"\" finished]\n"+subagentReport(res), SourceSubagent)
+		}()
+		return tools.Output{Text: "Subagent started in the background. Its report arrives as a message when it is done; do not wait for it."}, nil
+	}
+	res := m.Run(ctx, child.ID, a.Task, SourceAgent)
+	m.childChanged(parent.ID)
+	if ctx.Err() != nil {
+		return tools.Output{Text: subagentReport(res)}, ctx.Err()
+	}
+	if res.Status == TurnFailed {
+		return tools.Output{Text: res.Answer}, errors.New(res.Problem)
+	}
+	return tools.Output{Text: subagentReport(res)}, nil
+}
+
+func subagentReport(r TurnResult) string {
+	last := cmp.Or(r.Answer, "(nothing)")
+	switch r.Status {
+	case TurnStopped:
+		return "The user stopped this subagent before it finished. Its last message: " + last
+	case TurnPaused:
+		return "The subagent reached its step limit without a final report. Its last message: " + last
+	case TurnFailed:
+		return "The subagent failed: " + r.Problem + "\nIts last message: " + last
+	}
+	return last
+}
+
+// childChanged tells clients showing a session that one of its subagents started or ended.
+func (m *Manager) childChanged(parentID uuid.UUID) {
+	m.Broadcast(StreamEvent{Type: "children_updated", SessionID: parentID.String()})
+}
+
+// recordActivity stores one progress line of a delegated agent under the tool call that started it.
+func (m *Manager) recordActivity(kind string, sessionID uuid.UUID, payload map[string]any) {
+	_, _ = m.store.AppendEvent(context.Background(), sessionID, store.EventInput{Kind: kind, Source: "subagent", Payload: payload})
 }

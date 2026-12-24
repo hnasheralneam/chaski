@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState } from 'react';
+import { Box, Button, InputBase, Paper, Stack, Typography } from '@mui/material';
+import AskIcon from '@mui/icons-material/FrontHandOutlined';
+import type { Decision } from '../api';
+import { m3Tokens, mono, tint } from '../theme/m3';
+import type { Approval } from '../types';
+
+interface Props {
+  approval: Approval;
+  /** How many more requests wait behind this one. */
+  more: number;
+  /** The subagent that asks, when it is not the session itself. */
+  asker?: string;
+  onDecide: (decision: Decision, note: string) => Promise<boolean>;
+}
+
+/** Takes the composer's place while the agent waits for permission. */
+export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+
+  // Take the keyboard, unless the user is typing somewhere.
+  useEffect(() => {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) card.current?.focus();
+  }, []);
+
+  const decide = async (decision: Decision) => {
+    setBusy(true);
+    if (!(await onDecide(decision, note.trim()))) setBusy(false);
+  };
+
+  return (
+    <Paper
+      ref={card}
+      tabIndex={-1}
+      role="group"
+      aria-label="Approval needed"
+      onKeyDown={(e) => {
+        if (busy || e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape') decide('deny');
+        if (e.key === 'Enter' && e.target === card.current) decide('allow');
+      }}
+      sx={{ mb: 1, overflow: 'hidden', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainer, border: `2px solid ${m3Tokens.accent}`, '&:focus': { outline: `3px solid ${tint(m3Tokens.accent, 40)}` } }}
+    >
+      <Stack role="alert" direction="row" alignItems="center" spacing={1} sx={{ px: 2.25, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }}>
+        <AskIcon sx={{ fontSize: 18 }} />
+        <Typography variant="body2" fontWeight={600} sx={{ flex: 1 }}>{asker ? `Subagent “${asker}” is waiting for you` : 'Waiting for you'}</Typography>
+        {more > 0 && <Typography variant="caption">{more} more after this</Typography>}
+      </Stack>
+      <Box sx={{ px: 2.25, pt: 1.75 }}>
+        <Typography variant="h6">{approval.reason || `Allow ${approval.tool}?`}</Typography>
+        <Typography variant="body2" color="text.secondary">Chaski wants to use {approval.tool}:</Typography>
+        <Box component="pre" tabIndex={0} aria-label="What will run" sx={{ my: 1.25, p: 1.75, maxHeight: 180, overflow: 'auto', borderRadius: 4, bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {approval.subject}
+        </Box>
+      </Box>
+      <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ px: 1.5, pb: 1.5, '& .MuiButton-root': { flex: { xs: '1 1 auto', md: 'none' } } }}>
+        <InputBase
+          value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tell Chaski why, or what to do instead" inputProps={{ 'aria-label': 'Note with your answer' }}
+          sx={{ flex: { xs: '1 1 100%', md: '1 1 200px' }, px: 1, fontSize: { xs: 16, md: 14 } }}
+        />
+        <Button variant="outlined" color="inherit" disabled={busy} onClick={() => decide('deny')}>Decline</Button>
+        <Button disabled={busy} onClick={() => decide('session')}>Allow for this session</Button>
+        <Button variant="contained" disabled={busy} onClick={() => decide('allow')}>Allow once</Button>
+      </Stack>
+    </Paper>
+  );
+}

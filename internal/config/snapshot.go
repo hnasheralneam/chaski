@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -20,6 +21,8 @@ type ToolSpec struct {
 	Command     []string        `json:"command,omitempty"`
 	URL         string          `json:"url,omitempty"`
 	TimeoutSec  int             `json:"timeout_sec,omitempty"`
+	// ReadOnly is set for MCP tools whose server says they change nothing.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 type RequestHeader struct {
@@ -110,6 +113,10 @@ func LoadSnapshot(configDir string) (*RequestHeader, error) {
 		return specs[i].Name < specs[j].Name
 	})
 
+	return newHeader(systemPrompt, specs)
+}
+
+func newHeader(systemPrompt string, specs []ToolSpec) (*RequestHeader, error) {
 	wireTools := make([]wireTool, len(specs))
 	for i, s := range specs {
 		var params any
@@ -156,35 +163,19 @@ func (h *RequestHeader) StripTools(exclude ...string) (*RequestHeader, error) {
 			filtered = append(filtered, t)
 		}
 	}
-	wireTools := make([]wireTool, len(filtered))
-	for i, s := range filtered {
-		var params any
-		if err := json.Unmarshal(s.Parameters, &params); err != nil {
-			return nil, err
-		}
-		wireTools[i] = wireTool{
-			Type: "function",
-			Function: wireFunction{
-				Name:        s.Name,
-				Description: s.Description,
-				Parameters:  params,
-			},
+	return newHeader(h.SystemPrompt, filtered)
+}
+
+// WithTools returns a derived RequestHeader with more tools, in canonical order. Names already present win.
+func (h *RequestHeader) WithTools(extra []ToolSpec) (*RequestHeader, error) {
+	specs := slices.Clone(h.Tools)
+	for _, t := range extra {
+		if !slices.ContainsFunc(specs, func(s ToolSpec) bool { return s.Name == t.Name }) {
+			specs = append(specs, t)
 		}
 	}
-	toolsJSON, err := CanonicalJSON(wireTools)
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.New()
-	sum.Write([]byte(h.SystemPrompt))
-	sum.Write([]byte{0})
-	sum.Write(toolsJSON)
-	return &RequestHeader{
-		SystemPrompt: h.SystemPrompt,
-		Tools:        filtered,
-		ToolsJSON:    toolsJSON,
-		HeaderHash:   hex.EncodeToString(sum.Sum(nil)),
-	}, nil
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
+	return newHeader(h.SystemPrompt, specs)
 }
 
 func validateToolSpec(s *ToolSpec) error {

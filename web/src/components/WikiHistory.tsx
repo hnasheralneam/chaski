@@ -45,19 +45,19 @@ export function WikiHistory({ slug, open, onClose, onError }: Props) {
   }, [open, slug]);
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 520 }, bgcolor: m3Tokens.surfaceContainer } } }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2.5, height: 60, flexShrink: 0 }}>
-        <Typography variant="subtitle1" noWrap>History of {slug}</Typography>
+    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 520 } } } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2.5, height: 76, flexShrink: 0 }}>
+        <Typography variant="h5" noWrap>History of {slug}</Typography>
         <IconButton aria-label="Close history" onClick={onClose}><CloseIcon /></IconButton>
       </Stack>
       <List dense sx={{ maxHeight: 260, overflow: 'auto', px: 1.5, flexShrink: 0 }}>
         {commits.map((c) => (
-          <ListItemButton key={c.hash} selected={c.hash === selected} onClick={() => show(c.hash)} sx={{ borderRadius: 3 }}>
+          <ListItemButton key={c.hash} selected={c.hash === selected} onClick={() => show(c.hash)} sx={{ borderRadius: 4 }}>
             <ListItemText primary={c.message.replace(/^wiki: /, '')} secondary={`${new Date(c.date).toLocaleString()} (${c.hash.slice(0, 8)})`} />
           </ListItemButton>
         ))}
       </List>
-      <Box component="pre" sx={{ m: 2, p: 2, borderRadius: 3, flex: 1, overflow: 'auto', bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+      <Box component="pre" sx={{ m: 2, p: 2, borderRadius: 4, flex: 1, overflow: 'auto', bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
         {diff.split('\n').map((l, i) => <Box key={i} component="span" sx={{ display: 'block', minHeight: '1.6em', color: lineColor(l) }}>{l}</Box>)}
       </Box>
     </Drawer>

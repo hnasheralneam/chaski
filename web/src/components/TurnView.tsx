@@ -1,23 +1,44 @@
 import { Fragment, memo, useEffect, useState } from 'react';
+import type { Streaming } from '../hooks/useSessions';
 import { Box, Button, ButtonBase, Collapse, Paper, Stack, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
-import ErrorIcon from '@mui/icons-material/ErrorOutline';
-import { duration, telemetryParts } from '../lib/format';
+import { duration, shortPath, telemetryParts } from '../lib/format';
+import { noticeText, type Unsent } from '../lib/recovery';
 import type { Turn, TurnItem } from '../lib/turns';
-import { m3Tokens } from '../theme/m3';
+import { m3Tokens, motion } from '../theme/m3';
 import type { SessionEvent } from '../types';
 import { Markdown } from './Markdown';
+import { MessageActions } from './MessageActions';
+import { RecoveryCard } from './RecoveryCard';
+import { ThinkingRow } from './ThinkingRow';
 import { ToolStepRow } from './ToolStepRow';
+import { UserMessage } from './UserMessage';
+
+/** What a person can do with the messages of a conversation. */
+export interface ChatActions {
+  inspect: (ev: SessionEvent) => void;
+  openSession: (id: string) => void;
+  /** Sends text in place of a user message; absent in transcripts that cannot be changed. */
+  replace?: (message: SessionEvent, text: string, model?: string) => Promise<unknown>;
+  /** Continues the last turn where it ended; absent where that is not possible. */
+  resume?: (model?: string) => Promise<unknown>;
+  sendUnsent?: (messages: Unsent[]) => Promise<unknown>;
+  branch?: (seq: number) => void;
+}
 
 interface Props {
   turn: Turn;
+  /** Only the last turn can be continued. */
+  last: boolean;
   running: boolean;
-  streamingText: string;
+  streaming?: Streaming;
   liveOutput: Record<string, string>;
   workspace: string;
+  showThinking: boolean;
+  models: string[];
+  modelLabels?: Record<string, string>;
   focusSeq?: number;
-  onInspect: (ev: SessionEvent) => void;
-  onResend: (text: string) => void;
+  actions: ChatActions;
 }
 
 function Compaction({ event }: { event: SessionEvent }) {
@@ -33,29 +54,27 @@ function Compaction({ event }: { event: SessionEvent }) {
         <Box sx={{ flex: 1, height: '1px', bgcolor: m3Tokens.outlineVariant }} />
       </Stack>
       <Collapse in={open} unmountOnExit>
-        <Paper sx={{ mt: 1, p: 2, bgcolor: m3Tokens.surfaceContainer }}><Markdown text={event.payload?.content || ''} /></Paper>
+        <Paper sx={{ mt: 1, p: 2, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow }}><Markdown text={event.payload?.content || ''} /></Paper>
       </Collapse>
     </Box>
   );
 }
 
-function Notice({ event, onResend }: { event: SessionEvent; onResend?: () => void }) {
-  const msg: string = event.payload?.message || '';
-  if (!/error/i.test(msg)) {
-    return <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', my: 1 }}>{msg}</Typography>;
-  }
-  return (
-    <Stack direction="row" alignItems="center" spacing={1.5} role="alert" sx={{ my: 1, px: 2, py: 1.25, borderRadius: 3, bgcolor: m3Tokens.surfaceContainer }}>
-      <ErrorIcon color="error" fontSize="small" />
-      <Typography variant="body2" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{msg}</Typography>
-      {onResend && <Button size="small" onClick={onResend}>Send again</Button>}
-    </Stack>
-  );
+function Notice({ event, workspace }: { event: SessionEvent; workspace: string }) {
+  const msg = event.kind === 'file/undo' ? `You undid a change to ${shortPath(event.payload.path, workspace)}` : noticeText(event.payload?.message || '');
+  return <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', my: 1, overflowWrap: 'anywhere' }}>{msg}</Typography>;
 }
 
-type ItemsProps = Omit<Props, 'turn' | 'streamingText' | 'focusSeq'> & { items: TurnItem[]; userText?: string };
+type ItemsProps = Pick<Props, 'running' | 'liveOutput' | 'workspace' | 'showThinking' | 'actions'> & {
+  items: TurnItem[];
+  /** The event a recovery card already explains. */
+  endingSeq?: number;
+  /** Unsent messages are listed below the turn, so their notices are left out. */
+  offerUnsent?: boolean;
+};
 
-function Items({ items, running, liveOutput, workspace, userText, onInspect, onResend }: ItemsProps) {
+function Items({ items: all, running, liveOutput, workspace, showThinking, actions, endingSeq, offerUnsent }: ItemsProps) {
+  const items = showThinking ? all : all.filter((it) => it.type !== 'thinking');
   return (
     <Box>
       {items.map((it, i) => {
@@ -65,60 +84,61 @@ function Items({ items, running, liveOutput, workspace, userText, onInspect, onR
           return (
             <Box key={it.call.seq} sx={{ position: 'relative', mt: first ? 0.5 : 0, mb: last ? 1 : 0 }}>
               {!(first && last) && (
-                <Box aria-hidden sx={{ position: 'absolute', left: 7, width: '1px', top: first ? 18 : 0, bottom: last ? 'auto' : 0, height: last ? 18 : 'auto', bgcolor: m3Tokens.outlineVariant }} />
+                <Box aria-hidden sx={{ position: 'absolute', left: 12, width: '2px', top: first ? 19 : 0, bottom: last ? 'auto' : 0, height: last ? 19 : 'auto', bgcolor: m3Tokens.outlineVariant }} />
               )}
-              <ToolStepRow step={it} running={running} live={liveOutput[it.callId]} workspace={workspace} onInspect={onInspect} />
+              <ToolStepRow step={it} running={running} live={liveOutput[it.callId]} workspace={workspace} onInspect={actions.inspect} onOpenSession={actions.openSession} />
             </Box>
           );
         }
         const ev = it.event;
+        if (it.type === 'thinking') return <ThinkingRow key={`t${ev.seq}`} text={ev.payload.reasoning} />;
         if (it.type === 'text') return <Box key={ev.seq} sx={{ my: 1.5 }}><Markdown text={ev.payload.content} /></Box>;
         if (it.type === 'compaction') return <Compaction key={ev.seq} event={ev} />;
         if (it.type === 'interrupted') {
           return (
             <Fragment key={ev.seq}>
-              {ev.payload?.partial_content && <Box sx={{ my: 1.5, opacity: 0.75 }}><Markdown text={ev.payload.partial_content} /></Box>}
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', my: 1 }}>Stopped before finishing</Typography>
+              {ev.payload?.partial_content && <Box sx={{ my: 1.5 }}><Markdown text={ev.payload.partial_content} /></Box>}
+              {ev.seq !== endingSeq && ev.payload?.reason !== 'error' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', my: 1 }}>Stopped here</Typography>}
             </Fragment>
           );
         }
-        return <Notice key={ev.seq} event={ev} onResend={userText && !running ? () => onResend(userText) : undefined} />;
+        if (ev.seq === endingSeq || (offerUnsent && ev.payload?.unsent)) return null;
+        return <Notice key={ev.seq} event={ev} workspace={workspace} />;
       })}
     </Box>
   );
 }
 
-export const TurnView = memo(function TurnView({ turn, running, streamingText, liveOutput, workspace, focusSeq, onInspect, onResend }: Props) {
-  const foldable = Boolean(turn.answer) && turn.toolCount > 0;
+export const TurnView = memo(function TurnView({ turn, last, running, streaming, liveOutput, workspace, showThinking, models, modelLabels, focusSeq, actions }: Props) {
+  const { answer, user } = turn;
+  const foldable = Boolean(answer) && turn.toolCount > 0;
   const [open, setOpen] = useState(false);
-  const { answer } = turn;
 
   useEffect(() => {
     if (focusSeq && turn.work.some((w) => (w.type === 'tool' ? w.call.seq === focusSeq || w.result?.seq === focusSeq : w.event.seq === focusSeq))) setOpen(true);
   }, [focusSeq, turn]);
 
-  const userText: string | undefined = turn.user?.payload?.content;
-  const shared = { running, liveOutput, workspace, userText, onInspect, onResend };
+  const { replace, branch } = actions;
+  const typed = user && (user.source === 'web' || user.source === 'discord');
+  const onRetry = replace && typed ? (model?: string) => replace(user, user.payload.content || '', model) : undefined;
+  const ending = last && !running ? turn.ending : undefined;
+  const offerUnsent = last && !running && Boolean(actions.sendUnsent) && turn.unsent.length > 0;
+  const shared = { running, liveOutput, workspace, showThinking, actions, endingSeq: ending?.seq, offerUnsent };
+  const answerText = [...turn.lead.map((it) => (it.type === 'tool' ? '' : it.type === 'interrupted' ? it.event.payload.partial_content : it.type === 'text' ? it.event.payload.content : '')), answer?.payload.content].filter(Boolean).join('\n');
   const stats = telemetryParts(answer?.telemetry);
 
   return (
     <Box component="article" data-turn={turn.key} sx={{ scrollMarginTop: 16 }}>
-      {userText !== undefined && (
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
-          <Paper sx={{ px: 2.25, py: 1.25, maxWidth: '82%', borderRadius: '20px 20px 6px 20px', bgcolor: m3Tokens.surfaceContainerHigh }}>
-            <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{userText}</Typography>
-          </Paper>
-        </Box>
-      )}
+      {user && <UserMessage event={user} onReplace={replace && ((text) => replace(user, text))} />}
 
       {foldable ? (
         <>
           <ButtonBase
             onClick={() => setOpen(!open)}
             aria-expanded={open}
-            sx={{ gap: 0.5, pr: 1.5, pl: 0.5, height: 32, ml: -0.5, mb: 1, borderRadius: 2, color: 'text.secondary', '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainer } }}
+            sx={{ gap: 0.5, pr: 1.75, pl: 1, height: 34, mb: 1.5, borderRadius: '17px', color: 'text.secondary', bgcolor: m3Tokens.surfaceContainerLow, transition: `border-radius ${motion.fast}`, '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerHigh }, '&:active': { borderRadius: '10px' } }}
           >
-            <ChevronIcon sx={{ fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
+            <ChevronIcon sx={{ fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: `transform ${motion.fast}` }} />
             <Typography variant="body2">
               Worked for {duration(turn.elapsedMs)}, {turn.toolCount} {turn.toolCount === 1 ? 'step' : 'steps'}
             </Typography>
@@ -129,22 +149,47 @@ export const TurnView = memo(function TurnView({ turn, running, streamingText, l
         <Items items={turn.work} {...shared} />
       )}
 
+      {turn.lead.length > 0 && <Items items={turn.lead} {...shared} />}
       {answer && (
-        <>
+        <Box sx={{ '&:hover .message-actions': { opacity: 1 } }}>
           <Markdown text={answer.payload.content} />
-          {stats.length > 0 && (
-            <ButtonBase
-              onClick={() => onInspect(answer)}
-              aria-label="Inspect this response"
-              sx={{ mt: 1, ml: -1, px: 1, py: 0.5, borderRadius: 2, color: 'text.secondary', '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainer, color: 'text.primary' } }}
-            >
-              <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums', textAlign: 'left' }}>{stats.join('  ·  ')}</Typography>
-            </ButtonBase>
-          )}
-        </>
+          <Box sx={{ mt: 0.75, ml: -0.75 }}>
+            <MessageActions text={answerText} models={models} modelLabels={modelLabels} onRetry={running ? undefined : onRetry} onBranch={branch && (() => branch(answer.seq))}>
+              {stats.length > 0 && (
+                <ButtonBase
+                  onClick={() => actions.inspect(answer)}
+                  aria-label="Inspect this response"
+                  sx={{ ml: 0.5, px: 1, py: 0.5, borderRadius: 2, color: 'text.secondary', '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainer, color: 'text.primary' } }}
+                >
+                  <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums', textAlign: 'left' }}>{stats.join('  ·  ')}</Typography>
+                </ButtonBase>
+              )}
+            </MessageActions>
+          </Box>
+        </Box>
       )}
       {turn.after.length > 0 && <Items items={turn.after} {...shared} />}
-      {streamingText && <Box sx={{ my: 1.5 }}><Markdown text={streamingText} /></Box>}
+      {ending && (
+        <RecoveryCard
+          key={ending.seq}
+          ending={ending}
+          models={models}
+          modelLabels={modelLabels}
+          onContinue={actions.resume}
+          onStartOver={onRetry && (() => onRetry())}
+        />
+      )}
+      {offerUnsent && (
+        <Stack direction="row" alignItems="center" spacing={1.5} sx={{ my: 1.5, pl: 2, pr: 1, py: 0.75, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Not sent</Typography>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            {turn.unsent.map((m, i) => <Typography key={i} variant="body2" noWrap>{m.text || m.attachments?.map((a) => a.name).join(', ')}</Typography>)}
+          </Box>
+          <Button size="small" onClick={() => actions.sendUnsent!(turn.unsent)} sx={{ flexShrink: 0 }}>{turn.unsent.length > 1 ? 'Send all' : 'Send now'}</Button>
+        </Stack>
+      )}
+      {showThinking && streaming?.thinking && <ThinkingRow text={streaming.thinking} live={!streaming.text} />}
+      {streaming?.text && <Box sx={{ my: 1.5 }}><Markdown text={streaming.text} streaming /></Box>}
     </Box>
   );
 });

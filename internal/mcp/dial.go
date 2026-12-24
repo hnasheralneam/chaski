@@ -1,0 +1,52 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"syscall"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func dial(ctx context.Context, s Server, dir string) (*sdk.ClientSession, []*sdk.Tool, error) {
+	var transport sdk.Transport
+	if s.URL != "" {
+		transport = &sdk.StreamableClientTransport{Endpoint: os.ExpandEnv(s.URL), HTTPClient: &http.Client{Transport: headerTransport(s.Headers)}}
+	} else {
+		cmd := exec.Command(s.Command, s.Args...)
+		cmd.Dir = dir
+		cmd.Env = os.Environ()
+		for k, v := range s.Env {
+			cmd.Env = append(cmd.Env, k+"="+os.ExpandEnv(v))
+		}
+		// Its own group, so Ctrl+C in a terminal reaches only Chaski, which then closes the server properly.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		transport = &sdk.CommandTransport{Command: cmd}
+	}
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "chaski", Version: "0.1.0"}, nil).Connect(ctx, transport, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var listed []*sdk.Tool
+	for tool, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			_ = session.Close()
+			return nil, nil, fmt.Errorf("list tools: %w", err)
+		}
+		listed = append(listed, tool)
+	}
+	return session, listed, nil
+}
+
+type headerTransport map[string]string
+
+func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range h {
+		r.Header.Set(k, os.ExpandEnv(v))
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}

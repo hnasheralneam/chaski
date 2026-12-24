@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Box, Button, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { api, UnauthorizedError } from '../api';
+import { m3Tokens, mono } from '../theme/m3';
+import { toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
+import { AppearanceSetting } from './AppearanceSetting';
+import { ApprovalRules } from './ApprovalRules';
+import { ModelSettings } from './ModelSettings';
+import { NotificationSetting } from './NotificationSetting';
+import { Loader } from './Shapes';
+
+interface Props {
+  onSaved: () => void;
+  onError: (e: unknown) => void;
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <Box component="section" sx={{ mb: 4 }}>
+      <Typography component="h2" variant="subtitle2">{title}</Typography>
+      {hint && <Typography variant="caption" color="text.secondary">{hint}</Typography>}
+      <Box sx={{ mt: 1, p: 2.5, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>{children}</Box>
+    </Box>
+  );
+}
+
+function SystemRows({ system }: { system: SystemInfo }) {
+  const rows: [string, string][] = [
+    ['Address', `${system.listen_addr} (${system.loopback ? 'this machine only' : 'reachable from the network'})`],
+    ['Access token', system.auth_required ? 'Required' : 'Not set, anyone who can reach the address has access'],
+    ['Model gateway', `${system.gateway_url || 'Not set'} (${system.gateway_key_set ? 'key set' : 'no key'})`],
+    ['Discord', system.discord_enabled ? 'Configured' : 'Not configured'],
+    ['Workspace', system.workspace_path],
+    ['Config folder', system.config_dir],
+    ...Object.entries(system.unavailable_tools).map(([tool, reason]): [string, string] => [`${tool} unavailable`, reason]),
+  ];
+  return (
+    <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', md: '200px 1fr' }, columnGap: 2, rowGap: { xs: 0.25, md: 1.25 } }}>
+      {rows.map(([label, value]) => (
+        <Box key={label} sx={{ display: 'contents' }}>
+          <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
+          <Typography component="dd" sx={{ m: 0, mb: { xs: 1.25, md: 0 }, fontFamily: mono, fontSize: 13, lineHeight: '20px', overflowWrap: 'anywhere' }}>{value}</Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+export function SettingsView({ onSaved, onError }: Props) {
+  const [saved, setSaved] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [system, setSystem] = useState<SystemInfo | null>(null);
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const accept = useCallback((r: SettingsResponse) => {
+    const d = toDraft(r.settings);
+    setSaved(d);
+    setDraft(d);
+    setSystem(r.system);
+    setLimits(r.context_limits ?? {});
+  }, []);
+
+  useEffect(() => { api.getSettings().then(accept).catch(onError); }, [accept, onError]);
+
+  if (!draft || !system) {
+    return <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading settings" /></Box>;
+  }
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const set = (change: Partial<Draft>) => setDraft((d) => d && { ...d, ...change });
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      accept(await api.putSettings(toSettings(draft)));
+      onSaved();
+    } catch (e) {
+      if (e instanceof UnauthorizedError) onError(e);
+      else setError(e instanceof Error ? e.message : 'Could not save settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const text = (label: string, key: 'maxSteps' | 'thresholdPct' | 'keepTurns' | 'pruneBytes' | 'searxng' | 'firecrawl', helperText: string, type = 'number') => (
+    <TextField fullWidth size="small" type={type} label={label} value={draft[key]} helperText={helperText} onChange={(e) => set({ [key]: e.target.value })} />
+  );
+
+  const toggle = (label: string, key: 'showThinking' | 'autoMemory', hint: string) => (
+    <Box>
+      <FormControlLabel control={<Switch checked={draft[key]} onChange={(e) => set({ [key]: e.target.checked })} />} label={label} />
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{hint}</Typography>
+    </Box>
+  );
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', px: { xs: 2, md: 4 }, pb: 3 }}>
+      <Box component="fieldset" disabled={saving} sx={{ maxWidth: 880, minWidth: 0, mx: 'auto', p: 0, border: 0 }}>
+        <Box sx={{ position: 'sticky', top: 0, zIndex: 2, bgcolor: m3Tokens.surface, mb: 1 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: { xs: 76, md: 100 } }}>
+            <Typography component="h1" variant="h4" sx={{ flex: 1 }}>Settings</Typography>
+            {dirty && <Button onClick={() => { setDraft(saved); setError(''); }}>Discard</Button>}
+            <Button variant="contained" disabled={!dirty || saving} onClick={save}>Save</Button>
+          </Stack>
+          {error && <Typography role="alert" variant="body2" color="error" sx={{ pb: 1.5 }}>{error}</Typography>}
+        </Box>
+
+        <Section title="Appearance"><AppearanceSetting /></Section>
+
+        <Section title="Models" hint="Add the model names exposed by your gateway, or click Query endpoint to pull their real context limits and vision support. Leave context empty to always use the limit the gateway reports.">
+          <ModelSettings limits={limits} rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} onLimits={(next) => setLimits((prev) => ({ ...prev, ...next }))} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })} />
+        </Section>
+
+        <Section title="Sessions">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <TextField select fullWidth size="small" label="Name sessions automatically" value={draft.titles} onChange={(e) => set({ titles: e.target.value as Draft['titles'] })}>
+              <MenuItem value="start">When the first message is sent</MenuItem>
+              <MenuItem value="completion">After the first answer</MenuItem>
+              <MenuItem value="off">Never</MenuItem>
+            </TextField>
+            {text('Steps per turn', 'maxSteps', 'The agent stops after this many model calls.')}
+          </Stack>
+          <Stack spacing={1.5} sx={{ mt: 2 }}>
+            {toggle('Show the model’s thinking', 'showThinking', 'Adds a folded “Thought” row before answers.')}
+            {toggle('Remember lasting facts about me', 'autoMemory', 'After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing.')}
+          </Stack>
+        </Section>
+
+        <Section title="Notifications"><NotificationSetting onError={onError} /></Section>
+
+        <Section title="Permissions" hint="Checked from top to bottom; the first match decides, and anything else is allowed. Sessions with full access skip the questions but still obey Deny.">
+          <ApprovalRules rules={draft.approvals} onChange={(approvals) => set({ approvals })} />
+        </Section>
+
+        <Section title="Compaction" hint="Older messages are summarized when a session nears its model's context limit.">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            {text('Start at (% of context)', 'thresholdPct', 'Between 10 and 95.')}
+            {text('Recent turns to keep', 'keepTurns', 'These are never summarized.')}
+            {text('Shorten tool results over (bytes)', 'pruneBytes', 'Applies to older turns.')}
+          </Stack>
+        </Section>
+
+        <Section title="Web access" hint="Leave an address empty to turn its tool off for new sessions.">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            {text('SearXNG address', 'searxng', 'Used by web_search.', 'url')}
+            {text('Firecrawl address', 'firecrawl', 'Used by web_read.', 'url')}
+          </Stack>
+        </Section>
+
+        <Section title="System" hint="Read-only. Change these in config.yaml or .env, then restart Chaski.">
+          <SystemRows system={system} />
+        </Section>
+      </Box>
+    </Box>
+  );
+}

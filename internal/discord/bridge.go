@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"chaski/internal/agent"
+	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/store"
 
@@ -21,13 +23,15 @@ type Bridge struct {
 	agent *agent.Manager
 	dg    *discordgo.Session
 	msg   Messenger
+	blobs *blobs.Store
 
 	mu      sync.Mutex
 	editors map[uuid.UUID]*StreamEditor
-	pending map[string]string // sessionID -> Discord messageID with ⏳ reaction
+	pending map[string]string        // sessionID -> Discord messageID with ⏳ reaction
+	asked   map[uuid.UUID]messageRef // approval requests waiting for an answer
 }
 
-func New(cfg *config.Config, st *store.Store, mgr *agent.Manager) (*Bridge, error) {
+func New(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Store) (*Bridge, error) {
 	dg, err := discordgo.New("Bot " + cfg.Discord.BotToken)
 	if err != nil {
 		return nil, err
@@ -39,8 +43,10 @@ func New(cfg *config.Config, st *store.Store, mgr *agent.Manager) (*Bridge, erro
 		agent:   mgr,
 		dg:      dg,
 		msg:     &discordMessenger{dg: dg},
+		blobs:   bl,
 		editors: make(map[uuid.UUID]*StreamEditor),
 		pending: make(map[string]string),
+		asked:   make(map[uuid.UUID]messageRef),
 	}
 	dg.AddHandler(b.onMessageCreate)
 	dg.AddHandler(b.onInteractionCreate)
@@ -69,6 +75,10 @@ func (b *Bridge) registerCommands() {
 		{Name: "interrupt", Description: "Interrupt the active run in this thread", Options: []*discordgo.ApplicationCommandOption{
 			{Type: discordgo.ApplicationCommandOptionString, Name: "prompt", Description: "New instruction", Required: true},
 		}},
+		{Name: "btw", Description: "Ask a side question without interrupting or saving it", Options: []*discordgo.ApplicationCommandOption{
+			{Type: discordgo.ApplicationCommandOptionString, Name: "question", Description: "Your question", Required: true},
+		}},
+		{Name: "continue", Description: "Continue the last run where it stopped"},
 		{Name: "stop", Description: "Stop the active run in this thread"},
 		{Name: "compact", Description: "Compact session context in this thread"},
 	}
@@ -102,13 +112,13 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 
 	ctx := context.Background()
 	content := strings.TrimSpace(m.Content)
-	if content == "" {
+	if content == "" && len(m.Attachments) == 0 {
 		return
 	}
 
 	// Top-level message in DISCORD_CHANNEL_ID starts a new session + thread.
 	if m.ChannelID == b.cfg.Discord.ChannelID {
-		header, err := config.LoadSnapshot(b.cfg.Workspace.ConfigDir)
+		header, err := b.cfg.Snapshot()
 		if err != nil {
 			return
 		}
@@ -119,12 +129,14 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		if err != nil {
 			return
 		}
-		sess, err := b.store.CreateSession(ctx, trimThreadName(content), b.cfg.LiteLLM.DefaultAlias, b.cfg.Workspace.Path, header)
+		sess, err := b.store.CreateSession(ctx, store.NewSession{
+			Title: trimThreadName(content), ModelAlias: b.cfg.Settings().DefaultAlias, WorkspacePath: b.cfg.Workspace.Path, Header: header,
+		})
 		if err != nil {
 			return
 		}
 		_ = b.store.LinkDiscordThread(ctx, sess.ID, m.ID, thread.ID)
-		b.agent.Queue(sess.ID, content, "discord")
+		b.agent.Queue(sess.ID, content, agent.SourceDiscord, b.receive(ctx, m)...)
 		return
 	}
 
@@ -142,16 +154,24 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		}
 		return
 	}
+	if question, ok := strings.CutPrefix(content, "!btw "); ok {
+		go b.aside(sess.ID, m.ChannelID, strings.TrimSpace(question))
+		return
+	}
 	if b.agent.Actor(sess.ID).IsBusy() {
 		_ = s.MessageReactionAdd(m.ChannelID, m.ID, "⏳")
 		b.mu.Lock()
 		b.pending[sess.ID.String()] = m.ChannelID + ":" + m.ID
 		b.mu.Unlock()
 	}
-	b.agent.Queue(sess.ID, content, "discord")
+	b.agent.Queue(sess.ID, content, agent.SourceDiscord, b.receive(ctx, m)...)
 }
 
 func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if i.Type == discordgo.InteractionMessageComponent {
+		b.onApprovalButton(s, i)
+		return
+	}
 	if i.GuildID == "" || i.Type != discordgo.InteractionApplicationCommand {
 		return
 	}
@@ -165,9 +185,20 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 	case "stop":
 		b.agent.Stop(sess.ID)
 		reply = "Stopped active run."
+	case "continue":
+		reply = "Continuing."
+		if err := b.agent.Resume(context.Background(), sess.ID, agent.SourceDiscord); err != nil {
+			reply = "Could not continue: " + err.Error()
+		}
 	case "compact":
 		go func() { _ = b.agent.Compact(context.Background(), sess.ID) }()
 		reply = "Compacting session..."
+	case "btw":
+		if opts := i.ApplicationCommandData().Options; len(opts) > 0 {
+			question := opts[0].StringValue()
+			go b.aside(sess.ID, i.ChannelID, question)
+			reply = "> " + store.Truncate(question, rolloverLimit)
+		}
 	case "interrupt":
 		opts := i.ApplicationCommandData().Options
 		if len(opts) > 0 {
@@ -181,6 +212,21 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 	})
 }
 
+// aside posts the answer to a side question, in as many messages as it needs.
+func (b *Bridge) aside(sessionID uuid.UUID, channelID, question string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	answer, err := b.agent.Aside(ctx, sessionID, question, nil)
+	if err != nil {
+		answer = "Could not answer: " + err.Error()
+	}
+	for answer != "" {
+		part := store.Truncate(answer, rolloverLimit)
+		_, _ = b.msg.Send(channelID, part)
+		answer = answer[len(part):]
+	}
+}
+
 func (b *Bridge) watchEvents(ctx context.Context) {
 	b.store.Listen(ctx, func(n store.Notification) {
 		id, err := uuid.Parse(n.SessionID)
@@ -192,7 +238,10 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			return
 		}
 
-		// Web -> Discord auto-thread creation.
+		// Web -> Discord auto-thread creation. Subagents and scheduled runs stay out of the channel.
+		if n.Type == "session_created" && sess.Hidden {
+			return
+		}
 		if n.Type == "session_created" && sess.DiscordThreadID == nil {
 			starter, err := b.dg.ChannelMessageSend(b.cfg.Discord.ChannelID, fmt.Sprintf("**%s** — session started from Web", sess.Title))
 			if err != nil {
@@ -215,12 +264,30 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			_, _ = b.dg.ChannelEditComplex(*sess.DiscordThreadID, &discordgo.ChannelEdit{Name: trimThreadName(sess.Title)})
 			return
 		}
+		if n.Type == "event" && n.Kind == store.KindSystemNotice {
+			events, err := b.store.ReadEventsRange(ctx, id, n.Seq, n.Seq)
+			if err == nil && len(events) == 1 {
+				var p struct {
+					Message string `json:"message"`
+					Problem string `json:"problem"`
+				}
+				if json.Unmarshal(events[0].Payload, &p) == nil && p.Message != "" {
+					if p.Problem != "" {
+						p.Message += " Use /continue to pick up where it stopped."
+					}
+					_, _ = b.msg.Send(*sess.DiscordThreadID, "> "+store.Truncate(p.Message, rolloverLimit))
+				}
+			}
+			return
+		}
 		if n.Type == "event" && n.Kind == store.KindUserMessage {
 			events, err := b.store.ReadEventsRange(ctx, id, n.Seq, n.Seq)
 			if err == nil && len(events) == 1 && events[0].Source == "web" {
-				var p struct{ Content string `json:"content"` }
+				var p struct {
+					Content string `json:"content"`
+				}
 				if json.Unmarshal(events[0].Payload, &p) == nil && p.Content != "" {
-					_, _ = b.msg.Send(*sess.DiscordThreadID, "**Web:** "+p.Content)
+					_, _ = b.msg.Send(*sess.DiscordThreadID, "**Web:** "+store.Truncate(p.Content, rolloverLimit))
 				}
 			}
 		}
@@ -240,6 +307,10 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 				continue
 			}
 			switch ev.Type {
+			case "approval":
+				if req, ok := ev.Data.(*agent.Approval); ok {
+					b.showApproval(ctx, req, ev.Status)
+				}
 			case "assistant_delta":
 				b.mu.Lock()
 				ed := b.editors[id]
@@ -290,8 +361,5 @@ func trimThreadName(s string) string {
 	if s == "" {
 		return "New Session"
 	}
-	if len(s) > 90 {
-		return s[:90]
-	}
-	return s
+	return store.Truncate(s, 90)
 }

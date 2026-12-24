@@ -3,15 +3,19 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type SearchOptions struct {
 	SessionID *uuid.UUID
-	Since     *time.Time
-	Limit     int
+	// ExcludeSession hides one session, so an agent searching its history does not find its own question.
+	ExcludeSession *uuid.UUID
+	Since          *time.Time
+	Limit          int
 }
 
 type SearchHit struct {
@@ -25,49 +29,70 @@ type SearchHit struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// SearchSessions runs Postgres full-text search across raw session_events.
+const searchSelect = `
+	SELECT e.session_id, s.title, e.seq, e.kind, %s, %s AS rank,
+	       (s.archived_at IS NOT NULL) AS archived, e.created_at
+	FROM session_events e
+	JOIN sessions s ON s.id = e.session_id%s
+	WHERE %s
+	  AND NOT (e.kind IN ('tool/call', 'tool/result') AND e.payload->>'name' IN ('session_search', 'session_read'))`
+
+// Conversation text outranks tool traffic, which repeats terms without saying much.
+const searchRank = `ts_rank_cd(e.search_tsv, q) * (CASE WHEN e.kind IN ('user/message', 'assistant/message') THEN 4 ELSE 1 END)`
+
+const searchHeadline = `ts_headline('english', e.search_text, q, 'MaxFragments=2, MaxWords=24, MinWords=8')`
+
+// SearchSessions runs full-text search over raw session_events. It widens step by step until something matches:
+// all terms, any term, then a literal substring of conversation text (for queries made only of stop words).
 func (s *Store) SearchSessions(ctx context.Context, query string, opts SearchOptions) ([]SearchHit, error) {
-	if opts.Limit <= 0 {
+	query = strings.TrimSpace(cleanText(query))
+	if query == "" {
+		return nil, nil
+	}
+	if opts.Limit <= 0 || opts.Limit > 100 {
 		opts.Limit = 10
 	}
-	sqlStr := `
-		SELECT e.session_id, s.title, e.seq, e.kind,
-		       ts_headline('english', e.search_text, q, 'MaxFragments=2, MaxWords=24, MinWords=8'),
-		       ts_rank_cd(e.search_tsv, q) AS rank,
-		       (s.archived_at IS NOT NULL) AS archived,
-		       e.created_at
-		FROM session_events e
-		JOIN sessions s ON s.id = e.session_id,
-		     websearch_to_tsquery('english', $1) q
-		WHERE e.search_tsv @@ q`
+	attempts := []string{
+		fmt.Sprintf(searchSelect, searchHeadline, searchRank, `, websearch_to_tsquery('english', $1) q`, `e.search_tsv @@ q`),
+		fmt.Sprintf(searchSelect, searchHeadline, searchRank,
+			`, (SELECT replace(plainto_tsquery('english', $1)::text, ' & ', ' | ')::tsquery AS q) any_term`, `e.search_tsv @@ q`),
+		fmt.Sprintf(searchSelect, `substr(e.search_text, greatest(1, strpos(lower(e.search_text), lower($1)) - 60), 200)`, `1.0::float8`,
+			``, `e.kind IN ('user/message', 'assistant/message') AND strpos(lower(e.search_text), lower($1)) > 0`),
+	}
+	if strings.ContainsAny(query, `"-`) {
+		// Quotes and exclusions are explicit; widening would return what the user ruled out.
+		attempts = attempts[:1]
+	}
+	for _, sqlStr := range attempts {
+		hits, err := s.runSearch(ctx, sqlStr, query, opts)
+		if err != nil || len(hits) > 0 {
+			return hits, err
+		}
+	}
+	return nil, nil
+}
+
+func (s *Store) runSearch(ctx context.Context, sqlStr, query string, opts SearchOptions) ([]SearchHit, error) {
 	args := []any{query}
-	idx := 2
+	where := func(cond string, v any) {
+		args = append(args, v)
+		sqlStr += fmt.Sprintf(" AND "+cond, len(args))
+	}
 	if opts.SessionID != nil {
-		sqlStr += fmt.Sprintf(" AND e.session_id = $%d", idx)
-		args = append(args, *opts.SessionID)
-		idx++
+		where("e.session_id = $%d", *opts.SessionID)
+	}
+	if opts.ExcludeSession != nil {
+		where("e.session_id <> $%d", *opts.ExcludeSession)
 	}
 	if opts.Since != nil {
-		sqlStr += fmt.Sprintf(" AND e.created_at >= $%d", idx)
-		args = append(args, *opts.Since)
-		idx++
+		where("e.created_at >= $%d", *opts.Since)
 	}
-	sqlStr += fmt.Sprintf(" ORDER BY rank DESC, e.created_at DESC LIMIT $%d", idx)
 	args = append(args, opts.Limit)
+	sqlStr += fmt.Sprintf(" ORDER BY rank DESC, e.created_at DESC LIMIT $%d", len(args))
 
 	rows, err := s.pool.Query(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var hits []SearchHit
-	for rows.Next() {
-		var h SearchHit
-		if err := rows.Scan(&h.SessionID, &h.Title, &h.Seq, &h.Kind, &h.Snippet, &h.Rank, &h.Archived, &h.CreatedAt); err != nil {
-			return nil, err
-		}
-		hits = append(hits, h)
-	}
-	return hits, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SearchHit])
 }

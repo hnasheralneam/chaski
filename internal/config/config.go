@@ -2,10 +2,13 @@ package config
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -16,10 +19,24 @@ type Config struct {
 	Workspace  WorkspaceConfig  `yaml:"workspace"`
 	LiteLLM    LiteLLMConfig    `yaml:"litellm"`
 	Compaction CompactionConfig `yaml:"compaction"`
+	Agent      AgentConfig      `yaml:"agent"`
 	Sessions   SessionsConfig   `yaml:"sessions"`
 	Search     SearchConfig     `yaml:"search"`
 	Pi         PiConfig         `yaml:"pi"`
 	Discord    DiscordConfig    `yaml:"discord"`
+	Browser    BrowserConfig    `yaml:"browser"`
+	Memory     MemoryConfig     `yaml:"memory"`
+	UI         UIConfig         `yaml:"ui"`
+	// Approvals replaces DefaultApprovals when the key is present, even if the list is empty.
+	Approvals *[]ApprovalRule `yaml:"approvals"`
+
+	// ExtraTools adds tools discovered at run time, such as MCP servers', to new snapshots.
+	ExtraTools func() []ToolSpec `yaml:"-"`
+
+	path       string
+	sessionsMu sync.RWMutex
+
+	contextLimits map[string]int // reported by the gateway, guarded by sessionsMu
 }
 
 type ServerConfig struct {
@@ -44,14 +61,21 @@ type LiteLLMConfig struct {
 }
 
 type ModelConfig struct {
-	Model         string `yaml:"model"`
-	ContextWindow int    `yaml:"context_window"`
+	Model string `yaml:"model"`
+	// ContextWindow overrides the limit the gateway reports; 0 uses the reported one.
+	ContextWindow int `yaml:"context_window,omitempty"`
+	// TextOnly marks a model that cannot see images.
+	TextOnly bool `yaml:"text_only,omitempty"`
 }
 
 type CompactionConfig struct {
 	Threshold       float64 `yaml:"threshold"`
 	KeepRecentTurns int     `yaml:"keep_recent_turns"`
 	PruneMinBytes   int     `yaml:"prune_min_bytes"`
+}
+
+type AgentConfig struct {
+	MaxSteps int `yaml:"max_steps"`
 }
 
 type SessionsConfig struct {
@@ -74,6 +98,21 @@ type DiscordConfig struct {
 	BotToken  string `yaml:"bot_token"`
 	ChannelID string `yaml:"channel_id"`
 }
+
+type BrowserConfig struct {
+	Binary string `yaml:"binary"`
+}
+
+type MemoryConfig struct {
+	// Off stops Chaski from checking quiet sessions for facts worth keeping in the wiki.
+	Off bool `yaml:"off"`
+}
+
+type UIConfig struct {
+	ShowThinking bool `yaml:"show_thinking"`
+}
+
+var secretEnv = []string{"DATABASE_URL", "LITELLM_API_KEY", "AUTH_TOKEN", "DISCORD_BOT_TOKEN", "FIRECRAWL_API_KEY"}
 
 // LoadDotEnv populates unset environment variables from a .env file if present.
 func LoadDotEnv(path string) error {
@@ -117,8 +156,18 @@ func LoadFromHome(home string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = LoadDotEnv(filepath.Join(absHome, ".env"))
-	return loadFromPath(filepath.Join(absHome, "config.yaml"), absHome)
+	if err := LoadDotEnv(filepath.Join(absHome, ".env")); err != nil {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	cfg, err := loadFromPath(filepath.Join(absHome, "config.yaml"), absHome)
+	if err != nil {
+		return nil, err
+	}
+	// Commands the agent runs inherit this process's environment, so the secrets must not stay in it.
+	for _, name := range secretEnv {
+		_ = os.Unsetenv(name)
+	}
+	return cfg, nil
 }
 
 // Load reads config.yaml with environment variable expansion and applies defaults.
@@ -143,7 +192,13 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	}
 
 	if cfg.Server.ListenAddr == "" {
-		cfg.Server.ListenAddr = ":8080"
+		cfg.Server.ListenAddr = "127.0.0.1:8085"
+	}
+	if addr := os.Getenv("CHASKI_LISTEN_ADDR"); addr != "" {
+		cfg.Server.ListenAddr = addr
+	}
+	if cfg.Agent.MaxSteps <= 0 {
+		cfg.Agent.MaxSteps = 100
 	}
 	if cfg.Workspace.Path == "" {
 		cfg.Workspace.Path = "workspace"
@@ -178,8 +233,20 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 		cfg.Pi.ModelAlias = "code"
 	}
 
+	if cfg.Browser.Binary == "" {
+		cfg.Browser.Binary = "agent-browser"
+	}
+	if cfg.Approvals != nil {
+		for _, r := range *cfg.Approvals {
+			if err := r.validate(); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	cfg.Workspace.Path = resolveRelative(baseDir, cfg.Workspace.Path)
 	cfg.Workspace.ConfigDir = resolveRelative(baseDir, cfg.Workspace.ConfigDir)
+	cfg.path = path
 	return &cfg, nil
 }
 
@@ -190,17 +257,58 @@ func resolveRelative(baseDir, p string) string {
 	return filepath.Clean(filepath.Join(baseDir, p))
 }
 
-// ResolveModel returns the ModelConfig for an alias, falling back to DefaultAlias.
+// ResolveModel returns the ModelConfig for an alias or gateway model name, falling back to DefaultAlias.
 func (c *Config) ResolveModel(alias string) (string, ModelConfig, error) {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
 	if alias == "" {
 		alias = c.LiteLLM.DefaultAlias
 	}
 	m, ok := c.LiteLLM.Models[alias]
 	if !ok {
-		return "", ModelConfig{}, fmt.Errorf("unknown model alias %q", alias)
+		for k, v := range c.LiteLLM.Models {
+			if v.Model == alias {
+				alias, m, ok = k, v, true
+				break
+			}
+		}
 	}
-	if m.ContextWindow <= 0 {
-		m.ContextWindow = 131072
+	if !ok {
+		return "", ModelConfig{}, fmt.Errorf("unknown model %q", alias)
 	}
+	m.ContextWindow = c.contextWindowLocked(m)
 	return alias, m, nil
+}
+
+// fallbackContext applies while the gateway has not said how much a model can take.
+const fallbackContext = 131072
+
+func (c *Config) contextWindowLocked(m ModelConfig) int {
+	return cmp.Or(max(m.ContextWindow, 0), c.contextLimits[m.Model], fallbackContext)
+}
+
+// SetContextLimits records the context size of each gateway model, by its name on the gateway.
+func (c *Config) SetContextLimits(limits map[string]int) {
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
+	c.contextLimits = limits
+}
+
+// ContextLimits returns what the gateway reported, by model name.
+func (c *Config) ContextLimits() map[string]int {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	return maps.Clone(c.contextLimits)
+}
+
+// ResolvedModels returns every alias with the context window in effect.
+func (c *Config) ResolvedModels() map[string]ModelSetting {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	models := make(map[string]ModelSetting, len(c.LiteLLM.Models))
+	for alias, m := range c.LiteLLM.Models {
+		m.ContextWindow = c.contextWindowLocked(m)
+		models[alias] = ModelSetting(m)
+	}
+	return models
 }

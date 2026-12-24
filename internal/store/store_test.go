@@ -1,32 +1,22 @@
-package store
+package store_test
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"chaski/internal/config"
+	. "chaski/internal/store"
+	"chaski/internal/store/storetest"
 )
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-}
 
 func TestStoreParallelWritesFTSAndNotify(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	st, err := New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("connect store: %v", err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	header, err := config.LoadSnapshot("../../data")
 	if err != nil {
@@ -54,7 +44,7 @@ func TestStoreParallelWritesFTSAndNotify(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			sess, err := st.CreateSession(ctx, fmt.Sprintf("Session %d", id), "main", "/tmp", header)
+			sess, err := st.CreateSession(ctx, NewSession{Title: fmt.Sprintf("Session %d", id), WorkspacePath: "/tmp", Header: header})
 			if err != nil {
 				errCh <- err
 				return
@@ -112,5 +102,61 @@ func TestStoreParallelWritesFTSAndNotify(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatalf("timed out waiting for LISTEN/NOTIFY event")
+	}
+}
+
+// TestSessionSeenLifecycle checks that a session with events after seen_at is unread,
+// that MarkSessionSeen clears it, and that new events make it unread again.
+func TestSessionSeenLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	st := storetest.New(t)
+	header, err := config.LoadSnapshot("../../data")
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+
+	sess, err := st.CreateSession(ctx, NewSession{Title: "Seen", WorkspacePath: "/tmp", Header: header})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if sess.SeenAt != nil {
+		t.Fatal("a fresh session has no seen_at")
+	}
+
+	appendMsg := func() {
+		_, err := st.AppendEvent(ctx, sess.ID, EventInput{
+			Kind: KindUserMessage, Source: "web",
+			Payload: map[string]any{"content": "hello"}, SearchText: "hello",
+		})
+		if err != nil {
+			t.Fatalf("append event: %v", err)
+		}
+	}
+	got := func() *Session {
+		t.Helper()
+		s, err := st.GetSession(ctx, sess.ID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		return s
+	}
+
+	appendMsg()
+	if s := got(); s.SeenAt != nil {
+		t.Fatal("an event on an unopened session must leave seen_at empty")
+	}
+
+	if err := st.MarkSessionSeen(ctx, sess.ID); err != nil {
+		t.Fatalf("mark seen: %v", err)
+	}
+	if s := got(); s.SeenAt == nil {
+		t.Fatal("MarkSessionSeen must set seen_at")
+	}
+
+	appendMsg()
+	if s := got(); s.SeenAt != nil {
+		t.Fatal("a new event must clear seen_at")
 	}
 }

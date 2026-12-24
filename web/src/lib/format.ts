@@ -11,7 +11,8 @@ export function duration(ms: number): string {
 
 export function compactNumber(n: number): string {
   if (n < 1000) return String(n);
-  return n < 100_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
+  if (n >= 999_500) return `${(n / 1_000_000).toFixed(n < 99_500_000 ? 1 : 0)}M`;
+  return n < 99_950 ? `${(n / 1000).toFixed(1).replace('.0', '')}k` : `${Math.round(n / 1000)}k`;
 }
 
 export function dayGroup(iso: string, now = new Date()): string {
@@ -21,6 +22,17 @@ export function dayGroup(iso: string, now = new Date()): string {
   if (t >= start - 86_400_000) return 'Yesterday';
   if (t >= start - 7 * 86_400_000) return 'Previous 7 days';
   return 'Older';
+}
+
+/** A clock time, with the date when it is not today. */
+export function clock(iso: string): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+export function shortPath(path: string, workspace = ''): string {
+  return workspace && path.startsWith(`${workspace}/`) ? path.slice(workspace.length + 1) : path;
 }
 
 export function telemetryParts(t?: Telemetry): string[] {
@@ -34,7 +46,7 @@ export function telemetryParts(t?: Telemetry): string[] {
   ];
 }
 
-const SUMMARY_KEYS = ['command', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'job_id', 'session_id'];
+const SUMMARY_KEYS = ['command', 'description', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'title', 'action', 'job_id', 'session_id'];
 
 export function parseArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object') return raw as Record<string, any>;
@@ -47,6 +59,7 @@ export function parseArgs(raw: unknown): Record<string, any> {
 }
 
 export function summarizeArgs(args: Record<string, any>, workspace: string): string {
+  if (Array.isArray(args.todos)) return `${args.todos.filter((t) => t?.status === 'completed').length} of ${args.todos.length} done`;
   const key = SUMMARY_KEYS.find((k) => typeof args[k] === 'string' && args[k]);
   if (!key) return '';
   const text = String(args[key]).split('\n')[0];

@@ -1,0 +1,302 @@
+// Package mcp connects Chaski to Model Context Protocol servers and offers their tools to the agent.
+package mcp
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"chaski/internal/blobs"
+	"chaski/internal/config"
+	"chaski/internal/tools"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	connectTimeout = 45 * time.Second
+	callTimeout    = 5 * time.Minute
+	maxToolName    = 64 // the limit of OpenAI-compatible APIs
+)
+
+// Status describes one server to people.
+type Status struct {
+	Name   string   `json:"name"`
+	Server Server   `json:"server"`
+	State  string   `json:"state"` // connecting, ready, failed, or disabled
+	Error  string   `json:"error,omitempty"`
+	Tools  []string `json:"tools"`
+}
+
+type conn struct {
+	server  Server
+	state   string
+	err     error
+	session *sdk.ClientSession
+	cancel  context.CancelFunc
+	specs   []config.ToolSpec
+	remote  map[string]string // tool name in Chaski -> name on the server
+}
+
+type Manager struct {
+	path  string
+	dir   string
+	blobs *blobs.Store
+	ctx   context.Context
+
+	mu    sync.Mutex
+	conns map[string]*conn
+}
+
+// New prepares the servers listed at path. Local servers start in dir.
+func New(ctx context.Context, path, dir string, bl *blobs.Store) *Manager {
+	return &Manager{path: path, dir: dir, blobs: bl, ctx: ctx, conns: make(map[string]*conn)}
+}
+
+// Start connects to every enabled server in the background.
+func (m *Manager) Start() error {
+	servers, err := load(m.path)
+	if err != nil {
+		return err
+	}
+	for name, s := range servers {
+		if err := s.validate(name); err != nil {
+			log.Printf("mcp server %q: %v", name, err)
+			continue
+		}
+		m.connect(name, s)
+	}
+	return nil
+}
+
+// connect replaces a server's connection and returns a channel closed once the attempt has ended.
+func (m *Manager) connect(name string, s Server) <-chan struct{} {
+	ctx, cancel := context.WithCancel(m.ctx)
+	c := &conn{server: s, state: "connecting", cancel: cancel}
+	done := make(chan struct{})
+	m.mu.Lock()
+	old := m.conns[name]
+	m.conns[name] = c
+	m.mu.Unlock()
+	old.close()
+	if s.Disabled {
+		c.state = "disabled"
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		timeout := time.AfterFunc(connectTimeout, cancel)
+		session, listed, err := dial(ctx, s, m.dir)
+		if !timeout.Stop() && err == nil {
+			err = errors.New("timed out")
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if err != nil {
+			if ctx.Err() != nil {
+				err = fmt.Errorf("no answer within %s: %w", connectTimeout, err)
+			}
+			c.state, c.err = "failed", err
+			cancel()
+			log.Printf("mcp server %q: %v", name, err)
+			return
+		}
+		if m.conns[name] != c {
+			go func() { _ = session.Close() }()
+			return
+		}
+		c.session, c.state = session, "ready"
+		c.specs, c.remote = toolSpecs(name, listed)
+	}()
+	return done
+}
+
+func (c *conn) close() {
+	if c == nil {
+		return
+	}
+	if c.session != nil {
+		go func() { _ = c.session.Close(); c.cancel() }()
+		return
+	}
+	c.cancel()
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+func toolSpecs(server string, listed []*sdk.Tool) ([]config.ToolSpec, map[string]string) {
+	var specs []config.ToolSpec
+	remote := make(map[string]string)
+	for _, t := range listed {
+		name := "mcp__" + server + "__" + unsafeName.ReplaceAllString(t.Name, "_")
+		name = name[:min(len(name), maxToolName)]
+		params, err := config.CanonicalJSON(t.InputSchema)
+		if _, dup := remote[name]; dup || err != nil {
+			log.Printf("mcp server %q: skipped tool %q", server, t.Name)
+			continue
+		}
+		remote[name] = t.Name
+		specs = append(specs, config.ToolSpec{
+			Name: name, Description: cmp.Or(t.Description, t.Title, t.Name), Parameters: params, Handler: "mcp",
+			ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint,
+		})
+	}
+	return specs, remote
+}
+
+// Tools lists the tools of every connected server.
+func (m *Manager) Tools() []config.ToolSpec {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []config.ToolSpec
+	for _, c := range m.conns {
+		out = append(out, c.specs...)
+	}
+	return out
+}
+
+func (m *Manager) find(tool string) (server string, c *conn, remote string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for name, c := range m.conns {
+		if r, ok := c.remote[tool]; ok {
+			return name, c, r
+		}
+	}
+	return "", nil, ""
+}
+
+// Call runs a tool on its server, reconnecting once if the server has gone away.
+func (m *Manager) Call(ctx context.Context, tool string, args json.RawMessage) (tools.Output, error) {
+	name, c, remote := m.find(tool)
+	if c == nil {
+		return tools.Output{}, fmt.Errorf("the MCP server for %s is not connected", tool)
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	params := &sdk.CallToolParams{Name: remote, Arguments: args}
+	res, err := c.session.CallTool(ctx, params)
+	if errors.Is(err, sdk.ErrConnectionClosed) {
+		<-m.connect(name, c.server)
+		if _, c, remote = m.find(tool); c == nil {
+			return tools.Output{}, fmt.Errorf("MCP server %s stopped and could not be started again", name)
+		}
+		res, err = c.session.CallTool(ctx, params)
+	}
+	if err != nil {
+		return tools.Output{}, err
+	}
+	return m.output(ctx, res)
+}
+
+func (m *Manager) output(ctx context.Context, res *sdk.CallToolResult) (tools.Output, error) {
+	var out tools.Output
+	var text []string
+	for _, part := range res.Content {
+		switch p := part.(type) {
+		case *sdk.TextContent:
+			text = append(text, p.Text)
+		case *sdk.ImageContent:
+			img, err := m.blobs.PutImage(ctx, p.Data, "image")
+			if err != nil {
+				text = append(text, "[image not shown: "+err.Error()+"]")
+				continue
+			}
+			out.Images = append(out.Images, img)
+		default:
+			raw, _ := json.Marshal(p)
+			text = append(text, string(raw))
+		}
+	}
+	if len(text) == 0 && res.StructuredContent != nil {
+		raw, _ := json.Marshal(res.StructuredContent)
+		text = append(text, string(raw))
+	}
+	out.Text = strings.Join(text, "\n")
+	if res.IsError {
+		return out, errors.New("the tool reported an error")
+	}
+	return out, nil
+}
+
+// List describes every configured server, with secrets hidden.
+func (m *Manager) List() []Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Status{}
+	for name, c := range m.conns {
+		st := Status{Name: name, Server: c.server, State: c.state, Tools: []string{}}
+		st.Server.Env, st.Server.Headers = masked(c.server.Env), masked(c.server.Headers)
+		if c.err != nil {
+			st.Error = c.err.Error()
+		}
+		for _, r := range c.remote {
+			st.Tools = append(st.Tools, r)
+		}
+		slices.Sort(st.Tools)
+		out = append(out, st)
+	}
+	slices.SortFunc(out, func(a, b Status) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// Save adds or replaces a server, writes mcp.json, and connects to it.
+func (m *Manager) Save(name string, s Server) error {
+	if err := s.validate(name); err != nil {
+		return err
+	}
+	servers, err := load(m.path)
+	if err != nil {
+		return err
+	}
+	unmask(s.Env, servers[name].Env)
+	unmask(s.Headers, servers[name].Headers)
+	servers[name] = s
+	if err := save(m.path, servers); err != nil {
+		return err
+	}
+	<-m.connect(name, s)
+	return nil
+}
+
+func (m *Manager) Remove(name string) error {
+	servers, err := load(m.path)
+	if err != nil {
+		return err
+	}
+	delete(servers, name)
+	if err := save(m.path, servers); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	old := m.conns[name]
+	delete(m.conns, name)
+	m.mu.Unlock()
+	old.close()
+	return nil
+}
+
+// Close ends every connection and local server.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	conns := m.conns
+	m.conns = make(map[string]*conn)
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, c := range conns {
+		if c.session != nil {
+			wg.Go(func() { _ = c.session.Close() })
+		}
+		defer c.cancel()
+	}
+	wg.Wait()
+}

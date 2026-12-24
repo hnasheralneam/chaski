@@ -1,14 +1,15 @@
 {
   "name": "execute",
-  "description": "Run a bash command in the workspace, or poll a background job by job_id.",
+  "description": "Run a bash command in the workspace. A command that outlives its timeout keeps running in the background, and you are told when it finishes. Pass job_id instead of command to see a background job's output, or with kill to stop it.",
   "parameters": {
     "type": "object",
     "properties": {
-      "command": { "type": "string", "description": "Shell command to execute via bash -lc" },
+      "command": { "type": "string", "description": "Shell command, run with bash -lc" },
       "cwd": { "type": "string", "description": "Optional working directory" },
-      "timeout_sec": { "type": "integer", "description": "Timeout in seconds (default 60)" },
-      "run_in_background": { "type": "boolean", "description": "Start asynchronously and return a job_id" },
-      "job_id": { "type": "string", "description": "Poll status and output of a background job" }
+      "timeout_sec": { "type": "integer", "description": "Seconds to wait before moving the command to the background (default 60)" },
+      "run_in_background": { "type": "boolean", "description": "Return at once; use for servers and long builds" },
+      "job_id": { "type": "string", "description": "Background job to check" },
+      "kill": { "type": "boolean", "description": "With job_id: stop that job" }
     },
     "required": []
   },

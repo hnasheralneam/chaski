@@ -1,10 +1,12 @@
 import { Divider, ListItemIcon, ListItemText, Menu, MenuItem } from '@mui/material';
 import EditIcon from '@mui/icons-material/DriveFileRenameOutline';
 import CompressIcon from '@mui/icons-material/Compress';
+import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import { exportURL } from '../api';
 import type { Session } from '../types';
 
 export interface SessionActions {
@@ -42,6 +44,14 @@ export function SessionMenu({ anchor, session, actions, onClose }: Props) {
       <MenuItem onClick={run(actions.reloadTools)}>
         <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon>
         <ListItemText>Reload prompt and tools</ListItemText>
+      </MenuItem>
+      <MenuItem component="a" href={session ? exportURL(session.id, 'md') : undefined} download onClick={onClose}>
+        <ListItemIcon><DownloadIcon fontSize="small" /></ListItemIcon>
+        <ListItemText>Export as Markdown</ListItemText>
+      </MenuItem>
+      <MenuItem component="a" href={session ? exportURL(session.id, 'json') : undefined} download onClick={onClose}>
+        <ListItemIcon><DownloadIcon fontSize="small" /></ListItemIcon>
+        <ListItemText>Export as JSON</ListItemText>
       </MenuItem>
       <MenuItem onClick={run(actions.toggleArchive)}>
         <ListItemIcon>{session?.archived_at ? <UnarchiveIcon fontSize="small" /> : <ArchiveIcon fontSize="small" />}</ListItemIcon>

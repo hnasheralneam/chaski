@@ -1,6 +1,6 @@
 {
   "name": "pi_agent",
-  "description": "Delegate a coding task to Pi CLI in RPC mode inside a directory and return the summary and git diff.",
+  "description": "Delegate a coding task to the Pi coding agent in a directory and return its summary and git status. Tell it not to commit unless the user asked for a commit.",
   "parameters": {
     "type": "object",
     "properties": {

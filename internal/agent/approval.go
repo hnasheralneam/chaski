@@ -1,0 +1,182 @@
+package agent
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"chaski/internal/config"
+	"chaski/internal/store"
+
+	"github.com/google/uuid"
+)
+
+// Approval decisions.
+const (
+	DecisionAllow   = "allow"
+	DecisionSession = "session" // allow, and stop asking for this reason in this session
+	DecisionDeny    = "deny"
+)
+
+// Approval is a tool call waiting for a person.
+type Approval struct {
+	ID uuid.UUID `json:"id"`
+	// SessionID made the call. RootID is the session people see it in: the parent, when a subagent asks.
+	SessionID uuid.UUID `json:"session_id"`
+	RootID    uuid.UUID `json:"root_id"`
+	CallID    string    `json:"tool_call_id"`
+	Tool      string    `json:"tool"`
+	Subject   string    `json:"subject"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+
+	answer chan approvalAnswer
+}
+
+type approvalAnswer struct{ decision, note, source string }
+
+// ErrApprovalGone is returned for an approval that was already answered or whose turn has ended.
+var ErrApprovalGone = errors.New("this request is no longer waiting for an answer")
+
+func rootOf(sess *store.Session) uuid.UUID {
+	if sess.ParentID != nil {
+		return *sess.ParentID
+	}
+	return sess.ID
+}
+
+// authorize applies the approval rules to a call and waits for a person when they say so. A nil error means go ahead.
+func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, tc store.WireToolCall) error {
+	i := slices.IndexFunc(sess.RequestHeader.Tools, func(t config.ToolSpec) bool { return t.Name == tc.Function.Name })
+	if i < 0 {
+		return nil // Execute explains unknown tools.
+	}
+	args := json.RawMessage(tc.Function.Arguments)
+	action, reason := a.mgr.cfg.CheckApproval(sess.RequestHeader.Tools[i], args)
+	switch action {
+	case config.ActionAllow:
+		return nil
+	case config.ActionDeny:
+		return fmt.Errorf("blocked by an approval rule (%s). Do not try to work around it", cmp.Or(reason, "not allowed"))
+	}
+
+	rootID := rootOf(sess)
+	root, err := a.mgr.store.GetSession(ctx, rootID)
+	if err != nil {
+		return err
+	}
+	if root.Approval == store.ApprovalFull || a.mgr.isGranted(rootID, tc.Function.Name, reason) {
+		return nil
+	}
+
+	req := &Approval{
+		ID: uuid.New(), SessionID: a.sessionID, RootID: rootID, CallID: tc.ID, Tool: tc.Function.Name,
+		Subject: a.mgr.cfg.Redact(store.Truncate(config.CallSubject(args), 4000)), Reason: reason, CreatedAt: time.Now(),
+		answer: make(chan approvalAnswer, 1),
+	}
+	a.record(store.EventInput{Kind: store.KindApprovalRequest, Source: "system", Payload: map[string]any{
+		"approval_id": req.ID, "tool_call_id": tc.ID, "name": req.Tool, "reason": reason,
+	}})
+	a.mgr.addApproval(req)
+	a.setStatus("waiting")
+	a.mgr.broadcastApproval(req, "waiting")
+	a.mgr.notify(Notice{SessionID: rootID, Title: root.Title, Body: "Needs your approval: " + store.Truncate(req.Subject, 160), Urgent: true})
+
+	answer := approvalAnswer{decision: "canceled", source: "system"}
+	select {
+	case answer = <-req.answer:
+	case <-ctx.Done():
+		a.mgr.takeApproval(req.ID)
+	}
+	a.record(store.EventInput{Kind: store.KindApprovalDecision, Source: answer.source, Payload: map[string]any{
+		"approval_id": req.ID, "tool_call_id": tc.ID, "decision": answer.decision, "note": answer.note,
+	}})
+	if len(a.mgr.Approvals(a.sessionID)) == 0 {
+		a.setStatus("running")
+	}
+	a.mgr.broadcastApproval(req, answer.decision)
+
+	switch answer.decision {
+	case DecisionAllow:
+		return nil
+	case DecisionSession:
+		a.mgr.grant(rootID, req.Tool, reason)
+		return nil
+	case DecisionDeny:
+		if answer.note != "" {
+			return fmt.Errorf("the user declined this call and said: %s", answer.note)
+		}
+		return errors.New("the user declined this call. Do not retry it or work around it; continue without it or ask what to do instead")
+	}
+	return ctx.Err()
+}
+
+func grantKey(root uuid.UUID, tool, reason string) string {
+	return root.String() + "|" + tool + "|" + reason
+}
+
+func (m *Manager) isGranted(root uuid.UUID, tool, reason string) bool {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	return m.grants[grantKey(root, tool, reason)]
+}
+
+func (m *Manager) grant(root uuid.UUID, tool, reason string) {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	m.grants[grantKey(root, tool, reason)] = true
+}
+
+func (m *Manager) addApproval(req *Approval) {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	m.approvals[req.ID] = req
+}
+
+func (m *Manager) takeApproval(id uuid.UUID) *Approval {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	req := m.approvals[id]
+	delete(m.approvals, id)
+	return req
+}
+
+// Approvals lists what a session and its subagents are waiting for, oldest first.
+func (m *Manager) Approvals(sessionID uuid.UUID) []*Approval {
+	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
+	out := []*Approval{}
+	for _, req := range m.approvals {
+		if req.SessionID == sessionID || req.RootID == sessionID {
+			out = append(out, req)
+		}
+	}
+	slices.SortFunc(out, func(a, b *Approval) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out
+}
+
+// Decide answers a waiting approval. The first answer wins.
+func (m *Manager) Decide(id uuid.UUID, decision, note, source string) error {
+	switch decision {
+	case DecisionAllow, DecisionSession, DecisionDeny:
+	default:
+		return fmt.Errorf("unknown decision %q", decision)
+	}
+	req := m.takeApproval(id)
+	if req == nil {
+		return ErrApprovalGone
+	}
+	req.answer <- approvalAnswer{decision: decision, note: note, source: source}
+	return nil
+}
+
+func (m *Manager) broadcastApproval(req *Approval, status string) {
+	m.Broadcast(StreamEvent{Type: "approval", SessionID: req.RootID.String(), Status: status, Data: req})
+	if req.SessionID != req.RootID {
+		m.Broadcast(StreamEvent{Type: "approval", SessionID: req.SessionID.String(), Status: status})
+	}
+}

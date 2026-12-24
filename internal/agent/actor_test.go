@@ -11,24 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
+	"chaski/internal/store/storetest"
 	"chaski/internal/tools"
 	"chaski/internal/wiki"
 )
 
 func TestSessionActorMultiToolAndInterrupt(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-	}
 	ctx := context.Background()
-	st, err := store.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	ws := t.TempDir()
 	w, err := wiki.New(ws)
@@ -67,12 +61,12 @@ func TestSessionActorMultiToolAndInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := st.CreateSession(ctx, "Actor Test", "main", ws, header)
+	sess, err := st.CreateSession(ctx, store.NewSession{Title: "Actor Test", WorkspacePath: ws, Header: header})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	mgr := NewManager(cfg, st, llm.NewClient(srv.URL, ""), tools.NewRegistry(cfg, st, w), w)
+	mgr := NewManager(cfg, st, llm.NewClient(srv.URL, ""), tools.NewRegistry(cfg, st, w, blobs.New(t.TempDir(), st)), w)
 	mgr.Queue(sess.ID, "Write hello to note.txt", "web")
 
 	deadline := time.Now().Add(5 * time.Second)

@@ -1,13 +1,18 @@
 # Binaries & build artifacts
-chaski
+/chaski
 /bin/
-web/dist/
+web/dist/*
+!web/dist/.gitkeep
 web/node_modules/
+*.tsbuildinfo
 
 # Secrets & local state
 data/.env
-data/workspace/.chaski/
-data/workspace/wiki/.git/
+data/.env.*
+!data/.env.example
+data/backups/
+data/mcp.json
+data/workspace/
 
 # OS & editor files
 .DS_Store

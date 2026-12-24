@@ -2,7 +2,6 @@ package compaction
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -31,12 +30,12 @@ func PruneToolResults(ctx context.Context, st *store.Store, sessionID uuid.UUID,
 		if e.Kind != store.KindToolResult {
 			continue
 		}
-		if len(e.Message.Content) < minBytes || strings.HasPrefix(e.Message.Content, "[Pruned ") {
+		if len(e.Message.Images) == 0 && len(e.Message.Content) < minBytes || strings.HasPrefix(e.Message.Content, "[Pruned ") {
 			continue
 		}
 		kb := float64(len(e.Message.Content)) / 1024.0
 		replacement := fmt.Sprintf("[Pruned %.1fKB output of %s — original at seq %d]", kb, e.Message.Name, e.Seq)
-		saved := len(e.Message.Content) - len(replacement)
+		saved := len(e.Message.Content) - len(replacement) + len(e.Message.Images)*imageTokens*4
 		_, err := st.AppendEvent(ctx, sessionID, store.EventInput{
 			Kind:   store.KindCompactionPrune,
 			Source: "system",
@@ -89,16 +88,4 @@ func ToolPairingBalanced(entries []store.SurfaceEntry) bool {
 		}
 	}
 	return len(pending) == 0
-}
-
-func formatSpanForSummary(entries []store.SurfaceEntry) string {
-	var b strings.Builder
-	for _, e := range entries {
-		fmt.Fprintf(&b, "[seq %d %s]: %s\n", e.Seq, e.Message.Role, e.Message.Content)
-		if len(e.Message.ToolCalls) > 0 {
-			raw, _ := json.Marshal(e.Message.ToolCalls)
-			fmt.Fprintf(&b, "[seq %d tool_calls]: %s\n", e.Seq, string(raw))
-		}
-	}
-	return b.String()
 }

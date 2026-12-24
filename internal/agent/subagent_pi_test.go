@@ -12,24 +12,18 @@ import (
 	"testing"
 	"time"
 
+	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
+	"chaski/internal/store/storetest"
 	"chaski/internal/tools"
 	"chaski/internal/wiki"
 )
 
 func TestSubagentAndPiRPCBridge(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable"
-	}
 	ctx := context.Background()
-	st, err := store.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.New(t)
 
 	ws := t.TempDir()
 	w, err := wiki.New(ws)
@@ -42,7 +36,9 @@ func TestSubagentAndPiRPCBridge(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Tools []struct {
-				Function struct{ Name string `json:"name"` } `json:"function"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
 			} `json:"tools"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -63,12 +59,13 @@ func TestSubagentAndPiRPCBridge(t *testing.T) {
 	script := `#!/usr/bin/env bash
 read -r line
 if [[ "$line" == *"HANG"* ]]; then
-  echo '{"type":"tool_start","tool":"execute"}'
+  echo '{"type":"tool_execution_start","toolName":"bash","args":{"command":"sleep"}}'
   sleep 30
   exit 0
 fi
-echo '{"type":"tool_start","tool":"edit"}'
-echo '{"type":"message_delta","delta":"Implemented fix."}'
+echo '{"type":"response","command":"prompt","success":true}'
+echo '{"type":"tool_execution_start","toolName":"edit","args":{"path":"a.go"}}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Implemented fix."}],"stopReason":"stop"}}'
 echo '{"type":"agent_settled"}'
 `
 	if err := os.WriteFile(mockPi, []byte(script), 0o755); err != nil {
@@ -92,35 +89,35 @@ echo '{"type":"agent_settled"}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := st.CreateSession(ctx, "Subagent Pi Test", "main", ws, header)
+	sess, err := st.CreateSession(ctx, store.NewSession{Title: "Subagent Pi Test", WorkspacePath: ws, Header: header})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	reg := tools.NewRegistry(cfg, st, w)
+	reg := tools.NewRegistry(cfg, st, w, blobs.New(t.TempDir(), st))
 	mgr := NewManager(cfg, st, llm.NewClient(srv.URL, ""), reg, w)
-	reg.Subagent = mgr.RunSubagent
-	reg.PiAgent = mgr.RunPiAgent
+	t.Cleanup(mgr.Shutdown)
+	ec := tools.ExecContext{SessionID: sess.ID, CallID: "call_1", Workspace: ws}
 
 	// Test subagent
-	report, err := mgr.RunSubagent(ctx, sess.ID, json.RawMessage(`{"task":"Summarize","model_alias":"fast"}`))
-	if err != nil || !strings.Contains(report, "Subagent report ready.") {
-		t.Fatalf("unexpected subagent result: %q (%v)", report, err)
+	report, err := mgr.RunSubagent(ctx, ec, subagentArgs{Task: "Summarize", ModelAlias: "fast"})
+	if err != nil || !strings.Contains(report.Text, "Subagent report ready.") {
+		t.Fatalf("unexpected subagent result: %+v (%v)", report, err)
 	}
 	if sawSubagentTool {
 		t.Fatalf("subagent tool must be stripped from child tool catalog")
 	}
 
 	// Test pi_agent normal completion
-	piOut, err := mgr.RunPiAgent(ctx, sess.ID, json.RawMessage(`{"prompt":"Fix bug"}`))
-	if err != nil || !strings.Contains(piOut, "Implemented fix.") {
-		t.Fatalf("unexpected pi_agent result: %q (%v)", piOut, err)
+	piOut, err := mgr.RunPiAgent(ctx, ec, piArgs{Prompt: "Fix bug"})
+	if err != nil || !strings.Contains(piOut.Text, "Implemented fix.") {
+		t.Fatalf("unexpected pi_agent result: %+v (%v)", piOut, err)
 	}
 
 	// Test pi_agent interrupt kill
 	ic, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	if _, err := mgr.RunPiAgent(ic, sess.ID, json.RawMessage(`{"prompt":"HANG"}`)); err == nil {
+	if _, err := mgr.RunPiAgent(ic, ec, piArgs{Prompt: "HANG"}); err == nil {
 		t.Fatalf("expected pi_agent interrupt error")
 	}
 }

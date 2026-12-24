@@ -1,14 +1,15 @@
 {
   "name": "subagent",
-  "description": "Run an isolated child agent loop with clean context and return its final report.",
+  "description": "Give a self-contained task to a subagent that works in its own context and returns a final report. Several subagent calls in one response run in parallel.",
   "parameters": {
     "type": "object",
     "properties": {
-      "task": { "type": "string", "description": "Clear task prompt for the subagent" },
-      "model_alias": { "type": "string", "description": "Model alias (fast or main, default fast)" },
-      "max_steps": { "type": "integer", "description": "Maximum tool-loop steps (default 20)" }
+      "description": { "type": "string", "description": "The task in 3-6 words, shown to the user" },
+      "task": { "type": "string", "description": "Complete instructions; the subagent cannot see this conversation" },
+      "model_alias": { "type": "string", "description": "Model alias (defaults to this session's model)" },
+      "run_in_background": { "type": "boolean", "description": "Return at once; the report arrives later as a message" }
     },
-    "required": ["task"]
+    "required": ["description", "task"]
   },
   "handler": "builtin"
 }

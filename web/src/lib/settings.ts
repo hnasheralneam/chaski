@@ -1,0 +1,115 @@
+export interface ApprovalRule {
+  action: 'allow' | 'ask' | 'deny';
+  tool: string;
+  pattern: string;
+  reason: string;
+}
+
+export interface Settings {
+  default_alias: string;
+  models: Record<string, { model: string; /** 0 uses the limit the gateway reports. */ context_window: number; text_only: boolean }>;
+  pi_model_alias: string;
+  auto_title_mode: 'start' | 'completion' | 'off';
+  max_steps: number;
+  compaction_threshold: number;
+  keep_recent_turns: number;
+  prune_min_bytes: number;
+  searxng_url: string;
+  firecrawl_url: string;
+  approvals: ApprovalRule[];
+  auto_memory: boolean;
+  show_thinking: boolean;
+}
+
+export interface SystemInfo {
+  listen_addr: string;
+  loopback: boolean;
+  auth_required: boolean;
+  gateway_url: string;
+  gateway_key_set: boolean;
+  workspace_path: string;
+  config_dir: string;
+  discord_enabled: boolean;
+  unavailable_tools: Record<string, string>;
+}
+
+export interface SettingsResponse {
+  settings: Settings;
+  system: SystemInfo;
+  /** Context sizes the gateway reports, by model name. */
+  context_limits: Record<string, number> | null;
+  /** Reasoning efforts of models known to accept only some, by alias. */
+  effort_levels: Record<string, string[]>;
+}
+
+export interface ModelRow {
+  key: number;
+  alias: string;
+  model: string;
+  contextWindow: string;
+  textOnly: boolean;
+}
+
+/** Number fields stay text while editing, so they can be cleared and retyped. */
+export interface Draft {
+  models: ModelRow[];
+  defaultAlias: string;
+  piAlias: string;
+  titles: Settings['auto_title_mode'];
+  maxSteps: string;
+  thresholdPct: string;
+  keepTurns: string;
+  pruneBytes: string;
+  searxng: string;
+  firecrawl: string;
+  approvals: ApprovalRule[];
+  autoMemory: boolean;
+  showThinking: boolean;
+}
+
+export const toDraft = (s: Settings): Draft => ({
+  models: Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b)).map(([alias, m], key) => ({ key, alias, model: m.model, contextWindow: m.context_window ? String(m.context_window) : '', textOnly: m.text_only })),
+  defaultAlias: s.default_alias,
+  piAlias: s.pi_model_alias,
+  titles: s.auto_title_mode,
+  maxSteps: String(s.max_steps),
+  thresholdPct: String(Math.round(s.compaction_threshold * 1000) / 10),
+  keepTurns: String(s.keep_recent_turns),
+  pruneBytes: String(s.prune_min_bytes),
+  searxng: s.searxng_url,
+  firecrawl: s.firecrawl_url,
+  approvals: s.approvals,
+  autoMemory: s.auto_memory,
+  showThinking: s.show_thinking,
+});
+
+export function toSettings(d: Draft): Settings {
+  const whole = (label: string, text: string) => {
+    if (!/^\d+$/.test(text.trim())) throw new Error(`${label} must be a whole number`);
+    return Number(text);
+  };
+  const models: Settings['models'] = {};
+  for (const r of d.models) {
+    const alias = r.alias.trim();
+    if (!alias) throw new Error('Every model needs an alias');
+    if (Object.hasOwn(models, alias)) throw new Error(`The alias “${alias}” is used twice`);
+    models[alias] = { model: r.model.trim(), context_window: r.contextWindow.trim() ? whole(`Context for “${alias}”`, r.contextWindow) : 0, text_only: r.textOnly };
+  }
+  const pct = Number(d.thresholdPct);
+  if (!d.thresholdPct.trim() || !Number.isFinite(pct)) throw new Error('The compaction threshold must be a number');
+  return {
+    models,
+    default_alias: d.defaultAlias.trim(),
+    pi_model_alias: d.piAlias.trim(),
+    auto_title_mode: d.titles,
+    max_steps: whole('Steps per turn', d.maxSteps),
+    compaction_threshold: pct / 100,
+    keep_recent_turns: whole('Recent turns to keep', d.keepTurns),
+    prune_min_bytes: whole('Shorten tool results over', d.pruneBytes),
+    searxng_url: d.searxng.trim(),
+    firecrawl_url: d.firecrawl.trim(),
+    approvals: d.approvals.map((r) => ({ ...r, tool: r.tool.trim() })),
+    auto_memory: d.autoMemory,
+    show_thinking: d.showThinking,
+  };
+}

@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,16 +11,30 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"chaski/internal/config"
 	"chaski/internal/store"
+
+	"github.com/google/uuid"
 )
 
 type Client struct {
 	baseURL string
 	apiKey  string
 	http    *http.Client
+
+	// Images resolves images in messages. Without it, requests carry a note in their place.
+	Images ImageLoader
+
+	retryDelays []time.Duration
+	// busyDelays apply to rate limits, which clear once the gateway's other requests finish, and to an unreachable
+	// gateway, since networks and restarts take longer than a moment to come back.
+	busyDelays   []time.Duration
+	stallTimeout time.Duration
+
+	effortMu sync.Mutex
+	efforts  map[string][]string // efforts each picky model accepts, learned from its refusals
 }
 
 func NewClient(baseURL, apiKey string) *Client {
@@ -27,6 +42,11 @@ func NewClient(baseURL, apiKey string) *Client {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  apiKey,
 		http:    &http.Client{},
+
+		retryDelays: []time.Duration{time.Second, 3 * time.Second},
+		busyDelays:  []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second},
+		// Long prompts on local hardware can take minutes to prefill before the first byte.
+		stallTimeout: 10 * time.Minute,
 	}
 }
 
@@ -46,6 +66,7 @@ type sseChunk struct {
 				} `json:"function"`
 			} `json:"tool_calls"`
 		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
 		PromptTokens        int `json:"prompt_tokens"`
@@ -58,21 +79,75 @@ type sseChunk struct {
 		} `json:"completion_tokens_details"`
 	} `json:"usage"`
 	Timings json.RawMessage `json:"timings"`
-}
-
-type localTimings struct {
-	PromptPerSecond    float64 `json:"prompt_per_second"`
-	PredictedPerSecond float64 `json:"predicted_per_second"`
+	Error   json.RawMessage `json:"error"`
 }
 
 // StreamChat sends a canonical OpenAI-compatible SSE request and extracts live deltas and telemetry.
+// Transient failures are retried, but only while no answer text has been streamed to onDelta. An effort the model does not
+// accept is replaced by the nearest one it does.
 func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (*ChatResponse, error) {
-	body, err := buildCanonicalRequest(req)
+	wanted := req.Effort
+	req.Effort = c.fitEffort(req.Model, wanted)
+	body, err := BuildRequest(req, c.Images)
 	if err != nil {
 		return nil, err
 	}
+	streamed := false
+	emit := func(d StreamDelta) {
+		streamed = streamed || d.ContentDelta != ""
+		if onDelta != nil {
+			onDelta(d)
+		}
+	}
+	refits := 0 // bounded, since deployments of one model could disagree
+	for attempt := 0; ; attempt++ {
+		resp, err := c.streamOnce(ctx, body, emit)
+		if resp != nil {
+			resp.Effort = req.Effort
+		}
+		if levels, rejected := rejectedEffort(err); rejected && req.Effort != "" && !streamed && refits < 2 {
+			refits++
+			c.learnEfforts(req.Model, levels)
+			if next := c.fitEffort(req.Model, wanted); next != req.Effort {
+				req.Effort = next
+				if body, err = BuildRequest(req, c.Images); err != nil {
+					return nil, err
+				}
+				attempt--
+				continue
+			}
+		}
+		delays := c.retryDelays
+		if isBusy(err) || isUnreachable(err) {
+			delays = c.busyDelays
+		}
+		if err == nil || streamed || attempt >= len(delays) || !isTransient(ctx, err) {
+			return resp, err
+		}
+		emit(StreamDelta{Retry: err})
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delays[attempt]):
+		}
+	}
+}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(StreamDelta)) (*ChatResponse, error) {
+	reqCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stall := time.AfterFunc(c.stallTimeout, func() {
+		cancel(fmt.Errorf("%w: nothing arrived for %s", errStalled, c.stallTimeout))
+	})
+	defer stall.Stop()
+	fail := func(err error) error {
+		if ctx.Err() == nil && reqCtx.Err() != nil {
+			return context.Cause(reqCtx)
+		}
+		return err
+	}
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -84,20 +159,16 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 	tStart := time.Now()
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return nil, err
+		return nil, fail(connError{err})
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		msg := strings.TrimSpace(string(errBody))
-		if isContextOverflow(resp.StatusCode, msg) {
-			return nil, fmt.Errorf("%w: %s", ErrContextOverflow, msg)
-		}
-		return nil, fmt.Errorf("llm status %d: %s", resp.StatusCode, msg)
+		return nil, newAPIError(resp.StatusCode, string(errBody))
 	}
 
-	var contentBuf strings.Builder
+	var contentBuf, reasoningBuf strings.Builder
 	toolMap := make(map[int]*store.WireToolCall)
 	var firstToken, lastToken time.Time
 	var tel Telemetry
@@ -112,19 +183,29 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	finished := false
+	finishReason := ""
 	for sc.Scan() {
+		stall.Reset(c.stallTimeout)
 		line := strings.TrimSpace(sc.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
+		if data == "[DONE]" {
+			finished = true
+			continue
+		}
+		if data == "" {
 			continue
 		}
 
 		var chunk sseChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
+			return nil, newAPIError(errorCode(chunk.Error), string(chunk.Error))
 		}
 		if chunk.Usage != nil {
 			tel.PromptTokens = chunk.Usage.PromptTokens
@@ -143,16 +224,20 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 			continue
 		}
 
+		if r := chunk.Choices[0].FinishReason; r != "" {
+			finished = true
+			finishReason = r
+		}
 		delta := chunk.Choices[0].Delta
-		if delta.ReasoningContent != "" || delta.Reasoning != "" {
+		if r := cmp.Or(delta.ReasoningContent, delta.Reasoning); r != "" {
 			stampToken()
+			reasoningBuf.WriteString(r)
+			onDelta(StreamDelta{ReasoningDelta: r})
 		}
 		if delta.Content != "" {
 			stampToken()
 			contentBuf.WriteString(delta.Content)
-			if onDelta != nil {
-				onDelta(StreamDelta{ContentDelta: delta.Content})
-			}
+			onDelta(StreamDelta{ContentDelta: delta.Content})
 		}
 		for _, tc := range delta.ToolCalls {
 			stampToken()
@@ -176,7 +261,10 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, fail(connError{err})
+	}
+	if !finished {
+		return nil, errStreamCut
 	}
 
 	tEnd := time.Now()
@@ -189,86 +277,21 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 	sort.Ints(indices)
 	toolCalls := make([]store.WireToolCall, 0, len(indices))
 	for _, idx := range indices {
-		toolCalls = append(toolCalls, *toolMap[idx])
+		tc := *toolMap[idx]
+		if tc.ID == "" {
+			tc.ID = "call_" + uuid.NewString()[:12]
+		}
+		if strings.TrimSpace(tc.Function.Arguments) == "" {
+			tc.Function.Arguments = "{}"
+		}
+		toolCalls = append(toolCalls, tc)
 	}
 
 	return &ChatResponse{
-		Content:     contentBuf.String(),
-		ToolCalls:   toolCalls,
-		Telemetry:   tel,
-		RequestJSON: body,
+		Content:   contentBuf.String(),
+		Reasoning: strings.TrimSpace(reasoningBuf.String()),
+		ToolCalls: toolCalls,
+		Telemetry: tel,
+		Truncated: finishReason == "length",
 	}, nil
-}
-
-func buildCanonicalRequest(req ChatRequest) ([]byte, error) {
-	msgs := make([]store.WireMessage, 0, len(req.Messages)+1)
-	if req.SystemPrompt != "" {
-		msgs = append(msgs, store.WireMessage{Role: "system", Content: req.SystemPrompt})
-	}
-	msgs = append(msgs, req.Messages...)
-
-	payload := map[string]any{
-		"model":          req.Model,
-		"messages":       msgs,
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
-	}
-	if len(req.ToolsJSON) > 0 && string(req.ToolsJSON) != "[]" && string(req.ToolsJSON) != "null" {
-		var toolsAny any
-		if err := json.Unmarshal(req.ToolsJSON, &toolsAny); err != nil {
-			return nil, err
-		}
-		payload["tools"] = toolsAny
-	}
-	return config.CanonicalJSON(payload)
-}
-
-func finalizeTelemetry(tel *Telemetry, tStart, firstToken, lastToken, tEnd time.Time) {
-	totalDur := tEnd.Sub(tStart)
-	tel.TotalMs = totalDur.Milliseconds()
-
-	var ttftDur, decodeDur time.Duration
-	if firstToken.IsZero() {
-		ttftDur = totalDur
-		tel.TTFTMs = tel.TotalMs
-	} else {
-		ttftDur = firstToken.Sub(tStart)
-		tel.TTFTMs = ttftDur.Milliseconds()
-		if !lastToken.IsZero() && lastToken.After(firstToken) {
-			decodeDur = lastToken.Sub(firstToken)
-			tel.DecodeMs = decodeDur.Milliseconds()
-		}
-	}
-
-	var lt localTimings
-	if len(tel.RawTimings) > 0 {
-		_ = json.Unmarshal(tel.RawTimings, &lt)
-	}
-	if lt.PromptPerSecond > 0 {
-		tel.PrefillTPS = lt.PromptPerSecond
-	} else if ttftDur > 0 && tel.PromptTokens > 0 {
-		uncached := tel.PromptTokens - tel.CachedTokens
-		if uncached < 0 {
-			uncached = tel.PromptTokens
-		}
-		if uncached > 0 {
-			tel.PrefillTPS = float64(uncached) / ttftDur.Seconds()
-		}
-	}
-	if lt.PredictedPerSecond > 0 {
-		tel.DecodeTPS = lt.PredictedPerSecond
-	} else if decodeDur > 0 && tel.CompletionTokens > 1 {
-		tel.DecodeTPS = float64(tel.CompletionTokens-1) / decodeDur.Seconds()
-	}
-}
-
-func isContextOverflow(status int, body string) bool {
-	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge {
-		return false
-	}
-	lower := strings.ToLower(body)
-	return strings.Contains(lower, "context_length_exceeded") ||
-		strings.Contains(lower, "maximum context length") ||
-		strings.Contains(lower, "context window") ||
-		strings.Contains(lower, "too many tokens")
 }

@@ -1,0 +1,66 @@
+import { useMemo, useSyncExternalStore } from 'react';
+import { generate, STYLES, type StyleId } from './palettes';
+import { chaski, type Scheme, type Tokens } from './m3';
+
+export type BackdropSource = 'off' | 'bing' | 'nasa' | 'any';
+
+export interface Picture { id: string; title: string; credit: string; link: string }
+
+export interface Appearance {
+  /** 'chaski' for the built-in colors, 'picture' to follow the start page picture, or a hex color. */
+  color: string;
+  style: StyleId;
+  backdrop: BackdropSource;
+  /** Whether a picture stays for the day or changes with every new session. */
+  daily: boolean;
+  /** The last picture's main color, so its theme is there before the picture is. */
+  pictureColor: string;
+}
+
+const KEY = 'chaski-appearance';
+const HEX = /^#[0-9a-f]{6}$/i;
+/** The built-in marigold: what a style starts from until a color is chosen. */
+export const BASE_COLOR = '#F0BF5A';
+const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR };
+
+function read(): Appearance {
+  try {
+    const a: Appearance = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
+    if (a.color !== 'chaski' && a.color !== 'picture' && !HEX.test(a.color)) a.color = DEFAULTS.color;
+    if (!STYLES.some((s) => s.id === a.style)) a.style = DEFAULTS.style;
+    if (!['off', 'bing', 'nasa', 'any'].includes(a.backdrop)) a.backdrop = DEFAULTS.backdrop;
+    if (!HEX.test(a.pictureColor)) a.pictureColor = DEFAULTS.pictureColor;
+    return a;
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+let current = read();
+const listeners = new Set<() => void>();
+const publish = (next: Appearance) => { current = next; listeners.forEach((l) => l()); };
+
+// Other open tabs follow along.
+window.addEventListener('storage', (e) => { if (e.key === KEY) publish(read()); });
+
+export function setAppearance(change: Partial<Appearance>) {
+  const next = { ...current, ...change };
+  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* applies until the page closes */ }
+  publish(next);
+}
+
+export const useAppearance = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => current);
+
+/** The color a theme is generated from, or null for the built-in one. */
+export const sourceColor = (a: Appearance) => (a.color === 'chaski' ? null : a.color === 'picture' ? a.pictureColor : a.color);
+
+/** Literal colors of both schemes, for places CSS variables cannot reach. */
+export function useColors(): Record<Scheme, Tokens> {
+  const a = useAppearance();
+  const source = sourceColor(a);
+  return useMemo(() => {
+    if (!source) return chaski;
+    const g = generate(source, a.style);
+    return { light: { ...chaski.light, ...g.light }, dark: { ...chaski.dark, ...g.dark } };
+  }, [source, a.style]);
+}

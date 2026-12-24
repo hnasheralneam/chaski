@@ -2,10 +2,16 @@ import { useState, type ReactNode } from 'react';
 import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import InspectIcon from '@mui/icons-material/DataObject';
+import OpenIcon from '@mui/icons-material/OpenInFull';
 import { duration, summarizeArgs } from '../lib/format';
+import { toolIcon } from '../lib/toolIcons';
 import type { ToolStep } from '../lib/turns';
-import { m3Tokens, mono } from '../theme/m3';
-import type { SessionEvent } from '../types';
+import { m3Tokens, mono, motion } from '../theme/m3';
+import type { FileChange, SessionEvent } from '../types';
+import { Attachments } from './Attachments';
+import { DiffView } from './DiffView';
+import { ChangeCount } from './FilesPanel';
+import { Loader } from './Shapes';
 
 interface Props {
   step: ToolStep;
@@ -13,10 +19,11 @@ interface Props {
   live?: string;
   workspace: string;
   onInspect: (ev: SessionEvent) => void;
+  onOpenSession: (id: string) => void;
 }
 
 const blockSx = {
-  m: 0, px: 1.5, py: 1.25, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55,
+  m: 0, px: 2, py: 1.5, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55,
   whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto', tabSize: 4,
 } as const;
 
@@ -41,41 +48,53 @@ function StepInput({ step }: { step: ToolStep }) {
   return <Box component="pre" sx={{ ...blockSx, maxHeight: 200, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>{body}</Box>;
 }
 
-export function ToolStepRow({ step, running, live, workspace, onInspect }: Props) {
+export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const pending = !step.result && running;
   const lost = !step.result && !running;
-  const open = toggled ?? (pending && Boolean(live || step.activity.length));
+  const asking = pending && step.approval === 'waiting';
+  const change: FileChange | undefined = step.result?.payload?.change;
+  const child: string | undefined = step.activity.find((a) => a.payload?.session_id)?.payload.session_id;
+  const activity = step.activity.filter((a) => !a.payload?.session_id);
+  const open = toggled ?? (pending && Boolean(live || activity.length));
   const output: string = step.result ? step.result.payload?.content ?? '' : live || '';
   const elapsed = step.result ? Date.parse(step.result.created_at) - Date.parse(step.call.created_at) : 0;
-  const knot = step.failed || lost ? m3Tokens.error : pending ? m3Tokens.tertiary : m3Tokens.outline;
-  const state = pending ? 'running' : lost ? 'no result' : step.failed ? 'failed' : elapsed >= 100 ? duration(elapsed) : '';
+  const declined = step.approval === 'deny';
+  const bad = (step.failed && !declined) || lost;
+  const Icon = toolIcon(step.name);
+  const badge = bad ? [m3Tokens.errorContainer, m3Tokens.onErrorContainer] : asking ? [m3Tokens.accent, m3Tokens.onAccent] : [m3Tokens.surfaceContainerHigh, m3Tokens.onSurfaceVariant];
+  const state = asking ? 'needs approval' : pending ? 'running' : lost ? 'no result' : step.approval === 'deny' ? 'declined' : step.failed ? 'failed' : step.stopped ? 'stopped' : elapsed >= 100 ? duration(elapsed) : '';
 
   return (
-    <Box sx={{ position: 'relative', pl: 3 }}>
-      <Box
-        aria-hidden
-        sx={{
-          position: 'absolute', left: 3, top: 13, width: 9, height: 9, borderRadius: 9,
-          bgcolor: step.result ? knot : m3Tokens.surface, border: `2px solid ${knot}`,
-          ...(pending && { animation: 'pulse 1.4s ease-in-out infinite', '@keyframes pulse': { '50%': { opacity: 0.35 } } }),
-        }}
-      />
+    <Box sx={{ position: 'relative', pl: 4 }}>
+      <Box aria-hidden sx={{ position: 'absolute', left: 0, top: 6, width: 26, height: 26, display: 'grid', placeItems: 'center', bgcolor: m3Tokens.surface }}>
+        {pending && !asking ? <Loader size={26} /> : (
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 26, height: 26, borderRadius: bad ? '9px' : '13px', bgcolor: badge[0], color: badge[1] }}><Icon sx={{ fontSize: 15 }} /></Box>
+        )}
+      </Box>
       <Stack direction="row" alignItems="center">
         <ButtonBase
           onClick={() => setToggled(!open)}
           aria-expanded={open}
-          sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1, px: 1, height: 34, borderRadius: 2, '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainer } }}
+          sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1, px: 1.25, height: 38, borderRadius: '19px', transition: `border-radius ${motion.fast}`, '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerLow }, '&:active': { borderRadius: '10px' } }}
         >
           <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0 }}>{step.name}</Typography>
           <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 12.5, color: 'text.secondary' }}>
             {summarizeArgs(step.args, workspace)}
           </Typography>
-          <Typography variant="caption" sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: step.failed || lost ? 'error.main' : pending ? m3Tokens.tertiary : 'text.secondary' }}>
+          {change && <ChangeCount added={change.added} removed={change.removed} />}
+          <Typography variant="caption" sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: bad ? 'error.main' : asking ? 'primary.main' : pending ? m3Tokens.tertiary : 'text.secondary' }}>
             {state}
           </Typography>
-          <ChevronIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
+          <ChevronIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(90deg)' : 'none', transition: `transform ${motion.fast}` }} />
         </ButtonBase>
+        {child && (
+          <Tooltip title="Open the subagent's transcript">
+            <IconButton size="small" aria-label="Open the subagent's transcript" onClick={() => onOpenSession(child)} sx={{ color: 'text.secondary' }}>
+              <OpenIcon sx={{ fontSize: 15 }} />
+            </IconButton>
+          </Tooltip>
+        )}
         <Tooltip title="Inspect raw event">
           <IconButton size="small" aria-label={`Inspect ${step.name}`} onClick={() => onInspect(step.result ?? step.call)} sx={{ color: 'text.secondary' }}>
             <InspectIcon sx={{ fontSize: 16 }} />
@@ -83,16 +102,17 @@ export function ToolStepRow({ step, running, live, workspace, onInspect }: Props
         </Tooltip>
       </Stack>
       <Collapse in={open} unmountOnExit>
-        <Box sx={{ my: 0.75, borderRadius: 3, bgcolor: m3Tokens.surfaceContainer, overflow: 'hidden' }}>
-          <StepInput step={step} />
-          {step.activity.length > 0 && (
+        <Box sx={{ my: 0.75, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, overflow: 'hidden' }}>
+          {change ? <DiffView diff={change.diff} /> : <StepInput step={step} />}
+          {activity.length > 0 && (
             <Box component="pre" sx={{ ...blockSx, color: 'text.secondary', maxHeight: 180, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>
-              {step.activity.map((a) => [a.payload?.status || a.payload?.type, a.payload?.detail || a.payload?.tool || a.payload?.text].filter(Boolean).join('  ')).join('\n')}
+              {activity.map((a) => [a.payload?.status || a.payload?.type, a.payload?.detail || a.payload?.tool || a.payload?.text].filter(Boolean).join('  ')).join('\n')}
             </Box>
           )}
-          <Box component="pre" sx={{ ...blockSx, color: step.failed ? m3Tokens.error : m3Tokens.onSurface }}>
-            {output || (pending ? 'Waiting for output…' : lost ? 'This call ended without a saved result.' : '(no output)')}
-          </Box>
+          {step.result?.payload?.images?.length > 0 && <Box sx={{ p: 1.5, pb: 0 }}><Attachments items={step.result!.payload.images} size={200} /></Box>}
+          {!change && <Box component="pre" sx={{ ...blockSx, color: bad ? m3Tokens.error : m3Tokens.onSurface }}>
+            {output || (asking ? 'Waiting for your approval.' : pending ? 'Waiting for output…' : lost ? 'This call ended without a saved result.' : '(no output)')}
+          </Box>}
           {step.result?.payload?.spilled && (
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 1.5, pb: 1.25 }}>
               Shortened. Full output ({(step.result.payload.orig_bytes / 1024).toFixed(0)} KB) is saved at {step.result.payload.spill_path}

@@ -95,16 +95,18 @@ export function WikiView({ isMobile, onError }: Props) {
     }
   };
 
+  const pane = { bgcolor: m3Tokens.surface, borderRadius: isMobile ? 0 : '28px', overflow: 'hidden' };
+
   const list = (
-    <Stack sx={{ width: isMobile ? '100%' : 272, height: '100%', flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow }}>
-      <Stack justifyContent="center" sx={{ px: 2.5, height: 60, flexShrink: 0 }}><Typography variant="h6">Wiki</Typography></Stack>
-      <Stack direction="row" alignItems="center" sx={{ mx: 1.5, mb: 1, pl: 1.75, pr: 0.5, height: 40, borderRadius: 99, bgcolor: m3Tokens.surfaceContainerHigh }}>
+    <Stack sx={{ width: isMobile ? '100%' : 280, height: '100%', flexShrink: 0, bgcolor: m3Tokens.canvas }}>
+      <Stack justifyContent="center" sx={{ px: 2.5, height: 64, flexShrink: 0 }}><Typography variant="h5">Wiki</Typography></Stack>
+      <Stack direction="row" alignItems="center" sx={{ mx: 1.5, mb: 1, pl: 1.75, pr: 0.5, height: 44, borderRadius: '22px', bgcolor: m3Tokens.surface }}>
         <InputBase fullWidth placeholder="New page name" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} inputProps={{ 'aria-label': 'New page name' }} sx={{ fontSize: 14 }} />
         <IconButton size="small" aria-label="Create page" disabled={!toSlug(newName)} onClick={create}><AddIcon fontSize="small" /></IconButton>
       </Stack>
       <List dense sx={{ flex: 1, overflow: 'auto', px: 1.25 }}>
         {pages?.map((p) => (
-          <ListItemButton key={p} selected={p === slug} onClick={() => requestOpen(p)} sx={{ minHeight: 38, px: 1.5 }}>
+          <ListItemButton key={p} selected={p === slug} onClick={() => requestOpen(p)} sx={{ minHeight: 42, px: 1.75 }}>
             <ListItemText primary={p} slotProps={{ primary: { noWrap: true, variant: 'body2' } }} />
           </ListItemButton>
         ))}
@@ -121,10 +123,10 @@ export function WikiView({ isMobile, onError }: Props) {
     <Stack direction="row" sx={{ flex: 1, minHeight: 0, minWidth: 0 }}>
       {(!isMobile || !slug) && list}
       {slug ? (
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ height: 60, flexShrink: 0, px: { xs: 1, md: 3 } }}>
+        <Stack sx={{ flex: 1, minWidth: 0, ...pane }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ height: { xs: 64, md: 76 }, flexShrink: 0, px: { xs: 1, md: 3 } }}>
             {isMobile && <IconButton aria-label="Back to pages" onClick={() => requestOpen('')}><BackIcon /></IconButton>}
-            <Typography variant="subtitle1" noWrap sx={{ flex: 1, minWidth: 0 }}>{slug}</Typography>
+            <Typography variant="h6" noWrap sx={{ flex: 1, minWidth: 0 }}>{slug}</Typography>
             {draft === null ? (
               <>
                 <Tooltip title="History"><IconButton aria-label="Page history" onClick={() => setHistoryOpen(true)}><HistoryIcon fontSize="small" /></IconButton></Tooltip>
@@ -141,13 +143,13 @@ export function WikiView({ isMobile, onError }: Props) {
           <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2, md: 3 }, pb: 4 }}>
             <Box sx={{ maxWidth: 800, mx: 'auto', pt: 1 }}>
               {draft === null ? <Markdown text={saved || '*This page is empty.*'} /> : (
-                <InputBase autoFocus fullWidth multiline minRows={20} value={draft} onChange={(e) => setDraft(e.target.value)} inputProps={{ 'aria-label': 'Page content' }} sx={{ p: 2, borderRadius: 4, bgcolor: m3Tokens.surfaceContainerLow, fontFamily: mono, fontSize: 14, lineHeight: 1.6 }} />
+                <InputBase autoFocus fullWidth multiline minRows={20} value={draft} onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)} onChange={(e) => setDraft(e.target.value)} inputProps={{ 'aria-label': 'Page content' }} sx={{ p: 2.5, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, fontFamily: mono, fontSize: 14, lineHeight: 1.6 }} />
               )}
             </Box>
           </Box>
         </Stack>
       ) : !isMobile && (
-        <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}>
+        <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', ...pane }}>
           <Typography color="text.secondary">Pick a page, or name a new one to start writing.</Typography>
         </Box>
       )}
