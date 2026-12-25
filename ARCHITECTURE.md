@@ -18,7 +18,7 @@ Every file in this repository must adhere to these rules:
 |---|---|
 | Backend | Go 1.27+ (single static binary with `//go:embed web/dist`) |
 | Database & Search | PostgreSQL 17 (`pgx/v5`, native `tsvector` GIN, `LISTEN/NOTIFY`) |
-| LLM Gateway | LiteLLM (OpenAI-compatible `/v1/chat/completions` SSE, `stream_options: {"include_usage": true}`) |
+| LLM Gateway | LiteLLM and any number of other endpoints (OpenAI-compatible `/v1/chat/completions` SSE, `stream_options: {"include_usage": true}`) |
 | Discord Adapter | `discordgo` (dedicated guild text channel only; DMs ignored; 1-to-1 auto-threads) |
 | Coding Sub-Agents | Pi CLI (`pi --mode rpc --no-session`) JSONL stdin/stdout RPC |
 | Web Search / Fetch | SearXNG (`/search?format=json`) + Firecrawl (`/v2/scrape`) |
@@ -36,6 +36,7 @@ All config and agent-related state lives inside one directory (`CHASKI_HOME`, `-
 $CHASKI_HOME/
 ├── .env                # Optional local secrets (LITELLM_API_KEY, DISCORD_BOT_TOKEN, AUTH_TOKEN)
 ├── .defaults.json      # Hashes of the shipped prompt and tools, as last written
+├── endpoints.json      # Added model endpoints with their API keys (0600), written by the Settings page
 ├── config.yaml         # Server, Postgres DSN, LiteLLM aliases, Search, Pi, Discord, approvals, memory, ui
 ├── mcp.json            # Optional MCP servers, in the common `mcpServers` format
 ├── system_prompt.md    # Concise (< 450 tokens) static system prompt
@@ -47,7 +48,7 @@ $CHASKI_HOME/
     └── .chaski/        # spills/ (large tool outputs), blobs/ (images, earlier file versions), uploads/, pi/
 ```
 
-The shipped files are embedded from `internal/defaults/files`. A start without `config.yaml` creates it and `.env`. Every start adds new prompt and tool files and updates those whose hash is still the one in `.defaults.json`; files the user edited or deleted are left alone. Chaski exits with an explanation when the database, gateway, or default model is not set, or when Pi does not run.
+The shipped files are embedded from `internal/defaults/files`. A start without `config.yaml` creates it and `.env`. Every start adds new prompt and tool files and updates those whose hash is still the one in `.defaults.json`; files the user edited or deleted are left alone. Chaski exits with an explanation when the database is not set, or when Pi does not run. It starts without a model: aliases with an empty model name are ignored, new sessions are refused with `config.ErrNoModel`, and the first model saved becomes the default and the coding agent's.
 
 Chaski is meant to run entirely inside a VM, or in a container where there is none.
 
@@ -150,7 +151,7 @@ One owning Go goroutine per active session. Turns and manual compaction are mutu
 - **Problems**: A failed turn records a `system/notice` with a readable `message`, a stable `problem` code, and the raw error in `detail`.
 - **Edit and retry**: Sending with `replace_seq` stops the session, rewinds to that user message, and sends the new text. Branching copies the log up to an event into a new session.
 - **Limits**: A turn pauses with a notice after `agent.max_steps` (default 100). With `agent.auto_continue` (off by default) it goes on by itself while the plan has unfinished items and changed since the last such point, at most five times; the pause card offers to turn this on. The same call with the same result gets a reminder at its 3rd and 5th time within the last 60 calls, and pauses the turn at its 6th (`internal/agent/repeat.go`), unless most calls in between were new. Results that differ only in numbers count too, with a pause at the 20th. New file content starts the count over, but a file that returns to content it had before counts by itself, also across the rounds of a goal. Model calls retry transient failures twice, and rate limits or an unreachable gateway for about 90 seconds, only before any answer text has streamed, and fail after 10 minutes of silence.
-- **Fallback models**: When a model is busy, missing, stalled, or failing before any answer text has streamed, the turn goes on with the next alias in `litellm.fallbacks` whose context holds the conversation, and records a notice. The switch lasts for that turn. A busy model with a fallback is retried twice instead of for 90 seconds. An unreachable gateway or a refused key does not switch. A session whose model was removed from the settings uses the default model.
+- **Fallback models**: When a model is busy, missing, stalled, or failing before any answer text has streamed, the turn goes on with the next alias in `litellm.fallbacks` whose context holds the conversation, and records a notice. The switch lasts for that turn. A busy model with a fallback is retried twice instead of for 90 seconds. After an unreachable endpoint or a refused key, only models of other endpoints are tried. A session whose model was removed from the settings uses the default model.
 - **Restart**: Shutdown records `run/interrupted` with reason `restart` and any unsent queued messages, which the UI offers to send; startup settles sessions left active by a crash.
 
 ## 7. Discord Dedicated-Channel Thread Bridge
@@ -181,7 +182,8 @@ One owning Go goroutine per active session. Turns and manual compaction are mutu
 - **Command palette**: `Cmd/Ctrl+K` lists recent sessions and commands (`web/src/hooks/useCommands.ts`): views, actions on the open session, and themes. Typing filters them and adds full-text message results, which jump to the matching turn. Snippets render as text, never as HTML.
 - **Wiki**: Rendered pages with an explicit edit mode and a human-only Git diff history drawer.
 - **Tools**: System prompt editor, tool schemas, plugins (enable, disable, reload, open UI), MCP servers (add, edit, reconnect, turn off; saved secrets are never sent back). A session with an older header offers to reload it at the top of its chat.
-- **Model limits**: Context sizes come from the gateway (`/model/info`, else `/v1/models`) at startup and every 15 minutes. A model with several deployments gets the smallest, since any of them can serve a request. `context_window` in `config.yaml` overrides this; 131072 applies until a limit is known. When a model refuses a reasoning effort, the client learns the accepted levels from the error, retries with the nearest, and the picker then offers only those.
+- **Model endpoints** (`internal/config/endpoints.go`, `internal/api/endpoints.go`): Besides the gateway of `config.yaml`, any number of OpenAI-compatible services can be added under Settings > Models, several keys for one service included. A model names its endpoint with `endpoint`; without one it is on the gateway. The choice of services comes from the public list at `https://models.dev/api.json` (`internal/providers`), read when the dialog opens and kept for a day; without it, about 20 built-in ones are offered. An endpoint is saved only once it has answered `/models`. A service without such a list gets the public one, which also fills in image support and context sizes and leaves out models that cannot call tools. Keys are redacted like other secrets and never sent back. With `CHASKI_MANAGED`, all of this is off and `endpoints.json` is ignored: models come only through Chaski Relay, which enforces the key policy and records usage. Gemini's thought signatures are kept with tool calls and returned only to Google. The picker in a chat can be searched by model, alias, and endpoint.
+- **Model limits**: Context sizes come from each endpoint in use (`/model/info`, else `/models`) at startup and every 15 minutes. A model with several deployments gets the smallest, since any of them can serve a request. `context_window` in `config.yaml` overrides this; 131072 applies until a limit is known. When a model refuses a reasoning effort, the client learns the accepted levels from the error, retries with the nearest, and the picker then offers only those.
 - **Settings**: Edits the live settings (model aliases, titles, step limit, thinking, memory, approval rules, compaction, search URLs) through `/api/config/settings`, which applies them and writes only changed keys to `config.yaml`, keeping comments and `${VAR}` references. Startup configuration is read-only and secrets are reported only as set or not set.
 - **Sync**: Hash routes (`#/chat/<id>`, `#/tasks`, `#/wiki`, `#/tools`, `#/usage`, `#/settings`, `#/plugin/<id>`). WebSocket events patch local state; refetches are coalesced, and a reconnect triggers a full refresh. Streamed output goes through a feed of its own (`web/src/lib/feed.ts`), drawn every 80 ms, so only the open conversation renders; Markdown is parsed again only from the last finished block on (`web/src/lib/markdownBlocks.ts`). Failed requests always surface to the user; a session that cannot be loaded says why and retries every 3 seconds, and one already on screen stays. Unsent messages are kept per session in the browser (`web/src/lib/drafts.ts`).
 - Optional M3 Auth unlock dialog.

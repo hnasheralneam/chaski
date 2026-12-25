@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 
+	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
 )
@@ -107,10 +108,13 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 	}
 
 	_, model, err := a.mgr.cfg.SessionModel(sess.ModelAlias)
+	if errors.Is(err, config.ErrNoModel) {
+		return fail("model_missing", "No model is set up yet. Add one on the Settings page.", err)
+	}
 	if err != nil {
 		return fail("model_missing", "This session's model is not set up. Continue with another one.", err)
 	}
-	fallbacks := a.mgr.cfg.FallbackModels(model.Model)
+	fallbacks := a.mgr.cfg.FallbackModels(model)
 	maxSteps := a.mgr.cfg.Settings().MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = 100
@@ -141,6 +145,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 
 		var partial strings.Builder
 		resp, err := a.mgr.llm.StreamChat(ctx, llm.ChatRequest{
+			Endpoint:     model.Endpoint,
 			Model:        model.Model,
 			SystemPrompt: sess.RequestHeader.SystemPrompt,
 			ToolsJSON:    sess.RequestHeader.ToolsJSON,

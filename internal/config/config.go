@@ -2,10 +2,13 @@ package config
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -43,7 +46,8 @@ type Config struct {
 	path       string
 	sessionsMu sync.RWMutex
 
-	contextLimits map[string]int // reported by the gateway, guarded by sessionsMu
+	endpoints     map[string]Endpoint       // by ID, guarded by sessionsMu
+	contextLimits map[string]map[string]int // reported by each endpoint, by its ID and the model name, guarded by sessionsMu
 }
 
 type ServerConfig struct {
@@ -72,7 +76,9 @@ type LiteLLMConfig struct {
 }
 
 type ModelConfig struct {
-	Model string `yaml:"model"`
+	// Endpoint is the ID of the endpoint that serves the model; empty is the gateway above.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	Model    string `yaml:"model"`
 	// ContextWindow overrides the limit the gateway reports; 0 uses the reported one.
 	ContextWindow int `yaml:"context_window,omitempty"`
 	// TextOnly marks a model that cannot see images.
@@ -138,19 +144,21 @@ func ResolveHome(home string) (string, error) {
 	return filepath.Abs(cmp.Or(home, os.Getenv("CHASKI_HOME"), "./data"))
 }
 
-// Missing names the settings without which Chaski cannot do anything.
-func (c *Config) Missing() []string {
-	var out []string
-	if c.Database.DSN == "" {
-		out = append(out, "the database address (DATABASE_URL)")
+// ErrNoModel means that no model has been added yet, as on a new installation.
+var ErrNoModel = errors.New("no model is set up yet; add one on the Settings page")
+
+// CheckModel says why the default model cannot be used, if it cannot. Chaski runs without one, so that it can be added
+// in the browser.
+func (c *Config) CheckModel() error {
+	_, m, err := c.ResolveModel("")
+	if err != nil {
+		return err
 	}
-	if c.LiteLLM.BaseURL == "" {
-		out = append(out, "the model gateway's address (LITELLM_BASE_URL)")
+	e, err := c.Endpoint(m.Endpoint)
+	if err == nil && e.BaseURL == "" {
+		err = errors.New("the default model is on the main gateway, which has no address; set LITELLM_BASE_URL, or choose another model on the Settings page")
 	}
-	if _, m, err := c.ResolveModel(""); err != nil || m.Model == "" {
-		out = append(out, "a default model (LITELLM_MODEL)")
-	}
-	return out
+	return err
 }
 
 // LoadFromHome resolves config, .env, tools, and workspace relative to a single CHASKI_HOME directory.
@@ -226,6 +234,8 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if cfg.Workspace.ConfigDir == "" {
 		cfg.Workspace.ConfigDir = "."
 	}
+	// The shipped config names its model through LITELLM_MODEL, which may be empty until one is added in the browser.
+	maps.DeleteFunc(cfg.LiteLLM.Models, func(_ string, m ModelConfig) bool { return strings.TrimSpace(m.Model) == "" })
 	if cfg.LiteLLM.DefaultAlias == "" {
 		cfg.LiteLLM.DefaultAlias = "main"
 	}
@@ -267,6 +277,12 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	cfg.Workspace.Path = resolveRelative(baseDir, cfg.Workspace.Path)
 	cfg.Workspace.ConfigDir = resolveRelative(baseDir, cfg.Workspace.ConfigDir)
 	cfg.path = path
+	// A managed instance gets its models through the relay, which decides on keys and counts usage.
+	if !cfg.Server.Managed {
+		if cfg.endpoints, err = loadEndpoints(filepath.Join(filepath.Dir(path), "endpoints.json")); err != nil {
+			return nil, err
+		}
+	}
 	return &cfg, nil
 }
 
@@ -296,13 +312,17 @@ func resolveRelative(baseDir, p string) string {
 func (c *Config) ResolveModel(alias string) (string, ModelConfig, error) {
 	c.sessionsMu.RLock()
 	defer c.sessionsMu.RUnlock()
+	if len(c.LiteLLM.Models) == 0 {
+		return "", ModelConfig{}, ErrNoModel
+	}
 	if alias == "" {
 		alias = c.LiteLLM.DefaultAlias
 	}
 	m, ok := c.LiteLLM.Models[alias]
 	if !ok {
-		for k, v := range c.LiteLLM.Models {
-			if v.Model == alias {
+		// Several endpoints can serve a model of the same name, so the choice needs a fixed order.
+		for _, k := range slices.Sorted(maps.Keys(c.LiteLLM.Models)) {
+			if v := c.LiteLLM.Models[k]; v.Model == alias {
 				alias, m, ok = k, v, true
 				break
 			}
@@ -324,18 +344,19 @@ func (c *Config) SessionModel(alias string) (string, ModelConfig, error) {
 	return c.ResolveModel("")
 }
 
-// FallbackModels returns the models that can take over from the given gateway model, in order.
-func (c *Config) FallbackModels(model string) []ModelConfig {
+// FallbackModels returns the models that can take over from the given one, in order.
+func (c *Config) FallbackModels(failing ModelConfig) []ModelConfig {
 	c.sessionsMu.RLock()
 	defer c.sessionsMu.RUnlock()
-	seen := map[string]bool{model: true}
+	type served struct{ endpoint, model string }
+	seen := map[served]bool{{failing.Endpoint, failing.Model}: true}
 	var out []ModelConfig
 	for _, alias := range c.LiteLLM.Fallbacks {
 		m, ok := c.LiteLLM.Models[alias]
-		if !ok || seen[m.Model] {
+		if !ok || seen[served{m.Endpoint, m.Model}] {
 			continue
 		}
-		seen[m.Model] = true
+		seen[served{m.Endpoint, m.Model}] = true
 		m.ContextWindow = c.contextWindowLocked(m)
 		out = append(out, m)
 	}
@@ -346,18 +367,21 @@ func (c *Config) FallbackModels(model string) []ModelConfig {
 const fallbackContext = 131072
 
 func (c *Config) contextWindowLocked(m ModelConfig) int {
-	return cmp.Or(max(m.ContextWindow, 0), c.contextLimits[m.Model], fallbackContext)
+	return cmp.Or(max(m.ContextWindow, 0), c.contextLimits[m.Endpoint][m.Model], fallbackContext)
 }
 
-// SetContextLimits records the context size of each gateway model, by its name on the gateway.
-func (c *Config) SetContextLimits(limits map[string]int) {
+// SetContextLimits records the context size of each model of an endpoint, by its name there.
+func (c *Config) SetContextLimits(endpoint string, limits map[string]int) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
-	c.contextLimits = limits
+	if c.contextLimits == nil {
+		c.contextLimits = map[string]map[string]int{}
+	}
+	c.contextLimits[endpoint] = limits
 }
 
-// ContextLimits returns what the gateway reported, by model name.
-func (c *Config) ContextLimits() map[string]int {
+// ContextLimits returns what the endpoints reported, by endpoint ID and model name.
+func (c *Config) ContextLimits() map[string]map[string]int {
 	c.sessionsMu.RLock()
 	defer c.sessionsMu.RUnlock()
 	return maps.Clone(c.contextLimits)

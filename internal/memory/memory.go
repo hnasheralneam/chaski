@@ -214,7 +214,7 @@ func (s *Service) ask(ctx context.Context, said, text string, known []string) ([
 		}
 		list.WriteString(line + "\n")
 	}
-	resp, err := s.llm.StreamChat(ctx, llm.ChatRequest{Model: model.Model, Messages: []store.WireMessage{{Role: "user", Content: fmt.Sprintf(
+	resp, err := s.llm.StreamChat(ctx, llm.ChatRequest{Endpoint: model.Endpoint, Model: model.Model, Messages: []store.WireMessage{{Role: "user", Content: fmt.Sprintf(
 		"%s\n\nAlready remembered:\n%s\n\nMessages:\n%s", instructions, cmp.Or(strings.TrimSpace(list.String()), "(nothing)"), said)}}}, nil)
 	if err != nil {
 		return nil, err

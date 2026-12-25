@@ -127,4 +127,4 @@ fi
 
 echo "Chaski runs commands on the machine it is on. Run it in a VM, or in a container if you have none."
 echo "Start PostgreSQL, then run: chaski --home ./data"
-echo "The first start creates ./data/.env and tells you what to fill in."
+echo "Then open http://localhost:8085 and add a model on the Settings page."

@@ -109,7 +109,7 @@ func TestContextWindowFollowsGateway(t *testing.T) {
 		}
 		return m.ContextWindow
 	}
-	cfg.SetContextLimits(map[string]int{"big": 500000, "small": 9000})
+	cfg.SetContextLimits("", map[string]int{"big": 500000, "small": 9000})
 	if got := window(cfg, "main"); got != 32000 {
 		t.Fatalf("an explicit window must win, got %d", got)
 	}

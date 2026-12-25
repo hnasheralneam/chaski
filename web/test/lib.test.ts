@@ -6,7 +6,7 @@ import { rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.
 
 const settings: Settings = {
   fallbacks: [],
-  models: { main: { model: 'big', context_window: 0, text_only: false } },
+  models: { main: { endpoint: '', model: 'big', context_window: 0, text_only: false } },
   default_alias: 'main', pi_model_alias: 'main', auto_title_mode: 'off', max_steps: 100, auto_continue: false, compaction_threshold: 0.75,
   keep_recent: 0.16, max_subagents: 4, prune_min_bytes: 2048, searxng_url: '', firecrawl_url: '', approvals: [], auto_memory: true, show_thinking: false,
 };

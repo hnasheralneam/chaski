@@ -15,15 +15,18 @@ import (
 	"sync"
 	"time"
 
+	"chaski/internal/config"
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
 )
 
 type Client struct {
-	baseURL string
-	apiKey  string
-	http    *http.Client
+	main config.Endpoint
+	http *http.Client
+
+	// Endpoints finds the endpoint a request names. Requests without one go to the main gateway.
+	Endpoints func(id string) (config.Endpoint, error)
 
 	// Images resolves images in messages. Without it, requests carry a note in their place.
 	Images ImageLoader
@@ -35,14 +38,19 @@ type Client struct {
 	stallTimeout time.Duration
 
 	effortMu sync.Mutex
-	efforts  map[string][]string // efforts each picky model accepts, learned from its refusals
+	efforts  map[modelKey][]string // efforts each picky model accepts, learned from its refusals
 }
 
-func NewClient(baseURL, apiKey string) *Client {
+// NewClient returns a client for a gateway, whose address does not include the version.
+func NewClient(gatewayURL, apiKey string) *Client {
+	return NewEndpointClient(config.Endpoint{BaseURL: strings.TrimRight(gatewayURL, "/") + "/v1", APIKey: apiKey})
+}
+
+// NewEndpointClient returns a client whose requests go to e unless they name another endpoint.
+func NewEndpointClient(e config.Endpoint) *Client {
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		apiKey:  apiKey,
-		http:    &http.Client{},
+		main: e,
+		http: &http.Client{},
 
 		retryDelays: []time.Duration{time.Second, 3 * time.Second},
 		busyDelays:  []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second},
@@ -68,6 +76,7 @@ type sseChunk struct {
 					Name      string `json:"name"`
 					Arguments string `json:"arguments"`
 				} `json:"function"`
+				ExtraContent json.RawMessage `json:"extra_content"`
 			} `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
@@ -90,8 +99,19 @@ type sseChunk struct {
 // Transient failures are retried, but only while no answer text has been streamed to onDelta. An effort the model does not
 // accept is replaced by the nearest one it does.
 func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (*ChatResponse, error) {
-	wanted := req.Effort
-	req.Effort = c.fitEffort(req.Model, wanted)
+	to := c.main
+	if req.Endpoint != "" {
+		if c.Endpoints == nil {
+			return nil, fmt.Errorf("unknown model endpoint %q", req.Endpoint)
+		}
+		var err error
+		if to, err = c.Endpoints(req.Endpoint); err != nil {
+			return nil, err
+		}
+	}
+	req.keepExtra = isGoogle(to.BaseURL)
+	key, wanted := modelKey{req.Endpoint, req.Model}, req.Effort
+	req.Effort = c.fitEffort(key, wanted)
 	body, err := BuildRequest(req, c.Images)
 	if err != nil {
 		return nil, err
@@ -105,14 +125,14 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 	}
 	refits := 0 // bounded, since deployments of one model could disagree
 	for attempt := 0; ; attempt++ {
-		resp, err := c.streamOnce(ctx, body, emit)
+		resp, err := c.streamOnce(ctx, to, body, emit)
 		if resp != nil {
 			resp.Effort = req.Effort
 		}
 		if levels, rejected := rejectedEffort(err); rejected && req.Effort != "" && !streamed && refits < 2 {
 			refits++
-			c.learnEfforts(req.Model, levels)
-			if next := c.fitEffort(req.Model, wanted); next != req.Effort {
+			c.learnEfforts(key, levels)
+			if next := c.fitEffort(key, wanted); next != req.Effort {
 				req.Effort = next
 				if body, err = BuildRequest(req, c.Images); err != nil {
 					return nil, err
@@ -140,7 +160,7 @@ func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onDelta func(S
 	}
 }
 
-func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(StreamDelta)) (*ChatResponse, error) {
+func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte, onDelta func(StreamDelta)) (*ChatResponse, error) {
 	reqCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stall := time.AfterFunc(c.stallTimeout, func() {
@@ -154,13 +174,13 @@ func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(Strea
 		return err
 	}
 
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, to.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if to.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+to.APIKey)
 	}
 
 	tStart := time.Now()
@@ -259,6 +279,9 @@ func (c *Client) streamOnce(ctx context.Context, body []byte, onDelta func(Strea
 			}
 			if tc.Type != "" {
 				cur.Type = tc.Type
+			}
+			if len(tc.ExtraContent) > 0 {
+				cur.ExtraContent = tc.ExtraContent
 			}
 			if tc.Function.Name != "" {
 				cur.Function.Name += tc.Function.Name

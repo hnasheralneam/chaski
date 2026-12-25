@@ -33,6 +33,8 @@ interface Props {
   models: string[];
   /** Display names (actual gateway model names) keyed by model alias. */
   modelLabels: Record<string, string>;
+  /** The endpoint behind each alias, once there are several. */
+  modelHints: Record<string, string>;
   /** Settings a new session starts with. */
   defaults: Options;
   /** Reasoning efforts of models known to accept only some, by alias. */
@@ -54,7 +56,7 @@ interface Props {
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError }: Props) {
+export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError }: Props) {
   const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
@@ -177,7 +179,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, defaults, effor
           onStop={() => sessionId && stop(sessionId)}
           onAside={ask}
           onError={onError}
-          options={<SessionOptions options={options} models={models} modelLabels={modelLabels} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
+          options={<SessionOptions options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
         />
       )}
     </Box>

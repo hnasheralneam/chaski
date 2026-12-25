@@ -34,6 +34,7 @@ type harness struct {
 	st   *store.Store
 	mgr  *Manager
 	sess *store.Session
+	url  string
 	mu   sync.Mutex
 	reqs []wireReq
 }
@@ -62,6 +63,7 @@ func newHarness(t *testing.T, c *config.Config, reply func(n int, r wireReq) str
 		}
 	}))
 	t.Cleanup(srv.Close)
+	h.url = srv.URL
 	ws := t.TempDir()
 	w, err := wiki.New(ws)
 	if err != nil {

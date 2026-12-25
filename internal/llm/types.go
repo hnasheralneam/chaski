@@ -7,6 +7,8 @@ import (
 )
 
 type ChatRequest struct {
+	// Endpoint is the ID of the endpoint to ask; empty is the main gateway.
+	Endpoint     string
 	Model        string
 	SystemPrompt string
 	ToolsJSON    json.RawMessage
@@ -17,6 +19,8 @@ type ChatRequest struct {
 	TextOnly bool
 	// HasFallback gives up on a busy or silent model sooner, because the caller has another one to turn to.
 	HasFallback bool
+
+	keepExtra bool // send tool calls with their ExtraContent, which other services than Google may refuse
 }
 
 // ImageLoader returns the URL a request carries for an image.

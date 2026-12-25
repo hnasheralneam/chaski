@@ -156,7 +156,9 @@ func runTask(home, dir, alias string, t task, st *store.Store, limit time.Durati
 	if err != nil {
 		return fail(err)
 	}
-	client := llm.NewClient(cfg.LiteLLM.BaseURL, cfg.LiteLLM.APIKey)
+	gateway, _ := cfg.Endpoint("")
+	client := llm.NewEndpointClient(gateway)
+	client.Endpoints = cfg.Endpoint
 	bl := blobs.New(filepath.Join(dir, ".chaski", "blobs"), st)
 	client.Images = bl.DataURL
 	reg := tools.NewRegistry(cfg, st, w, bl)

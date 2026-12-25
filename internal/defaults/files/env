@@ -1,6 +1,7 @@
 # Required. The database address matches docker-compose.yml.
 DATABASE_URL=postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable
-# Any OpenAI-compatible gateway, such as LiteLLM, and the name of a model on it.
+# Optional: any OpenAI-compatible gateway, such as LiteLLM, and the name of a model on it.
+# Without them, add a model on the Settings page.
 LITELLM_BASE_URL=
 LITELLM_MODEL=
 LITELLM_API_KEY=

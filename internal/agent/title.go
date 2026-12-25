@@ -44,6 +44,7 @@ func (a *SessionActor) askForTitle(ctx context.Context, userMsg, assistantMsg st
 		prompt += "\nAssistant: " + store.Truncate(assistantMsg, 300)
 	}
 	resp, err := a.mgr.llm.StreamChat(ctx, llm.ChatRequest{
+		Endpoint: model.Endpoint,
 		Model:    model.Model,
 		Messages: []store.WireMessage{{Role: "user", Content: prompt}},
 	}, nil)

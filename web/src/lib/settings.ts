@@ -5,9 +5,23 @@ export interface ApprovalRule {
   reason: string;
 }
 
+/** A service that serves models. Its key stays on the server. */
+export interface Endpoint {
+  /** Empty for the gateway set in config.yaml. */
+  id: string;
+  name: string;
+  base_url: string;
+  /** ID in the public provider list, if it came from there. */
+  provider: string;
+  key_set: boolean;
+}
+
+/** Context sizes the endpoints report, by endpoint ID and model name. */
+export type Limits = Record<string, Record<string, number>>;
+
 export interface Settings {
   default_alias: string;
-  models: Record<string, { model: string; /** 0 uses the limit the gateway reports. */ context_window: number; text_only: boolean }>;
+  models: Record<string, { /** Empty for the main gateway. */ endpoint: string; model: string; /** 0 uses the limit the endpoint reports. */ context_window: number; text_only: boolean }>;
   /** Aliases to try, in order, when a session's model fails. */
   fallbacks: string[];
   pi_model_alias: string;
@@ -44,14 +58,15 @@ export interface SystemInfo {
 export interface SettingsResponse {
   settings: Settings;
   system: SystemInfo;
-  /** Context sizes the gateway reports, by model name. */
-  context_limits: Record<string, number> | null;
+  endpoints: Endpoint[];
+  context_limits: Limits | null;
   /** Reasoning efforts of models known to accept only some, by alias. */
   effort_levels: Record<string, string[]>;
 }
 
 export interface ModelRow {
   key: number;
+  endpoint: string;
   alias: string;
   model: string;
   contextWindow: string;
@@ -79,7 +94,7 @@ export interface Draft {
 }
 
 export const toDraft = (s: Settings): Draft => ({
-  models: Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b)).map(([alias, m], key) => ({ key, alias, model: m.model, contextWindow: m.context_window ? String(m.context_window) : '', textOnly: m.text_only })),
+  models: Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b)).map(([alias, m], key) => ({ key, endpoint: m.endpoint, alias, model: m.model, contextWindow: m.context_window ? String(m.context_window) : '', textOnly: m.text_only })),
   defaultAlias: s.default_alias,
   fallbacks: s.fallbacks ?? [],
   piAlias: s.pi_model_alias,
@@ -113,7 +128,7 @@ export function toSettings(d: Draft): Settings {
     const alias = r.alias.trim();
     if (!alias) throw new Error('Every model needs an alias');
     if (Object.hasOwn(models, alias)) throw new Error(`The alias “${alias}” is used twice`);
-    models[alias] = { model: r.model.trim(), context_window: r.contextWindow.trim() ? whole(`Context for “${alias}”`, r.contextWindow) : 0, text_only: r.textOnly };
+    models[alias] = { endpoint: r.endpoint, model: r.model.trim(), context_window: r.contextWindow.trim() ? whole(`Context for “${alias}”`, r.contextWindow) : 0, text_only: r.textOnly };
   }
   const share = (label: string, text: string) => {
     const pct = Number(text);

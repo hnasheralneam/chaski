@@ -95,7 +95,7 @@ func (s *Service) MaybeCompact(ctx context.Context, sess *store.Session, about f
 	if err != nil || c.total < c.limit {
 		return false, err
 	}
-	paused := s.isPaused(sess.ID, c.model.Model)
+	paused := s.isPaused(sess.ID, pauseKey(c.model))
 	plan, saved := planPrunes(c.old(), s.cfg.Settings().PruneMinBytes, c.readable())
 	if len(plan) > 0 && (paused || float64(c.total-saved/4) <= float64(c.limit)*pruneTarget) {
 		return true, applyPrunes(ctx, s.store, sess.ID, plan)
@@ -105,7 +105,7 @@ func (s *Service) MaybeCompact(ctx context.Context, sess *store.Session, about f
 	}
 	done, err := s.fold(ctx, c, false, about)
 	if err != nil && ctx.Err() == nil {
-		s.pause(sess.ID, c.model.Model, errors.Is(err, llm.ErrContextOverflow))
+		s.pause(sess.ID, pauseKey(c.model), errors.Is(err, llm.ErrContextOverflow))
 	}
 	return done, err
 }
@@ -307,6 +307,7 @@ func replay(span []store.SurfaceEntry, cut int, all, readable bool) (msgs []stor
 func (s *Service) ask(ctx context.Context, c *conversation, msgs []store.WireMessage) (*llm.ChatResponse, error) {
 	header := c.sess.RequestHeader
 	resp, err := s.llm.StreamChat(ctx, llm.ChatRequest{
+		Endpoint:     c.model.Endpoint,
 		Model:        c.model.Model,
 		Effort:       c.sess.Effort,
 		TextOnly:     c.model.TextOnly,
@@ -324,6 +325,9 @@ func (s *Service) ask(ctx context.Context, c *conversation, msgs []store.WireMes
 	}
 	return resp, nil
 }
+
+// pauseKey tells models apart, also those of the same name at different endpoints.
+func pauseKey(m config.ModelConfig) string { return m.Endpoint + "\n" + m.Model }
 
 func (s *Service) isPaused(id uuid.UUID, model string) bool {
 	s.mu.Lock()

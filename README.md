@@ -35,10 +35,10 @@ curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.s
 chaski --home ./data
 ```
 
-The first start creates `data/` with a prompt, tools, `config.yaml`, and `.env`, and says what is missing. Fill in `data/.env` and start Chaski again:
+The first start creates `data/` with a prompt, tools, `config.yaml`, and `.env`, and says so if the database address is missing. Fill in `data/.env` and start Chaski again:
 
 - `DATABASE_URL`: PostgreSQL address. The default matches `docker-compose.yml`.
-- `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY`: Any OpenAI-compatible gateway, and a model on it. Add more models on the Settings page.
+- `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY`: Optional; any OpenAI-compatible gateway, and a model on it. Without them, add a service such as OpenAI, Anthropic, or OpenRouter and its models on the Settings page. The first model you save becomes the default.
 - `AUTH_TOKEN`: Optional; protects the web UI and API. Set it before you listen on more than this machine, as with `CHASKI_LISTEN_ADDR=0.0.0.0:8085`.
 - `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID`: Optional; the Discord thread bridge.
 - `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY`: Optional; the `web_search` and `web_read` tools.
@@ -49,11 +49,13 @@ Then open **http://localhost:8085**. `install.sh` takes `CHASKI_VERSION` (defaul
 
 ### In a container
 
-Put `LITELLM_BASE_URL`, `LITELLM_MODEL`, and `LITELLM_API_KEY` in an `.env` file next to `docker-compose.yml`, then:
+From this repository:
 
 ```bash
 docker compose --profile app up -d
 ```
+
+Then open **http://localhost:8085** and add a model on the Settings page, or set `LITELLM_BASE_URL`, `LITELLM_MODEL`, and `LITELLM_API_KEY` in an `.env` file next to `docker-compose.yml` first.
 
 ### From source
 

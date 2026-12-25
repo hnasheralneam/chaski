@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -85,8 +89,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-	if missing := cfg.Missing(); len(missing) > 0 {
-		log.Fatalf("Chaski still needs %s. Fill in %s and start it again.", strings.Join(missing, " and "), filepath.Join(homeDir, ".env"))
+	if cfg.Database.DSN == "" {
+		log.Fatalf("Chaski still needs the database address (DATABASE_URL). Fill in %s and start it again.", filepath.Join(homeDir, ".env"))
 	}
 	if err := checkPi(cfg.Pi.Binary); err != nil {
 		log.Fatalf("Chaski needs the Pi coding agent, but %v", err)
@@ -97,7 +101,7 @@ func main() {
 		log.Printf("server log: %v", err)
 	}
 	log.SetOutput(serverLog)
-	for _, name := range []string{".env", "mcp.json"} {
+	for _, name := range []string{".env", "mcp.json", "endpoints.json"} {
 		p := filepath.Join(cfg.Workspace.ConfigDir, name)
 		if mode, warn := config.CheckFilePermissions(p); warn {
 			logs.Info("WARNING: %s is readable by others (mode %04o); run chmod 600 %s", p, mode, p)
@@ -123,10 +127,11 @@ func main() {
 		log.Fatalf("init wiki: %v", err)
 	}
 
-	llmClient := llm.NewClient(cfg.LiteLLM.BaseURL, cfg.LiteLLM.APIKey)
+	gateway, _ := cfg.Endpoint("") // always there, if perhaps without an address
+	llmClient := llm.NewEndpointClient(gateway)
 	bl := blobs.New(filepath.Join(cfg.Workspace.Path, ".chaski", "blobs"), st)
-	llmClient.Images = bl.DataURL
-	watchContextLimits(ctx, cfg, llmClient)
+	llmClient.Images, llmClient.Endpoints = bl.DataURL, cfg.Endpoint
+	watchContextLimits(ctx, cfg)
 	reg := tools.NewRegistry(cfg, st, w, bl)
 	mgr := agent.NewManager(cfg, st, llmClient, reg, w)
 	mgr.SetCompactor(compaction.New(cfg, st, llmClient))
@@ -209,6 +214,9 @@ func main() {
 	if !cfg.IsLoopback() && cfg.Server.AuthToken == "" {
 		logs.Info("WARNING: %s is reachable from other machines and AUTH_TOKEN is empty; anyone who can connect can run commands here", cfg.Server.ListenAddr)
 	}
+	if err := cfg.CheckModel(); err != nil {
+		logs.Info("chat is off for now: %v", err)
+	}
 	logs.Info("chaski listening on %s (workspace=%s)", cfg.Server.ListenAddr, cfg.Workspace.Path)
 	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("http server: %v", err)
@@ -216,26 +224,52 @@ func main() {
 	<-stopped
 }
 
-// watchContextLimits keeps the models' context sizes in step with the gateway. The first read is waited for briefly,
-// so that no session starts with a guessed limit.
-func watchContextLimits(ctx context.Context, cfg *config.Config, client *llm.Client) {
-	read := func(timeout time.Duration) bool {
+// watchContextLimits keeps the models' context sizes in step with the endpoints in use. The first read is waited for
+// briefly, so that no session starts with a guessed limit.
+func watchContextLimits(ctx context.Context, cfg *config.Config) {
+	failing := map[string]bool{} // endpoints whose failure is already in the log
+	read := func(timeout time.Duration) (mainOK bool) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		limits, err := client.ContextLimits(ctx)
-		if err != nil {
-			log.Printf("read model limits: %v", err)
-			return false
+		used := map[string]error{}
+		for _, m := range cfg.Settings().Models {
+			used[m.Endpoint] = nil
 		}
-		cfg.SetContextLimits(limits)
-		return true
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for _, id := range slices.Collect(maps.Keys(used)) {
+			wg.Go(func() {
+				e, err := cfg.Endpoint(id)
+				if err == nil && e.BaseURL == "" {
+					return // reported at the start
+				}
+				var limits map[string]int
+				if err == nil {
+					limits, err = llm.NewEndpointClient(e).ContextLimits(ctx)
+				}
+				if err == nil {
+					cfg.SetContextLimits(id, limits)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				used[id] = err
+			})
+		}
+		wg.Wait()
+		for id, err := range used {
+			if err != nil && !failing[id] {
+				log.Printf("read model limits of %s: %v", cmp.Or(id, "the main gateway"), err)
+			}
+			failing[id] = err != nil
+		}
+		return used[""] == nil
 	}
 	ok := read(10 * time.Second)
 	go func() {
 		for {
 			wait := 15 * time.Minute
 			if !ok {
-				wait = 10 * time.Second
+				wait = 10 * time.Second // the main gateway often starts together with Chaski
 			}
 			select {
 			case <-ctx.Done():

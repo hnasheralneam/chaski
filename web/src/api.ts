@@ -1,5 +1,6 @@
 import type { Picture } from './theme/appearance';
-import type { Settings, SettingsResponse } from './lib/settings';
+import type { DiscoveredModel } from './lib/models';
+import type { Endpoint, Settings, SettingsResponse } from './lib/settings';
 import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
@@ -22,6 +23,18 @@ export interface Folders {
   parent: string;
   folders: string[];
   default: string;
+}
+
+/** A model service from the public list. */
+export interface Provider {
+  id: string;
+  name: string;
+  /** May hold ${NAME} parts to fill in. */
+  base_url: string;
+  doc?: string;
+  /** What the service calls its key. */
+  key_name?: string;
+  popular: boolean;
 }
 
 export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'prompt' | 'cron' | 'model_alias' | 'workspace_path' | 'enabled'>> & { at?: string };
@@ -121,7 +134,12 @@ export const api = {
   putPrompt: (content: string) => req('/api/config/system-prompt', { method: 'PUT', body: JSON.stringify({ content }) }),
   getTools: () => req<RequestHeader>('/api/config/tools'),
   getSettings: () => req<SettingsResponse>('/api/config/settings'),
-  discoverModels: () => req<{ models: { id: string; context_window: number; supports_vision?: boolean }[]; context_limits: Record<string, number> }>('/api/config/models/discover'),
+  discoverModels: (endpoint: string) => req<{ models: DiscoveredModel[] | null }>(`/api/config/models/discover?endpoint=${encodeURIComponent(endpoint)}`),
+  providers: () => req<{ providers: Provider[]; /** Why the public list could not be read. */ problem?: string }>('/api/config/providers'),
+  /** Adds an endpoint, or changes the one named by `id`. The server saves it only if the service answers. */
+  saveEndpoint: (id: string, body: { provider: string; name: string; base_url: string; api_key: string }) =>
+    req<{ id: string; endpoints: Endpoint[]; models: DiscoveredModel[] | null }>(`/api/config/endpoints${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }),
+  removeEndpoint: (id: string) => req<SettingsResponse>(`/api/config/endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   putSettings: (settings: Settings) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(settings) }),
 
   upload: (file: File) =>

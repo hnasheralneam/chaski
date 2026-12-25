@@ -18,8 +18,8 @@ func TestContextLimits(t *testing.T) {
 	}{
 		"the smallest deployment wins": {map[string]string{
 			"/model/info": `{"data":[{"model_name":"q","model_info":{"max_input_tokens":524288}},{"model_name":"q","model_info":{"max_input_tokens":262144,"max_tokens":524288}},{"model_name":"n","model_info":{"max_input_tokens":null,"max_tokens":1048576}},{"model_name":"u","model_info":{}}]}`,
-			"/v1/models":  `{"data":[{"id":"q","max_input_tokens":524288}]}`,
-		}, map[string]int{"q": 262144, "n": 1048576}},
+			"/v1/models":  `{"data":[{"id":"q","max_input_tokens":524288},{"id":"undescribed","context_length":9000}]}`,
+		}, map[string]int{"q": 262144, "n": 1048576, "undescribed": 9000}},
 		"other gateways": {map[string]string{
 			"/v1/models": `{"data":[{"id":"v","max_model_len":32768},{"id":"l","meta":{"n_ctx":8192}},{"id":"x"}]}`,
 		}, map[string]int{"v": 32768, "l": 8192}},

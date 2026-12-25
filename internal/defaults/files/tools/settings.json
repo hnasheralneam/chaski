@@ -10,7 +10,7 @@
         "description": "With update: only the settings to change",
         "properties": {
           "default_alias": { "type": "string", "description": "Model alias for new sessions" },
-          "models": { "type": "object", "description": "Models to add or change by alias, such as {\"fast\": {\"model\": \"name-at-gateway\", \"context_window\": 0, \"text_only\": false}}. Aliases left out stay; null removes one. context_window 0 uses the gateway's limit" },
+          "models": { "type": "object", "description": "Models to add or change by alias, such as {\"fast\": {\"model\": \"name-at-gateway\", \"context_window\": 0, \"text_only\": false}}. Aliases left out stay; null removes one. context_window 0 uses the gateway's limit. endpoint is the ID of an endpoint added on the Settings page, or empty for the main gateway" },
           "fallbacks": { "type": "array", "items": { "type": "string" }, "description": "Aliases to try in order when a session's model fails. Replaces the current list" },
           "pi_model_alias": { "type": "string", "description": "Model alias for pi_agent" },
           "auto_title_mode": { "type": "string", "enum": ["start", "completion", "off"], "description": "When sessions are named" },

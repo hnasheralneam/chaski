@@ -38,7 +38,9 @@ type Settings struct {
 
 // ModelSetting is ModelConfig with the field names the API uses.
 type ModelSetting struct {
-	Model string `json:"model"`
+	// Endpoint is the ID of the endpoint that serves the model; empty is the main gateway.
+	Endpoint string `json:"endpoint"`
+	Model    string `json:"model"`
 	// ContextWindow is 0 when the gateway's own limit applies.
 	ContextWindow int  `json:"context_window"`
 	TextOnly      bool `json:"text_only"`
@@ -97,7 +99,15 @@ func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, n
 	c.sessionsMu.Lock()
 	old = c.settingsLocked()
 	if next, err = change(old); err == nil {
-		err = next.validate()
+		next.adoptModels(old)
+		if len(next.Models) == 0 && len(old.Models) > 0 {
+			err = errors.New("at least one model must stay")
+		} else {
+			err = next.validate()
+		}
+	}
+	if err == nil {
+		err = c.checkEndpointsLocked(old, next)
 	}
 	if err != nil {
 		err = invalidError{err}
@@ -109,6 +119,17 @@ func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, n
 		c.OnSettings()
 	}
 	return old, next, err
+}
+
+// checkEndpointsLocked rejects models put on an endpoint that does not exist. One that lost its endpoint earlier does not
+// get in the way of other changes.
+func (c *Config) checkEndpointsLocked(old, next Settings) error {
+	for alias, m := range next.Models {
+		if _, ok := c.endpoints[m.Endpoint]; !ok && m.Endpoint != "" && old.Models[alias] != m {
+			return fmt.Errorf("model %q names an unknown endpoint %q", alias, m.Endpoint)
+		}
+	}
+	return nil
 }
 
 func (c *Config) applyLocked(old, next Settings) error {
@@ -140,10 +161,29 @@ func (c *Config) applyLocked(old, next Settings) error {
 	return nil
 }
 
+// adoptModels points the default and coding agent models at one that exists when they had none before, so that adding
+// the first model is enough to start.
+func (s *Settings) adoptModels(old Settings) {
+	if len(s.Models) == 0 {
+		return
+	}
+	unset := func(before, now string) bool {
+		_, had := old.Models[before]
+		_, has := s.Models[now]
+		return !had && !has
+	}
+	if unset(old.DefaultAlias, s.DefaultAlias) {
+		s.DefaultAlias = slices.Min(slices.Collect(maps.Keys(s.Models)))
+	}
+	if unset(old.PiModelAlias, s.PiModelAlias) {
+		s.PiModelAlias = s.DefaultAlias
+	}
+}
+
 func (s Settings) validate() error {
 	for alias, m := range s.Models {
 		if !aliasPattern.MatchString(alias) {
-			return fmt.Errorf("model key %q may only use letters, digits, dots, slashes, dashes and underscores", alias)
+			return fmt.Errorf("model alias %q may only use letters, digits, dots, slashes, dashes and underscores", alias)
 		}
 		// Loading config.yaml expands $NAME, so a literal $ would not survive a restart.
 		if strings.TrimSpace(m.Model) == "" || strings.Contains(m.Model, "$") {
@@ -153,7 +193,8 @@ func (s Settings) validate() error {
 			return fmt.Errorf("context window for %q must be at least 1024 tokens", alias)
 		}
 	}
-	if _, ok := s.Models[s.DefaultAlias]; !ok {
+	// Without any model yet, the other settings can still be changed.
+	if _, ok := s.Models[s.DefaultAlias]; !ok && len(s.Models) > 0 {
 		return fmt.Errorf("default model %q is not a configured alias", s.DefaultAlias)
 	}
 	for i, alias := range s.Fallbacks {
@@ -164,7 +205,7 @@ func (s Settings) validate() error {
 			return fmt.Errorf("fallback model %q is listed twice", alias)
 		}
 	}
-	if _, ok := s.Models[s.PiModelAlias]; !ok {
+	if _, ok := s.Models[s.PiModelAlias]; !ok && len(s.Models) > 0 {
 		return fmt.Errorf("coding agent model %q is not a configured alias", s.PiModelAlias)
 	}
 	switch s.AutoTitleMode {

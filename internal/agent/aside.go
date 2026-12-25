@@ -32,6 +32,7 @@ func (m *Manager) Aside(ctx context.Context, sessionID uuid.UUID, question strin
 		return "", err
 	}
 	resp, err := m.llm.StreamChat(ctx, llm.ChatRequest{
+		Endpoint:     model.Endpoint,
 		Model:        model.Model,
 		SystemPrompt: sess.RequestHeader.SystemPrompt,
 		ToolsJSON:    sess.RequestHeader.ToolsJSON,
@@ -56,4 +57,6 @@ func (m *Manager) Aside(ctx context.Context, sessionID uuid.UUID, question strin
 }
 
 // EffortLevels returns the reasoning efforts a model is known to accept, or nil when any may work.
-func (m *Manager) EffortLevels(model string) []string { return m.llm.EffortLevels(model) }
+func (m *Manager) EffortLevels(endpoint, model string) []string {
+	return m.llm.EffortLevels(endpoint, model)
+}

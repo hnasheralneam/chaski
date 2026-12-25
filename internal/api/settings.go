@@ -1,14 +1,10 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"time"
 
 	"chaski/internal/config"
-	"chaski/internal/llm"
 )
 
 // systemInfo describes startup configuration. Secrets are reported only as set or not set.
@@ -27,10 +23,11 @@ type systemInfo struct {
 }
 
 type settingsResponse struct {
-	Settings config.Settings `json:"settings"`
-	System   systemInfo      `json:"system"`
-	// ContextLimits are what the gateway reports, by model name.
-	ContextLimits map[string]int `json:"context_limits"`
+	Settings  config.Settings `json:"settings"`
+	System    systemInfo      `json:"system"`
+	Endpoints []endpointInfo  `json:"endpoints"`
+	// ContextLimits are what the endpoints report, by endpoint ID and model name.
+	ContextLimits map[string]map[string]int `json:"context_limits"`
 	// EffortLevels lists the reasoning efforts of models known to accept only some, by alias.
 	EffortLevels map[string][]string `json:"effort_levels"`
 }
@@ -40,13 +37,14 @@ func (s *Server) settingsResponse() settingsResponse {
 	levels := map[string][]string{}
 	if s.agent != nil {
 		for alias, m := range settings.Models {
-			if l := s.agent.EffortLevels(m.Model); l != nil {
+			if l := s.agent.EffortLevels(m.Endpoint, m.Model); l != nil {
 				levels[alias] = l
 			}
 		}
 	}
 	return settingsResponse{
 		Settings:      settings,
+		Endpoints:     s.endpointList(),
 		ContextLimits: s.cfg.ContextLimits(),
 		EffortLevels:  levels,
 		System: systemInfo{
@@ -94,25 +92,6 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	client := llm.NewClient(s.cfg.LiteLLM.BaseURL, s.cfg.LiteLLM.APIKey)
-	models, err := client.DiscoverModels(ctx)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err)
-		return
-	}
-	limits := make(map[string]int, len(models))
-	for _, m := range models {
-		if m.ContextWindow > 0 {
-			limits[m.ID] = m.ContextWindow
-		}
-	}
-	s.cfg.SetContextLimits(limits)
-	writeJSON(w, http.StatusOK, map[string]any{"models": models, "context_limits": limits})
-}
-
 // handlePutSettings accepts any subset of the settings; omitted fields keep their value.
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	next := s.cfg.Settings()
@@ -127,11 +106,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		next.Models = models
 	}
 	if err := s.cfg.UpdateSettings(next); err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, config.ErrInvalidSettings) {
-			status = http.StatusBadRequest
-		}
-		writeErr(w, status, err)
+		writeSettingsErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settingsResponse())

@@ -25,7 +25,7 @@ func TestPatchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []Settings{next, cfg.Settings(), reloaded.Settings()} {
-		if s.MaxSteps != 7 || len(s.Models) != 2 || s.Models["main"] != (ModelSetting{"big", 32000, true}) || s.Models["code"].Model != "coder" {
+		if s.MaxSteps != 7 || len(s.Models) != 2 || s.Models["main"] != (ModelSetting{"", "big", 32000, true}) || s.Models["code"].Model != "coder" {
 			t.Errorf("settings: %+v", s)
 		}
 		// Nothing of the default rule that was first in the list may leak into the new one.

@@ -106,6 +106,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 
 	for step := 0; step < 5; step++ {
 		resp, err := m.llm.StreamChat(ctx, llm.ChatRequest{
+			Endpoint:     model.Endpoint,
 			Model:        model.Model,
 			SystemPrompt: peerSystemPrompt,
 			ToolsJSON:    peerToolsJSON,
@@ -296,6 +297,7 @@ func (m *Manager) draftSnippet(ctx context.Context, topic string, candidates []s
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	resp, err := m.llm.StreamChat(dctx, llm.ChatRequest{
+		Endpoint:     model.Endpoint,
 		Model:        model.Model,
 		SystemPrompt: "Draft a brief, safe 1-3 sentence answer to the question using ONLY the provided wiki excerpts. Leave out unrelated personal details. If the excerpts do not answer the question, reply with an empty string.",
 		Messages:     []store.WireMessage{{Role: "user", Content: sb.String()}},

@@ -27,7 +27,7 @@ type ApprovalRule struct {
 	Reason  string `yaml:"reason,omitempty" json:"reason"`
 }
 
-const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|mcp\.json\b|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
+const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|(mcp|endpoints)\.json\b|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
 
 // DefaultApprovals apply when config.yaml has no approvals list.
 func DefaultApprovals() []ApprovalRule {

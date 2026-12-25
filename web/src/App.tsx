@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
+import { modelChoices } from './lib/models';
 import type { SettingsResponse } from './lib/settings';
 import { clearDraft } from './lib/drafts';
 import { useColors } from './theme/appearance';
@@ -202,21 +203,8 @@ export function App() {
   const list = (
     <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
   );
-  const { models, modelLabels, modelNames } = useMemo(() => {
-    const rawModels = config?.settings.models ?? {};
-    const modelLabels = Object.fromEntries(Object.entries(rawModels).map(([alias, m]) => [alias, m.model || alias]));
-    const byLabel = new Map<string, string>();
-    const def = config?.settings.default_alias;
-    for (const alias of Object.keys(rawModels).sort()) {
-      const label = modelLabels[alias];
-      if (!byLabel.has(label) || alias === def) byLabel.set(label, alias);
-    }
-    return {
-      models: [...byLabel.values()].sort((a, b) => modelLabels[a].localeCompare(modelLabels[b])),
-      modelLabels,
-      modelNames: Object.values(rawModels).map((m) => m.model),
-    };
-  }, [config]);
+  const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);
+  const modelNames = useMemo(() => Object.values(config?.settings.models ?? {}).map((m) => m.model), [config]);
   const focusSeq = focus && focus.id === sessionId ? focus.seq : undefined;
 
   return (
@@ -243,6 +231,7 @@ export function App() {
               live={live}
               models={models}
               modelLabels={modelLabels}
+              modelHints={modelHints}
               defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
               effortLevels={config?.effort_levels ?? {}}
               showThinking={config?.settings.show_thinking ?? false}

@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 
 	"chaski/internal/compaction"
 	"chaski/internal/config"
@@ -11,8 +13,7 @@ import (
 	"chaski/internal/store"
 )
 
-// fallbackReasons are the failures another model may not share, by the codes of llm.Explain. An unreachable gateway or
-// a refused key would stop every model alike.
+// fallbackReasons are the failures another model may not share, by the codes of llm.Explain.
 var fallbackReasons = map[string]string{
 	"busy":          "is busy",
 	"model_missing": "is not available",
@@ -20,6 +21,8 @@ var fallbackReasons = map[string]string{
 	"rejected":      "did not accept the request",
 	"stalled":       "stopped responding",
 	"dropped":       "lost its connection",
+	"auth":          "refused access",
+	"offline":       "cannot be reached",
 }
 
 // fallBack picks the first remaining model that can hold the conversation, and records the switch. It lasts for the
@@ -30,12 +33,18 @@ func (a *SessionActor) fallBack(failed config.ModelConfig, remaining []config.Mo
 	if !known || len(remaining) == 0 {
 		return next, nil, false
 	}
+	// These stop every model of an endpoint alike, except for 403: a key may just not cover this one model.
+	var api *llm.APIError
+	sharedByEndpoint := code == "offline" || code == "auth" && !(errors.As(cause, &api) && api.Status == http.StatusForbidden)
 	events, err := a.mgr.store.LiveEvents(context.Background(), a.sessionID)
 	if err != nil {
 		return next, nil, false
 	}
 	tokens := compaction.Measure(events, store.BuildSurface(events), 0).TotalTokens
 	for i, m := range remaining {
+		if sharedByEndpoint && m.Endpoint == failed.Endpoint {
+			continue
+		}
 		if tokens > m.ContextWindow/10*9 { // leaves room for the answer
 			continue
 		}

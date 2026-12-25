@@ -44,27 +44,34 @@ func nearestEffort(want string, levels []string) string {
 	return best
 }
 
+// modelKey tells apart models of the same name on different endpoints.
+type modelKey struct{ endpoint, model string }
+
 // EffortLevels returns the efforts a model accepts, or nil while no request has shown that it is picky.
-func (c *Client) EffortLevels(model string) []string {
+func (c *Client) EffortLevels(endpoint, model string) []string {
+	return c.effortLevels(modelKey{endpoint, model})
+}
+
+func (c *Client) effortLevels(key modelKey) []string {
 	c.effortMu.Lock()
 	defer c.effortMu.Unlock()
-	return c.efforts[model]
+	return c.efforts[key]
 }
 
 // fitEffort returns the effort to send for a model.
-func (c *Client) fitEffort(model, effort string) string {
-	levels := c.EffortLevels(model)
+func (c *Client) fitEffort(key modelKey, effort string) string {
+	levels := c.effortLevels(key)
 	if effort == "" || levels == nil {
 		return effort
 	}
 	return nearestEffort(effort, levels)
 }
 
-func (c *Client) learnEfforts(model string, levels []string) {
+func (c *Client) learnEfforts(key modelKey, levels []string) {
 	c.effortMu.Lock()
 	defer c.effortMu.Unlock()
 	if c.efforts == nil {
-		c.efforts = map[string][]string{}
+		c.efforts = map[modelKey][]string{}
 	}
-	c.efforts[model] = levels
+	c.efforts[key] = levels
 }

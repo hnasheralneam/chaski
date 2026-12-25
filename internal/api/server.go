@@ -18,6 +18,7 @@ import (
 	"chaski/internal/notify"
 	"chaski/internal/peer"
 	"chaski/internal/plugins"
+	"chaski/internal/providers"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
 	"chaski/internal/wiki"
@@ -57,13 +58,14 @@ type Server struct {
 	ws        *WSHub
 	webFS     fs.FS
 	backdrops *backdrop.Service
+	providers *providers.List
 }
 
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, blobs: d.Blobs,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
-		backdrops: backdrop.New(),
+		backdrops: backdrop.New(), providers: &providers.List{},
 	}
 	s.startEventFanout(ctx)
 	return s
@@ -151,6 +153,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config/tools", s.handleGetTools)
 	mux.HandleFunc("GET /api/config/models", s.handleGetModels)
 	mux.HandleFunc("GET /api/config/models/discover", s.handleDiscoverModels)
+	mux.HandleFunc("GET /api/config/providers", s.unlessManaged(s.handleProviders))
+	mux.HandleFunc("POST /api/config/endpoints", s.unlessManaged(s.handleSaveEndpoint))
+	mux.HandleFunc("PUT /api/config/endpoints/{id}", s.unlessManaged(s.handleSaveEndpoint))
+	mux.HandleFunc("DELETE /api/config/endpoints/{id}", s.unlessManaged(s.handleRemoveEndpoint))
 	mux.HandleFunc("GET /api/config/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/config/settings", s.handlePutSettings)
 

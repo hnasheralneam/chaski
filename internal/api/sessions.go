@@ -117,7 +117,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"queue":         s.agent.ListQueue(id),
 		"token_stats":   stats,
 		"context_limit": modelCfg.ContextWindow,
-		"effort_levels": s.agent.EffortLevels(modelCfg.Model),
+		"effort_levels": s.agent.EffortLevels(modelCfg.Endpoint, modelCfg.Model),
 		"children":      children,
 		"jobs":          s.agent.Jobs(id),
 		"approvals":     s.agent.Approvals(id),

@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,19 +132,26 @@ func (m *Manager) runPiTask(ctx context.Context, ec tools.ExecContext, cwd strin
 	return strings.TrimSpace(answer + "\n\n" + collectGitSummary(ctx, cwd)), nil
 }
 
-// piCommand builds the Pi process. The "litellm" provider is described to Pi from Chaski's own gateway settings;
-// any other provider uses the user's Pi configuration.
+// piCommand builds the Pi process. The "litellm" provider and added endpoints are described to
+// Pi from Chaski's own settings; any other provider uses the user's Pi configuration.
 func (m *Manager) piCommand(ctx context.Context, cwd string, model config.ModelConfig) (*exec.Cmd, error) {
-	args := []string{"--mode", "rpc", "--no-session", "--provider", m.cfg.Pi.Provider, "--model", model.Model}
+	args := []string{"--mode", "rpc", "--no-session"}
+	provider := m.cfg.Pi.Provider
 	env := os.Environ()
-	if m.cfg.Pi.Provider == "litellm" {
+	if provider == "litellm" || model.Endpoint != "" {
+		endpoint, err := m.cfg.Endpoint(model.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		provider = piProvider(model.Endpoint)
 		dir := filepath.Join(m.cfg.Workspace.Path, ".chaski", "pi")
-		if err := writePiModels(dir, m.cfg.LiteLLM.BaseURL, m.cfg.ResolvedModels()); err != nil {
+		if err := m.writePiModels(dir); err != nil {
 			return nil, fmt.Errorf("configure pi: %w", err)
 		}
 		args = append(args, "--agent-dir", dir)
-		env = append(env, "LITELLM_API_KEY="+m.cfg.LiteLLM.APIKey)
+		env = append(env, "CHASKI_MODEL_KEY="+cmp.Or(endpoint.APIKey, "none")) // Pi wants a key even where none is needed
 	}
+	args = append(args, "--provider", provider, "--model", model.Model)
 	cmd := exec.CommandContext(ctx, m.cfg.Pi.Binary, args...)
 	cmd.Dir = cwd
 	cmd.Env = env
@@ -153,26 +161,44 @@ func (m *Manager) piCommand(ctx context.Context, cwd string, model config.ModelC
 	return cmd, nil
 }
 
-// writePiModels lists the gateway's models for Pi. The key stays in the environment, referenced by name.
-func writePiModels(dir, baseURL string, catalog map[string]config.ModelSetting) error {
+// piProvider names an endpoint for Pi, apart from the services Pi knows by itself.
+func piProvider(endpoint string) string {
+	if endpoint == "" {
+		return "litellm"
+	}
+	return "chaski-" + endpoint
+}
+
+// writePiModels lists every endpoint's models for Pi. The key of the one in use stays in the environment.
+func (m *Manager) writePiModels(dir string) error {
 	type piModel struct {
 		ID            string `json:"id"`
 		ContextWindow int    `json:"contextWindow,omitempty"`
 	}
-	models := []piModel{}
-	seen := map[string]bool{}
-	for _, mc := range catalog {
-		if !seen[mc.Model] {
-			seen[mc.Model] = true
-			models = append(models, piModel{ID: mc.Model, ContextWindow: mc.ContextWindow})
-		}
+	type piService struct {
+		BaseURL string    `json:"baseUrl"`
+		API     string    `json:"api"`
+		APIKey  string    `json:"apiKey"`
+		Models  []piModel `json:"models"`
 	}
-	raw, err := json.MarshalIndent(map[string]any{"providers": map[string]any{"litellm": map[string]any{
-		"baseUrl": strings.TrimRight(baseURL, "/") + "/v1",
-		"api":     "openai-completions",
-		"apiKey":  "$LITELLM_API_KEY",
-		"models":  models,
-	}}}, "", "  ")
+	services := map[string]*piService{}
+	seen := map[[2]string]bool{}
+	for _, mc := range m.cfg.ResolvedModels() {
+		if seen[[2]string{mc.Endpoint, mc.Model}] {
+			continue
+		}
+		seen[[2]string{mc.Endpoint, mc.Model}] = true
+		name := piProvider(mc.Endpoint)
+		if services[name] == nil {
+			e, err := m.cfg.Endpoint(mc.Endpoint)
+			if err != nil {
+				continue // its endpoint is gone
+			}
+			services[name] = &piService{BaseURL: e.BaseURL, API: "openai-completions", APIKey: "$CHASKI_MODEL_KEY"}
+		}
+		services[name].Models = append(services[name].Models, piModel{ID: mc.Model, ContextWindow: mc.ContextWindow})
+	}
+	raw, err := json.MarshalIndent(map[string]any{"providers": services}, "", "  ")
 	if err != nil {
 		return err
 	}

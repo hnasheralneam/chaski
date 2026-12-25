@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"chaski/internal/config"
 	"chaski/internal/store"
@@ -28,6 +29,12 @@ func BuildRequest(req ChatRequest, images ImageLoader) ([]byte, error) {
 				continue
 			}
 			m.ImageURLs = append(m.ImageURLs, url)
+		}
+		if !req.keepExtra {
+			m.ToolCalls = slices.Clone(m.ToolCalls)
+			for i := range m.ToolCalls {
+				m.ToolCalls[i].ExtraContent = nil
+			}
 		}
 		msgs = append(msgs, m)
 	}

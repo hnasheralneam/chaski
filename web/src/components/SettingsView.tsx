@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import { api, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
-import { rebase, toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
+import { rebase, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SystemInfo } from '../lib/settings';
 import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { ApprovalRules } from './ApprovalRules';
@@ -65,7 +65,8 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
-  const [limits, setLimits] = useState<Record<string, number>>({});
+  const [limits, setLimits] = useState<Limits>({});
+  const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -79,6 +80,7 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
     setDraft((draft) => (keepEdits && draft && before ? rebase(draft, before, d) : d));
     setSystem(r.system);
     setLimits(r.context_limits ?? {});
+    setEndpoints(r.endpoints);
   }, []);
 
   // A session or another tab may change the settings while this page is open.
@@ -94,6 +96,15 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const set = (change: Partial<Draft>) => setDraft((d) => d && { ...d, ...change });
+
+  // Model edits not saved yet would otherwise bring back the endpoint's models.
+  const dropEndpoint = (id: string, r: SettingsResponse) => {
+    setDraft((d) => {
+      const edited = d && JSON.stringify(d.models) !== JSON.stringify(savedRef.current?.models);
+      return edited ? { ...d, models: d.models.filter((m) => m.endpoint !== id) } : d;
+    });
+    accept(r, true);
+  };
 
   const save = async () => {
     setSaving(true);
@@ -132,8 +143,14 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
       <Box component="fieldset" disabled={saving} sx={{ minWidth: 0, m: 0, p: 0, border: 0 }}>
         <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>
 
-        <Section title="Models" hint="Add the model names exposed by your gateway, or click Query endpoint to pull their real context limits and vision support. Leave context empty to always use the limit the gateway reports.">
-          <ModelSettings limits={limits} rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onLimits={(next) => setLimits((prev) => ({ ...prev, ...next }))} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })} onFallbacks={(fallbacks) => set({ fallbacks })} />
+        <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>
+          <ModelSettings
+            endpoints={endpoints} limits={limits} managed={system.managed ? { dashboard: system.relay_url } : undefined} onEndpoints={setEndpoints}
+            onLimits={(id, next) => setLimits((prev) => ({ ...prev, [id]: { ...prev[id], ...next } }))}
+            onRemoved={dropEndpoint}
+            rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })}
+            onFallbacks={(fallbacks) => set({ fallbacks })}
+          />
         </Section>
 
         <Section title="Sessions">

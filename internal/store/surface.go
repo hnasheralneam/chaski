@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 
 	"github.com/google/uuid"
 )
@@ -11,6 +12,8 @@ type WireToolCall struct {
 	ID       string           `json:"id"`
 	Type     string           `json:"type"`
 	Function WireToolFunction `json:"function"`
+	// ExtraContent holds Gemini's thought signature, which Google wants back with the call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type WireToolFunction struct {
