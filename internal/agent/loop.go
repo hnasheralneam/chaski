@@ -33,7 +33,7 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 	if sess.Goal != nil {
 		a.turnGoal = sess.Goal.ID
 	}
-	a.repeats.reset()
+	a.repeats.begin(a.taskOf(msg))
 	if msg.resume {
 		if !resumable(events) {
 			return TurnResult{Status: TurnStopped}
@@ -67,6 +67,19 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 		a.generateTitle(sess, msg.Text, result.Answer)
 	}
 	return result
+}
+
+// taskOf names what a turn works on. The rounds of a goal share one task until the user steps in; reports of
+// background work go on with whatever was being done.
+func (a *SessionActor) taskOf(msg QueuedMessage) string {
+	_, gen := a.goalState()
+	switch msg.Source {
+	case SourceGoal:
+		return fmt.Sprintf("goal %s %d", a.turnGoal, gen)
+	case SourceJob, SourceSubagent:
+		return a.repeats.task
+	}
+	return msg.ID
 }
 
 func failed(err error) TurnResult {

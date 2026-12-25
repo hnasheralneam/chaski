@@ -51,26 +51,58 @@ func TestRepeatGuardIgnoresProgress(t *testing.T) {
 			}
 		}
 	}
-	quiet("changing text", func(i int) (string, tools.Result) { return fmt.Sprint(i), tools.Result{} }, nil)
+	quiet("changing text", func(i int) (string, tools.Result) { return strings.Repeat("x", i), tools.Result{} }, nil)
 	quiet("changing image", func(i int) (string, tools.Result) {
 		return "shot", tools.Result{Images: []store.Attachment{{SHA256: fmt.Sprint(i)}}}
 	}, nil)
 	same := func(int) (string, tools.Result) { return "FAIL", tools.Result{} }
+	change := func(i int) tools.Result {
+		return tools.Result{Change: &tools.FileChange{Path: "/f", Before: "start", After: fmt.Sprint("state ", i)}}
+	}
 	edit := func(args string) store.WireToolCall {
 		var e store.WireToolCall
 		e.Function.Name, e.Function.Arguments = "edit", args
 		return e
 	}
 	quiet("edits in between", same, func(g *repeatGuard, i int) {
-		g.note(edit(fmt.Sprint(i)), "ok", tools.Result{Change: &tools.FileChange{}})
+		g.note(edit(fmt.Sprint(i)), "ok", change(i))
+	})
+	quiet("real work in between", same, func(g *repeatGuard, i int) {
+		for k := range 3 {
+			g.note(edit("read"), strings.Repeat("x", i)+strings.Repeat("y", k), tools.Result{})
+		}
 	})
 
 	var g repeatGuard
 	reminded := false
 	for i := range 12 { // the same two edits, back and forth
-		reminded = strings.Contains(g.note(edit(fmt.Sprint(i%2)), "ok", tools.Result{Change: &tools.FileChange{}}), "same call") || reminded
+		reminded = strings.Contains(g.note(edit(fmt.Sprint(i%2)), "ok", change(i%2)), "back and forth") || reminded
 	}
 	if !reminded || !g.looping() {
 		t.Fatal("repeated edits are a loop too")
 	}
+
+	loops := func(name string, most int, step func(g *repeatGuard, i int)) {
+		t.Helper()
+		var g repeatGuard
+		for i := range most {
+			if step(&g, i); g.looping() {
+				return
+			}
+		}
+		t.Fatalf("%s: not noticed in %d steps", name, most)
+	}
+	loops("a cycle of six calls", 36, func(g *repeatGuard, i int) { g.note(edit(fmt.Sprint(i%6)), "FAIL", tools.Result{}) })
+	loops("a clock in the output", 20, func(g *repeatGuard, i int) { g.note(tc, fmt.Sprintf("FAIL in %d ms", 100+i*7), tools.Result{}) })
+	loops("a check between two edits", 24, func(g *repeatGuard, i int) {
+		if i%2 == 0 {
+			g.note(edit(fmt.Sprint(i)), "ok", change(i/2%2))
+		} else {
+			g.note(tc, "FAIL", tools.Result{})
+		}
+	})
+	loops("one flip in each round of a goal", 12, func(g *repeatGuard, i int) {
+		g.begin("goal")
+		g.note(edit(fmt.Sprint(i)), "ok", change(i%2))
+	})
 }
