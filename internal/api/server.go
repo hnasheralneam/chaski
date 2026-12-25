@@ -74,7 +74,6 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
-	mux.HandleFunc("GET /api/internal/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/ws", s.ws.ServeWS)
 
 	mux.HandleFunc("GET /api/sessions", s.handleListSessions)
