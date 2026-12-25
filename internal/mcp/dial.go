@@ -16,7 +16,11 @@ import (
 func dial(ctx context.Context, s Server, dir string) (*sdk.ClientSession, []*sdk.Tool, error) {
 	var transport sdk.Transport
 	if s.URL != "" {
-		transport = &sdk.StreamableClientTransport{Endpoint: os.Expand(s.URL, config.Getenv), HTTPClient: &http.Client{Transport: headerTransport(s.Headers)}}
+		client := &http.Client{Transport: headerTransport{s}}
+		if s.plugin {
+			client.CheckRedirect = sameHost
+		}
+		transport = &sdk.StreamableClientTransport{Endpoint: s.expand(s.URL, config.Getenv), HTTPClient: client}
 	} else {
 		cmd := exec.Command(s.Command, s.Args...)
 		cmd.Dir = dir
@@ -43,12 +47,12 @@ func dial(ctx context.Context, s Server, dir string) (*sdk.ClientSession, []*sdk
 	return session, listed, nil
 }
 
-type headerTransport map[string]string
+type headerTransport struct{ server Server }
 
 func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	for k, v := range h {
-		r.Header.Set(k, os.Expand(v, config.Getenv))
+	for k, v := range h.server.Headers {
+		r.Header.Set(k, h.server.expand(v, config.Getenv))
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }

@@ -38,6 +38,7 @@ func DefaultApprovals() []ApprovalRule {
 		{ActionAsk, "execute", `(^|[\s;&|(])(kill|pkill|killall|shutdown|reboot|systemctl\s+(stop|restart|disable|mask))\b`, "Stops programs or services"},
 		{ActionAsk, "execute", `\b(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z|fi)?sh\b|\b(npm|cargo|gem|twine|docker)\s+(publish|push|upload)\b|\bgh\s+(pr|release|repo|issue)\s+(create|merge|delete|edit|close)\b`, "Publishes something or runs a downloaded script"},
 		{ActionAsk, "execute", secretFiles, "Touches secrets"},
+		{ActionAsk, "execute", `\bplugins/+state\.json\b`, "Touches what plugins may reach"},
 		{ActionAsk, "read", secretFiles, "Reads secrets"},
 		{ActionAsk, "write", secretFiles, "Changes secrets"},
 		{ActionAsk, "edit", secretFiles, "Changes secrets"},
@@ -126,6 +127,10 @@ func (c *Config) builtinApproval(spec ToolSpec, args json.RawMessage, subject st
 			if filepath.Dir(filepath.Clean(subject)) == c.Workspace.ConfigDir || strings.HasPrefix(subject, "..") {
 				return ActionAsk, "Changes Chaski's own configuration"
 			}
+		}
+		// The user's approvals of what plugins may reach are kept there.
+		if clean := filepath.Clean(subject); clean == filepath.Join(c.Workspace.ConfigDir, "plugins", "state.json") || strings.HasPrefix(clean, "..") && strings.HasSuffix(clean, "plugins/state.json") {
+			return ActionAsk, "Changes which plugins are on and what they may reach"
 		}
 	}
 	if spec.Name == SettingsTool && spec.Handler == "builtin" {

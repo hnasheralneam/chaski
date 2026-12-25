@@ -21,15 +21,17 @@ func (s *Server) handlePluginList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": list})
 }
 
-func (s *Server) handlePluginSetEnabled(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePluginUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
+		// Approve replaces what the plugin may reach. It names the addresses the user was shown.
+		Approve *plugins.Grant `json:"approve"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
-		writeErr(w, http.StatusBadRequest, errors.New(`expected {"enabled": true} or {"enabled": false}`))
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil && body.Approve == nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`expected {"enabled": true}, {"enabled": false}, or {"approve": {"mcp": "...", "network": ["..."]}}`))
 		return
 	}
-	if err := s.plugins.SetEnabled(r.PathValue("id"), *body.Enabled); err != nil {
+	if err := s.plugins.Update(r.PathValue("id"), body.Enabled, body.Approve); err != nil {
 		writePluginErr(w, err)
 		return
 	}
@@ -42,6 +44,8 @@ func writePluginErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, err)
 	case errors.Is(err, plugins.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, plugins.ErrNotRequested):
+		writeErr(w, http.StatusConflict, err)
 	default:
 		writeErr(w, http.StatusInternalServerError, err)
 	}
@@ -90,12 +94,12 @@ func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	name, html, err := s.plugins.UIHTML(id)
+	name, html, network, err := s.plugins.UIHTML(id)
 	if err != nil {
 		writePluginErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": name, "html": html})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": name, "html": html, "network": network})
 }
 
 // handlePluginCall runs an action for the plugin's page. Approval rules are about the model, so they do not apply.

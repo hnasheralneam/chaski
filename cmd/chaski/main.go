@@ -142,7 +142,10 @@ func main() {
 	if err != nil {
 		log.Printf("plugins: %v", err)
 	}
-	pluginMgr.OnChange = func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
+	pluginMgr.NoNetwork = cfg.Server.Managed // pages get no way around the relay
+	pluginMgr.MCPState = mcpServers.PluginState
+	pluginsUpdated := func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
+	mcpServers.PluginServers, mcpServers.OnPluginState = pluginMgr.MCPServers, pluginsUpdated
 	reg.MCP, reg.ResolveMCP, reg.PluginEnv = mcpServers.Call, mcpServers.Resolve, pluginMgr.EnvFor
 	cfg.ExtraTools = func() []config.ToolSpec {
 		return append(pluginMgr.Tools(), mcpServers.Tools()...)
@@ -155,6 +158,11 @@ func main() {
 	if err := mcpServers.Start(); err != nil {
 		log.Fatalf("mcp servers: %v", err)
 	}
+	pluginMgr.OnChange = func() {
+		mcpServers.SyncPlugins()
+		pluginsUpdated()
+	}
+	mcpServers.SyncPlugins() // after Start, so that the servers of mcp.json have their names first
 	push, err := notify.New(ctx, st)
 	if err != nil {
 		log.Fatalf("init notifications: %v", err)

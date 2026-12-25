@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,8 +56,15 @@ type Manager struct {
 
 	fileMu sync.Mutex // held while mcp.json is changed
 
-	mu    sync.Mutex
-	conns map[string]*conn
+	mu     sync.Mutex
+	conns  map[string]*conn
+	wanted map[string]Server // what the plugins ask for, by plugin ID
+
+	// PluginServers returns the servers of the plugins that are on and approved, by plugin ID.
+	PluginServers func() map[string]Server
+	// OnPluginState is called when the connection to a plugin's server changes.
+	OnPluginState func()
+	syncMu        sync.Mutex
 }
 
 // New prepares the servers listed at path. Local servers start in dir.
@@ -92,9 +99,24 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 	done := make(chan struct{})
 	m.mu.Lock()
 	old := m.conns[name]
+	if s.plugin {
+		// The plugin may have been turned off, or its name taken by a server of the user's, since the caller looked.
+		if want, ok := m.wanted[name]; !ok || !reflect.DeepEqual(want, s) || old != nil && !old.server.plugin {
+			m.mu.Unlock()
+			cancel()
+			close(done)
+			return done
+		}
+		if old != nil && old.state == "failed" {
+			c.state, c.err = old.state, old.err // until this try succeeds
+		}
+	}
 	m.conns[name] = c
 	m.mu.Unlock()
 	old.close()
+	if s.plugin && c.state != "failed" {
+		defer m.pluginChanged()
+	}
 	if s.Disabled {
 		close(done)
 		return done
@@ -111,11 +133,15 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 		if err == nil {
 			specs, remote = toolSpecs(name, listed)
 		}
+		news := s.plugin
 		var problem error
 		// Runs once the lock is free: the log asks for Secrets, which takes it.
 		defer func() {
 			if problem != nil {
 				log.Printf("mcp server %q: %v", name, problem)
+			}
+			if news {
+				m.pluginChanged()
 			}
 		}()
 		m.mu.Lock()
@@ -124,19 +150,38 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 			if ctx.Err() != nil {
 				err = fmt.Errorf("no answer within %s: %w", connectTimeout, err)
 			}
+			known := c.err != nil && c.err.Error() == err.Error()
 			c.state, c.err = "failed", err
 			cancel()
-			problem = err
+			if m.conns[name] != c {
+				return
+			}
+			news = news && !known
+			if !known {
+				problem = err
+			}
+			if s.plugin {
+				m.retry(name, c)
+			}
 			return
 		}
 		if m.conns[name] != c {
 			go func() { _ = session.Close() }()
 			return
 		}
-		c.session, c.state = session, "ready"
+		c.session, c.state, c.err = session, "ready", nil
 		c.specs, c.remote = specs, remote
+		for i := range c.specs {
+			c.specs[i].PluginID = c.pluginID(name)
+		}
 	}()
 	return done
+}
+
+func (m *Manager) pluginChanged() {
+	if m.OnPluginState != nil {
+		m.OnPluginState()
+	}
 }
 
 func (c *conn) close() {
@@ -197,7 +242,7 @@ func (m *Manager) Call(ctx context.Context, tool string, args json.RawMessage) (
 	defer cancel()
 	params := &sdk.CallToolParams{Name: remote, Arguments: args}
 	res, err := c.session.CallTool(ctx, params)
-	if errors.Is(err, sdk.ErrConnectionClosed) {
+	if errors.Is(err, sdk.ErrConnectionClosed) || errors.Is(err, sdk.ErrSessionMissing) {
 		<-m.connect(name, c.server)
 		if _, c, remote = m.find(tool); c == nil {
 			return tools.Output{}, fmt.Errorf("MCP server %s stopped and could not be started again", name)
@@ -240,12 +285,15 @@ func (m *Manager) output(ctx context.Context, res *sdk.CallToolResult) (tools.Ou
 	return out, nil
 }
 
-// List describes every configured server, with secrets hidden.
+// List describes every server of mcp.json, with secrets hidden. Those of plugins are shown with their plugin.
 func (m *Manager) List() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []Status{}
 	for name, c := range m.conns {
+		if c.server.plugin {
+			continue
+		}
 		st := Status{Name: name, Server: c.server, State: c.state, Tools: c.toolNames()}
 		st.Server.Env, st.Server.Headers = masked(c.server.Env), masked(c.server.Headers)
 		if c.err != nil {
@@ -292,9 +340,14 @@ func (m *Manager) Remove(name string) error {
 	}
 	m.mu.Lock()
 	old := m.conns[name]
+	if old != nil && old.server.plugin {
+		m.mu.Unlock()
+		return nil
+	}
 	delete(m.conns, name)
 	m.mu.Unlock()
 	old.close()
+	m.SyncPlugins() // one may have waited for the name
 	return nil
 }
 
@@ -309,8 +362,8 @@ func (m *Manager) Secrets() []string {
 			out = append(out, s)
 		}
 	}
-	expandAndCollect := func(raw string) string {
-		return os.Expand(raw, func(name string) string {
+	expandAndCollect := func(s Server, raw string) string {
+		return s.expand(raw, func(name string) string {
 			v := config.Getenv(name)
 			if config.IsSecretName(name) {
 				add(v)
@@ -319,15 +372,15 @@ func (m *Manager) Secrets() []string {
 		})
 	}
 	for _, c := range m.conns {
-		_ = expandAndCollect(c.server.URL)
+		_ = expandAndCollect(c.server, c.server.URL)
 		for k, v := range c.server.Env {
-			expanded := expandAndCollect(v)
+			expanded := expandAndCollect(c.server, v)
 			if config.IsSecretName(k) {
 				add(expanded)
 			}
 		}
 		for k, v := range c.server.Headers {
-			expanded := expandAndCollect(v)
+			expanded := expandAndCollect(c.server, v)
 			if config.IsSecretName(k) || strings.Contains(strings.ToLower(k), "cookie") {
 				add(expanded)
 				if _, tok, ok := strings.Cut(strings.TrimSpace(expanded), " "); ok {
@@ -342,7 +395,7 @@ func (m *Manager) Secrets() []string {
 // hideServerEnv takes secret-like ${VAR} references used by an MCP server out of the shared process environment.
 func hideServerEnv(s Server) {
 	hide := func(raw string) {
-		_ = os.Expand(raw, func(name string) string {
+		_ = s.expand(raw, func(name string) string {
 			if config.IsSecretName(name) {
 				if v := config.Getenv(name); v != "" && !filepath.IsAbs(v) {
 					config.HideEnv(name)

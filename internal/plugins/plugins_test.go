@@ -108,7 +108,7 @@ func TestPluginLifecycleAndExecution(t *testing.T) {
 		t.Fatalf("unexpected context line: %q", ctxLine)
 	}
 	// UI HTML loads.
-	name, html, err := mgr.UIHTML("deck")
+	name, html, _, err := mgr.UIHTML("deck")
 	if err != nil || name != "Nextcloud Deck" || html != "<h1>Deck</h1>" {
 		t.Fatalf("unexpected UI: name=%q html=%q err=%v", name, html, err)
 	}
@@ -136,7 +136,7 @@ func TestPluginLifecycleAndExecution(t *testing.T) {
 	if mgr.ContextLine() != "" {
 		t.Fatalf("expected empty context when disabled")
 	}
-	if _, _, err := mgr.UIHTML("deck"); err == nil {
+	if _, _, _, err := mgr.UIHTML("deck"); err == nil {
 		t.Fatalf("expected UIHTML error when disabled")
 	}
 	// Reload in a fresh Manager sees persisted disabled state.
@@ -162,7 +162,7 @@ func TestPluginUIPathTraversalBlocked(t *testing.T) {
 	if len(list) != 1 || list[0].Error == "" || list[0].Enabled {
 		t.Fatalf("expected path traversal error, got %+v", list)
 	}
-	if _, _, err := mgr.UIHTML("bad"); err == nil {
+	if _, _, _, err := mgr.UIHTML("bad"); err == nil {
 		t.Fatalf("expected UIHTML to fail for traversal path")
 	}
 }

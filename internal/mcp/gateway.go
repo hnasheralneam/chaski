@@ -52,6 +52,14 @@ func (c *conn) spec(tool string) (config.ToolSpec, bool) {
 	return c.specs[i], true
 }
 
+// pluginID ties a plugin's server to the plugin, so that its rules apply and its calls end when it is turned off.
+func (c *conn) pluginID(name string) string {
+	if c.server.plugin {
+		return name
+	}
+	return ""
+}
+
 // Tools returns one gateway tool for every connected server that has tools.
 func (m *Manager) Tools() []config.ToolSpec {
 	m.mu.Lock()
@@ -62,7 +70,8 @@ func (m *Manager) Tools() []config.ToolSpec {
 			continue
 		}
 		out = append(out, config.ToolSpec{
-			Name: toolPrefix + name, Handler: "mcp", Parameters: gatewayParams,
+			PluginID: c.pluginID(name),
+			Name:     toolPrefix + name, Handler: "mcp", Parameters: gatewayParams,
 			Description: fmt.Sprintf("Tools of the MCP server %q. Before using one for the first time, pass its name in describe to get its parameters. "+
 				"Then run it with tool and arguments. Without arguments, this lists what each tool does. Tools: %s", name, strings.Join(c.toolNames(), ", ")),
 		})

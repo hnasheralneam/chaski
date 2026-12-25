@@ -230,6 +230,25 @@ export interface McpStatus {
   tools: string[];
 }
 
+/** The addresses a user approved, or approves. */
+export interface PluginGrant {
+  mcp?: string;
+  network?: string[] | null;
+}
+
+export interface PluginAccess {
+  mcp?: string;
+  /** Variables whose values go to the MCP server. */
+  sends: string[];
+  /** Addresses the plugin's page connects to. */
+  network: string[];
+  approved: PluginGrant;
+  pending: boolean;
+  problem?: string;
+  mcp_state?: McpStatus['state'];
+  mcp_problem?: string;
+}
+
 export interface PluginSummary {
   id: string;
   name: string;
@@ -245,6 +264,8 @@ export interface PluginSummary {
   missing_env: string[];
   /** The plugin works, but not all of it. */
   warning?: string;
+  /** What it asks to reach; missing when it asks for nothing. */
+  access?: PluginAccess;
   error?: string;
 }
 
@@ -273,6 +294,8 @@ export interface PluginUI {
   id: string;
   name: string;
   html: string;
+  /** Approved addresses its page may connect to. */
+  network: string[];
 }
 
 export interface PluginCallResult {

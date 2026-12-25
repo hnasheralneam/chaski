@@ -5,36 +5,56 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
-type stateFile struct {
-	Disabled []string `json:"disabled"`
+// state is what the user decided about the plugins, by plugin ID.
+type state struct {
+	disabled map[string]bool
+	approved map[string]Grant
 }
 
-func loadState(path string) (map[string]bool, error) {
-	out := map[string]bool{}
+func (s state) clone() state {
+	out := state{disabled: maps.Clone(s.disabled), approved: maps.Clone(s.approved)}
+	if out.disabled == nil {
+		out.disabled = map[string]bool{}
+	}
+	if out.approved == nil {
+		out.approved = map[string]Grant{}
+	}
+	return out
+}
+
+type stateFile struct {
+	Disabled []string         `json:"disabled"`
+	Approved map[string]Grant `json:"approved,omitempty"`
+}
+
+func loadState(path string) (state, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
+		return state{}.clone(), nil
 	}
 	if err != nil {
-		return nil, err
+		return state{}, err
 	}
 	var sf stateFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
 		// Guessing would turn on plugins the user turned off.
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return state{}, fmt.Errorf("parse %s: %w", path, err)
 	}
+	out := state{approved: sf.Approved}.clone()
 	for _, id := range sf.Disabled {
-		out[id] = true
+		out.disabled[id] = true
 	}
 	return out, nil
 }
 
-func saveState(path string, disabled []string) error {
-	raw, err := json.MarshalIndent(stateFile{Disabled: disabled}, "", "  ")
+func saveState(path string, s state) error {
+	raw, err := json.MarshalIndent(stateFile{Disabled: append([]string{}, slices.Sorted(maps.Keys(s.disabled))...), Approved: s.approved}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -12,6 +13,35 @@ import (
 	"chaski/internal/config"
 	"chaski/internal/plugins"
 )
+
+// printAccess shows what a plugin asks to reach. Approving it is left to the web page.
+func printAccess(mgr *plugins.Manager, id string) {
+	list, err := mgr.List()
+	if err != nil {
+		return
+	}
+	for _, p := range list {
+		a := p.Access
+		if p.ID != id || a == nil || !a.Pending && a.Problem == "" {
+			continue
+		}
+		fmt.Println("  It asks for access that is off until you approve it on the Tools page:")
+		if a.MCP != "" && a.MCP != a.Approved.MCP {
+			fmt.Printf("  - Tools from the MCP server %s\n", a.MCP)
+			if len(a.Sends) > 0 {
+				fmt.Printf("    Your %s is sent there.\n", strings.Join(a.Sends, ", "))
+			}
+		}
+		for _, n := range a.Network {
+			if !slices.Contains(a.Approved.Network, n) {
+				fmt.Printf("  - Its page connects to %s, and can send anything it can read there\n", n)
+			}
+		}
+		if a.Problem != "" {
+			fmt.Printf("  %s\n", a.Problem)
+		}
+	}
+}
 
 func runPluginCmd(args []string) int {
 	usage := func() {
@@ -88,6 +118,7 @@ Official plugins are fetched from plugins/ in hnasheralneam/chaski (override wit
 				return 1
 			}
 			fmt.Printf("Installed %s into %s/plugins/%s\n", id, homeDir, id)
+			printAccess(mgr, id)
 		}
 		return 0
 

@@ -43,6 +43,9 @@ func (p *loaded) load(dotEnv map[string]string) error {
 	// Before anything else can fail, so that a broken plugin's secrets are still kept private.
 	p.loadEnv(dotEnv)
 
+	if p.access, err = resolveAccess(p.manifest, p.env); err != nil {
+		return err
+	}
 	if p.uiPath, err = resolveUI(p.dir, p.manifest.UI); err != nil {
 		return err
 	}

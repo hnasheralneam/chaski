@@ -21,6 +21,16 @@ type Server struct {
 	URL      string            `json:"url,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
 	Disabled bool              `json:"disabled,omitempty"`
+
+	plugin bool // asked for by a plugin, with final values
+}
+
+// expand fills in ${NAME} with get. A plugin's values are left alone, or they could name variables it did not declare.
+func (s Server) expand(raw string, get func(string) string) string {
+	if s.plugin {
+		return raw
+	}
+	return os.Expand(raw, get)
 }
 
 type file struct {

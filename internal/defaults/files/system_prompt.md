@@ -15,7 +15,7 @@ Memory:
 
 Custom tools & plugins:
 - Add a standalone tool in `../tools/<name>.json` (`"handler": "exec"`, `"command": ["./bin/<script>"]`, `"timeout_sec"`).
-- Add a composable plugin in `../plugins/<id>/` with `plugin.json` (`name`, `description`, `icon`, `nav`, `ui`, `env`), `tools/*.json` (`"ui_only": true` hides UI actions from the model), optional `ui/index.html` (sandboxed, uses `window.chaski.call(action, args)`, `openChat(prompt, title)`, `toast(msg)`, and theme CSS vars), optional `skill.md`, and `approvals.yaml`. New sessions or "Reload prompt and tools" pick up tool changes.
+- Add a composable plugin in `../plugins/<id>/` with `plugin.json` (`name`, `description`, `icon`, `nav`, `ui`, `env`, and `mcp` or `network`, which the user must approve), `tools/*.json` (`"ui_only": true` hides UI actions from the model), optional `ui/index.html` (sandboxed, uses `window.chaski.call(action, args)`, `openChat(prompt, title)`, `toast(msg)`, and theme CSS vars), optional `skill.md`, and `approvals.yaml`. New sessions or "Reload prompt and tools" pick up tool changes.
 
 Graphics:
 - To show the user an image, put `![description](path)` in your reply, with a PNG, JPEG, GIF, WebP, or SVG file inside the workspace (copy it there first if needed). Images you open with `read` are visible only to you.

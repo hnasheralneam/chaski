@@ -36,6 +36,7 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
   const [title, setTitle] = useState('');
   const [problem, setProblem] = useState('');
   const off = plugin?.enabled === false;
+  const reach = plugin?.access?.approved.network?.join(' ') ?? '';
 
   const load = useCallback(async () => {
     const turn = ++loadRef.current;
@@ -46,7 +47,7 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
       if (turn !== loadRef.current) return;
       const id = newFrameId();
       setTitle(ui.name);
-      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors) });
+      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network) });
     } catch (e) {
       if (turn !== loadRef.current) return;
       if (e instanceof UnauthorizedError) onError(e);
@@ -54,11 +55,12 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
     }
   }, [pluginId, onError]);
 
-  // Turning the plugin off or on elsewhere closes or opens its page.
+  // Turning the plugin off or on elsewhere closes or opens its page. A policy cannot change while a page is open, so
+  // other approved addresses load it again.
   useEffect(() => {
     void load();
     return () => { loadRef.current++; };
-  }, [load, off]);
+  }, [load, off, reach]);
 
   const sendTheme = useCallback(() => {
     if (frame) frameRef.current?.contentWindow?.postMessage({ type: 'chaski-plugin-theme', frameId: frame.id, scheme, vars: themeVars(colors) }, '*');
@@ -114,6 +116,11 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
         {missing.length > 0 && (
           <Tooltip title={`Set ${missing.join(', ')} in .env`}>
             <Chip size="small" color="warning" variant="outlined" label={`Missing env: ${missing.join(', ')}`} sx={{ maxWidth: '55%' }} />
+          </Tooltip>
+        )}
+        {plugin?.access?.pending && (
+          <Tooltip title="Some of this plugin stays off until you approve it on the Tools page">
+            <Chip component="a" href="#/tools" clickable size="small" color="warning" variant="outlined" label="Needs approval" />
           </Tooltip>
         )}
         <Tooltip title="Reload plugin">

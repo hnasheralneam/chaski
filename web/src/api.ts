@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -181,8 +181,9 @@ export const api = {
     req<{ plugins: PluginSummary[] }>('/api/plugins/install', { method: 'POST', body: JSON.stringify({ id }) }),
   removePlugin: (id: string) =>
     req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  setPluginEnabled: (id: string, enabled: boolean) =>
-    req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  /** Turns a plugin on or off, or replaces what it may reach. The server refuses addresses it does not ask for now. */
+  updatePlugin: (id: string, change: { enabled?: boolean; approve?: PluginGrant }) =>
+    req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(change) }),
   pluginUI: (id: string) => req<PluginUI>(`/api/plugins/${encodeURIComponent(id)}/ui`),
   callPlugin: (id: string, action: string, args: unknown = {}) =>
     req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),

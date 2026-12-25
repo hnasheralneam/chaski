@@ -487,7 +487,7 @@ func (m *Manager) swapInstalled(id, stageDir string) (changed bool, err error) {
 	return m.reload()
 }
 
-// Uninstall removes an installed plugin directory and clears its disabled entry from state.json.
+// Uninstall removes an installed plugin directory and forgets what state.json says about it, approvals included.
 func (m *Manager) Uninstall(id string) error {
 	if !idPattern.MatchString(id) {
 		return fmt.Errorf("%w: %q", ErrInvalidID, id)
@@ -514,10 +514,14 @@ func (m *Manager) uninstall(id string) (changed bool, err error) {
 	if err := os.RemoveAll(dst); err != nil {
 		return false, fmt.Errorf("remove plugin %q: %w", id, err)
 	}
-	disabled, err := loadState(m.statePath())
-	if err == nil && disabled[id] {
-		delete(disabled, id)
-		_ = saveState(m.statePath(), slices.Sorted(maps.Keys(disabled)))
+	if state, err := loadState(m.statePath()); err == nil {
+		if _, approved := state.approved[id]; approved || state.disabled[id] {
+			delete(state.disabled, id)
+			delete(state.approved, id)
+			if err := saveState(m.statePath(), state); err != nil {
+				return false, err
+			}
+		}
 	}
 	return m.reload()
 }

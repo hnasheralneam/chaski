@@ -24,6 +24,7 @@ type Summary struct {
 	Env         []string `json:"env"`
 	MissingEnv  []string `json:"missing_env"`
 	Warning     string   `json:"warning,omitempty"`
+	Access      *Access  `json:"access,omitempty"` // nil when it asks for nothing
 	Error       string   `json:"error,omitempty"`
 }
 
@@ -39,8 +40,14 @@ func (m *Manager) List() ([]Summary, error) {
 		}
 	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.summariesLocked(taken), nil
+	list := m.summariesLocked(taken)
+	m.mu.RUnlock()
+	for _, s := range list {
+		if s.Access != nil && s.Enabled && s.Access.Approved.MCP != "" && m.MCPState != nil {
+			s.Access.MCPState, s.Access.MCPProblem = m.MCPState(s.ID)
+		}
+	}
+	return list, nil
 }
 
 // summariesLocked describes every plugin. taken maps the tool names in use to who has them.
@@ -62,6 +69,7 @@ func (m *Manager) summariesLocked(taken map[string]string) []Summary {
 			Env:         append([]string{}, p.manifest.Env...),
 			MissingEnv:  append([]string{}, p.missingEnv...),
 			Error:       p.err,
+			Access:      m.accessLocked(p),
 		}
 		var hidden []string
 		for _, t := range p.tools {

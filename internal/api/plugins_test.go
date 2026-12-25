@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"chaski/internal/config"
@@ -233,4 +234,43 @@ func TestPluginCatalogAndInstallEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil || len(listResp.Plugins) != 0 {
 		t.Fatalf("expected empty plugin list after uninstall: %s", rec.Body)
 	}
+}
+
+func TestPluginAccessIsApprovedThroughTheAPI(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "plugins", "desk")
+	if err := os.MkdirAll(filepath.Join(dir, "ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range map[string]string{
+		"plugin.json":   `{"mcp":{"url":"http://127.0.0.1:1/mcp","headers":{"Authorization":"Bearer literal-secret"}},"network":["ws://127.0.0.1:6080"]}`,
+		"ui/index.html": "x",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pm, err := plugins.New(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{cfg: &config.Config{Workspace: config.WorkspaceConfig{Path: home, ConfigDir: home}}, plugins: pm, ws: NewWSHub()}).Handler()
+	call := func(method, url, body string, status int, want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "http://localhost"+url, strings.NewReader(body)))
+		if rec.Code != status || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s %s %s: %d %s", method, url, body, rec.Code, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), "literal-secret") {
+			t.Fatalf("a header leaks: %s", rec.Body)
+		}
+	}
+	call("GET", "/api/plugins", "", 200, `"pending":true`)
+	call("GET", "/api/plugins/desk/ui", "", 200, `"network":[]`)
+	call("PUT", "/api/plugins/desk", `{"enabled":true}`, 200, `"pending":true`)
+	call("PUT", "/api/plugins/desk", `{}`, 400, "")
+	call("PUT", "/api/plugins/desk", `{"approve":{"network":["ws://127.0.0.1:6081"]}}`, 409, "look at its request again")
+	call("PUT", "/api/plugins/desk", `{"approve":{"mcp":"http://127.0.0.1:1/mcp","network":["ws://127.0.0.1:6080"]}}`, 200, `"pending":false`)
+	call("GET", "/api/plugins/desk/ui", "", 200, `"network":["ws://127.0.0.1:6080"]`)
 }

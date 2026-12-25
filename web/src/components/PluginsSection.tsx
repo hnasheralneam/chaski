@@ -23,6 +23,7 @@ import { api } from '../api';
 import { pluginIcon } from '../lib/pluginIcons';
 import { mono, segmented } from '../theme/m3';
 import type { PluginCatalog, PluginCatalogEntry, PluginSummary } from '../types';
+import { PluginAccessDialog } from './PluginAccessDialog';
 import { sectionProps } from './SectionedPage';
 
 interface Props {
@@ -38,7 +39,7 @@ function CatalogDialog({
   onClose,
 }: {
   installedIds: Set<string>;
-  onInstalled: (plugins: PluginSummary[]) => void;
+  onInstalled: (plugins: PluginSummary[], id: string) => void;
   onClose: () => void;
 }) {
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
@@ -67,7 +68,7 @@ function CatalogDialog({
     setError('');
     try {
       const res = await api.installPlugin(entry.id);
-      onInstalled(res.plugins);
+      onInstalled(res.plugins, entry.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : `Could not install ${entry.name}`);
     } finally {
@@ -167,10 +168,19 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [removing, setRemoving] = useState<PluginSummary | null>(null);
   const [busyRemove, setBusyRemove] = useState(false);
+  const [asking, setAsking] = useState('');
+  const asked = plugins.find((p) => p.id === asking);
+
+  /** Shows what a plugin asks for, if it waits for an answer. */
+  const askAbout = (list: PluginSummary[], id: string) => {
+    if (list.some((p) => p.id === id && p.enabled && p.access?.pending)) setAsking(id);
+  };
 
   const toggle = async (p: PluginSummary) => {
     try {
-      onUpdated((await api.setPluginEnabled(p.id, !p.enabled)).plugins);
+      const list = (await api.updatePlugin(p.id, { enabled: !p.enabled })).plugins;
+      onUpdated(list);
+      askAbout(list, p.id);
     } catch (e) {
       onError(e);
     }
@@ -228,9 +238,9 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
             const Icon = pluginIcon(p.icon);
             const toolCount = p.tools.length + p.actions.length;
             return (
-              <Stack key={p.id} direction="row" alignItems="center" spacing={1.5} sx={{ px: 2, py: 1.5 }}>
+              <Stack key={p.id} direction="row" alignItems="center" spacing={1.5} sx={{ flexWrap: { xs: 'wrap', sm: 'nowrap' }, justifyContent: 'flex-end', px: 2, py: 1.5 }}>
                 <Icon sx={{ fontSize: 20, color: p.enabled ? 'primary.main' : 'text.secondary', flexShrink: 0 }} />
-                <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Box sx={{ flex: { xs: '1 1 calc(100% - 48px)', sm: 1 }, minWidth: 0 }}>
                   <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
                     <Typography variant="body2" fontWeight={600}>{p.name}</Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ fontFamily: mono }}>{p.id}</Typography>
@@ -240,11 +250,14 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
                     {p.missing_env.length > 0 && (
                       <Chip size="small" color="warning" variant="outlined" label={`missing ${p.missing_env.join(', ')}`} />
                     )}
+                    {p.access?.pending && <Chip size="small" color="warning" label="Needs approval" onClick={() => setAsking(p.id)} />}
                   </Stack>
                   {p.description && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.description}</Typography>}
                   {p.warning && <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.warning}</Typography>}
                   {p.error && <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.error}</Typography>}
+                  {p.enabled && p.access?.mcp_state && <Typography variant="caption" color={p.access.mcp_state === 'failed' ? 'error' : 'text.secondary'} sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.access.mcp_state === 'ready' ? 'MCP server connected' : p.access.mcp_state === 'failed' ? `MCP server: ${p.access.mcp_problem ?? 'failed'}` : 'Connecting to its MCP server…'}</Typography>}
                 </Box>
+                {p.access && !p.error && <Button size="small" onClick={() => setAsking(p.id)}>Access</Button>}
                 {p.has_ui && p.enabled && (
                   <Button size="small" endIcon={<OpenIcon sx={{ fontSize: 14 }} />} onClick={() => onOpen(p.id)}>Open</Button>
                 )}
@@ -263,10 +276,12 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
       {catalogOpen && (
         <CatalogDialog
           installedIds={installedIds}
-          onInstalled={onUpdated}
+          onInstalled={(list, id) => { onUpdated(list); askAbout(list, id); }}
           onClose={() => setCatalogOpen(false)}
         />
       )}
+
+      {asked?.access && <PluginAccessDialog plugin={asked} access={asked.access} onUpdated={onUpdated} onClose={() => setAsking('')} />}
 
       <Dialog open={Boolean(removing)} onClose={() => !busyRemove && setRemoving(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Remove {removing?.name}?</DialogTitle>

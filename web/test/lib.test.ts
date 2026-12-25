@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pluginDoc } from '../src/lib/pluginDoc.ts';
+import { pluginDoc, pluginPolicy } from '../src/lib/pluginDoc.ts';
 import { parseRoute } from '../src/lib/route.ts';
 import { rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
 
@@ -32,6 +32,16 @@ test('routes', () => {
   assert.equal(parseRoute('#/chat/abc').sessionId, 'abc');
   assert.equal(parseRoute('#/usage').view, 'usage');
   assert.equal(parseRoute('').view, 'chat');
+});
+
+test('a plugin page connects only to approved addresses', () => {
+  assert.match(pluginPolicy([]), /connect-src 'none';/);
+  assert.match(pluginPolicy(['wss://desk.local:6080', 'https://a.example']), /connect-src wss:\/\/desk\.local:6080 https:\/\/a\.example;/);
+  for (const bad of ['*', 'https://*', 'https://a.example; script-src *', 'https://a.example/x', 'https://a.example"', "'self'", 'https:', '', 'https://a.example\nhttps://b.example']) {
+    assert.equal(pluginPolicy([bad]), pluginPolicy([]), bad);
+  }
+  const rest = (policy: string) => policy.replace(/connect-src [^;]*;/, '');
+  assert.equal(rest(pluginPolicy(['wss://desk.local'])), rest(pluginPolicy([])));
 });
 
 test('nothing in a plugin page comes before its policy', () => {

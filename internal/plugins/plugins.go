@@ -28,6 +28,10 @@ type Manifest struct {
 	Nav         string   `json:"nav,omitempty"`
 	UI          string   `json:"ui,omitempty"`
 	Env         []string `json:"env,omitempty"`
+
+	// MCP and Network need the user's approval; see access.go.
+	MCP     *MCPRequest `json:"mcp,omitempty"`
+	Network []string    `json:"network,omitempty"`
 }
 
 type loaded struct {
@@ -39,6 +43,7 @@ type loaded struct {
 	tools      []config.ToolSpec
 	approvals  []config.ApprovalRule
 	env        map[string]string
+	access     access
 	missingEnv []string
 	err        string
 }
@@ -65,15 +70,20 @@ type Manager struct {
 	CatalogURL  string
 	HTTPClient  *http.Client
 
+	// NoNetwork refuses every page the network, whatever was approved.
+	NoNetwork bool
+	// MCPState reports on the MCP server of a plugin.
+	MCPState func(id string) (state, problem string)
+
 	scan sync.Mutex // held while reading or writing the files, so a slow scan cannot undo a newer one
 
 	catalogMu sync.Mutex
 	catalog   *catalogCache
 
-	mu       sync.RWMutex
-	plugins  map[string]*loaded
-	disabled map[string]bool
-	seen     []byte // the summaries OnChange last reported
+	mu      sync.RWMutex
+	plugins map[string]*loaded
+	state   state
+	seen    []byte // what OnChange last reported
 }
 
 // New loads the plugins. The manager is usable after an error, with no plugins until a later scan succeeds.
@@ -94,7 +104,7 @@ func (m *Manager) Reload() error {
 }
 
 func (m *Manager) reload() (changed bool, err error) {
-	disabled, err := loadState(m.statePath())
+	state, err := loadState(m.statePath())
 	if err != nil {
 		return false, err
 	}
@@ -117,14 +127,19 @@ func (m *Manager) reload() (changed bool, err error) {
 			next[id] = loadPlugin(id, dir, dotEnv)
 		}
 	}
-	return m.set(next, disabled), nil
+	return m.set(next, state), nil
 }
 
-func (m *Manager) set(plugins map[string]*loaded, disabled map[string]bool) (changed bool) {
+func (m *Manager) set(plugins map[string]*loaded, state state) (changed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.plugins, m.disabled = plugins, disabled
-	seen, _ := json.Marshal(m.summariesLocked(nil))
+	m.plugins, m.state = plugins, state
+	// The servers are included for their headers, which a summary leaves out.
+	servers := map[string]map[string]string{}
+	for id, p := range plugins {
+		servers[id] = p.access.headers
+	}
+	seen, _ := json.Marshal([]any{m.summariesLocked(nil), servers})
 	changed = !bytes.Equal(seen, m.seen)
 	m.seen = seen
 	return changed
@@ -134,12 +149,17 @@ func (m *Manager) statePath() string { return filepath.Join(m.dir, "state.json")
 
 // SetEnabled enables or disables a plugin and persists state.json.
 func (m *Manager) SetEnabled(id string, enabled bool) error {
+	return m.Update(id, &enabled, nil)
+}
+
+// Update turns a plugin on or off and records what the user approved for it. What is nil stays as it is.
+func (m *Manager) Update(id string, enabled *bool, approve *Grant) error {
 	m.scan.Lock()
 	changed, err := m.reload()
 	if err == nil {
-		var toggled bool
-		toggled, err = m.setEnabled(id, enabled)
-		changed = changed || toggled
+		var updated bool
+		updated, err = m.update(id, enabled, approve)
+		changed = changed || updated
 	}
 	m.scan.Unlock()
 	if changed && m.OnChange != nil {
@@ -148,22 +168,32 @@ func (m *Manager) SetEnabled(id string, enabled bool) error {
 	return err
 }
 
-func (m *Manager) setEnabled(id string, enabled bool) (changed bool, err error) {
+func (m *Manager) update(id string, enabled *bool, approve *Grant) (changed bool, err error) {
 	m.mu.RLock()
-	plugins, disabled := m.plugins, maps.Clone(m.disabled)
+	plugins, next := m.plugins, m.state.clone()
 	m.mu.RUnlock()
-	if _, ok := plugins[id]; !ok {
+	p, ok := plugins[id]
+	if !ok {
 		return false, fmt.Errorf("plugin %q %w", id, ErrNotFound)
 	}
-	if enabled {
-		delete(disabled, id)
-	} else {
-		disabled[id] = true
+	if approve != nil {
+		if err := p.access.covers(*approve); err != nil {
+			return false, err
+		}
+		next.approved[id] = *approve
+		if approve.empty() {
+			delete(next.approved, id)
+		}
 	}
-	if err := saveState(m.statePath(), slices.Sorted(maps.Keys(disabled))); err != nil {
+	if enabled != nil {
+		if next.disabled[id] = !*enabled; *enabled {
+			delete(next.disabled, id)
+		}
+	}
+	if err := saveState(m.statePath(), next); err != nil {
 		return false, err
 	}
-	return m.set(plugins, disabled), nil
+	return m.set(plugins, next), nil
 }
 
 // Tools returns model-visible tools (excluding ui_only actions) from all enabled plugins.
@@ -214,18 +244,20 @@ func (m *Manager) ContextLine() string {
 	return "[Plugins: " + strings.Join(parts, " | ") + "]"
 }
 
-// UIHTML returns the page of an enabled plugin that has one.
-func (m *Manager) UIHTML(id string) (name, html string, err error) {
+// UIHTML returns the page of an enabled plugin that has one, and the addresses it may connect to.
+func (m *Manager) UIHTML(id string) (name, html string, network []string, err error) {
 	m.rescan()
 	p, err := m.find(id)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if p.uiPath == "" {
-		return "", "", fmt.Errorf("page of plugin %q %w", id, ErrNotFound)
+		return "", "", nil, fmt.Errorf("page of plugin %q %w", id, ErrNotFound)
 	}
 	raw, err := os.ReadFile(p.uiPath)
-	return p.manifest.Name, string(raw), err
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return p.manifest.Name, string(raw), m.grantedLocked(p).Network, err
 }
 
 // Action looks up a tool or ui_only action of an enabled plugin and returns its spec and variables.
@@ -264,6 +296,7 @@ func (m *Manager) Secrets() []string {
 				out = append(out, v)
 			}
 		}
+		out = append(out, p.access.secrets...)
 	}
 	return out
 }
@@ -275,7 +308,7 @@ func (m *Manager) rescan() {
 	}
 }
 
-func (m *Manager) on(p *loaded) bool { return !m.disabled[p.id] && p.err == "" }
+func (m *Manager) on(p *loaded) bool { return !m.state.disabled[p.id] && p.err == "" }
 
 func (m *Manager) find(id string) (*loaded, error) {
 	m.mu.RLock()
@@ -286,7 +319,7 @@ func (m *Manager) find(id string) (*loaded, error) {
 		return nil, fmt.Errorf("plugin %q %w", id, ErrNotFound)
 	case p.err != "":
 		return nil, fmt.Errorf("plugin %q %w: %s", id, ErrNotFound, p.err)
-	case m.disabled[id]:
+	case m.state.disabled[id]:
 		return nil, fmt.Errorf("plugin %q %w: it is turned off", id, ErrNotFound)
 	}
 	return p, nil
