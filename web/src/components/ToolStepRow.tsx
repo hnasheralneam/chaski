@@ -63,7 +63,7 @@ export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenS
   const bad = (step.failed && !declined) || lost;
   const Icon = toolIcon(step.name);
   const badge = bad ? [m3Tokens.errorContainer, m3Tokens.onErrorContainer] : asking ? [m3Tokens.accent, m3Tokens.onAccent] : [m3Tokens.surfaceContainerHigh, m3Tokens.onSurfaceVariant];
-  const state = asking ? 'needs approval' : pending ? 'running' : lost ? 'no result' : step.approval === 'deny' ? 'declined' : step.failed ? 'failed' : step.stopped ? 'stopped' : elapsed >= 100 ? duration(elapsed) : '';
+  const state = asking ? (step.name === 'question' ? 'waiting for answer' : 'needs approval') : pending ? 'running' : lost ? 'no result' : step.approval === 'deny' ? 'declined' : step.failed ? 'failed' : step.stopped ? 'stopped' : elapsed >= 100 ? duration(elapsed) : '';
 
   return (
     <Box sx={{ position: 'relative', pl: 4 }}>
@@ -111,7 +111,7 @@ export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenS
           )}
           {step.result?.payload?.images?.length > 0 && <Box sx={{ p: 1.5, pb: 0 }}><Attachments items={step.result!.payload.images} size={200} /></Box>}
           {!change && <Box component="pre" sx={{ ...blockSx, color: bad ? m3Tokens.error : m3Tokens.onSurface }}>
-            {output || (asking ? 'Waiting for your approval.' : pending ? 'Waiting for output…' : lost ? 'This call ended without a saved result.' : '(no output)')}
+            {output || (asking ? (step.name === 'question' ? 'Waiting for your answer.' : 'Waiting for your approval.') : pending ? 'Waiting for output…' : lost ? 'This call ended without a saved result.' : '(no output)')}
           </Box>}
           {step.result?.payload?.spilled && (
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 1.5, pb: 1.25 }}>

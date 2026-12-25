@@ -82,42 +82,62 @@ type wireFrame struct {
 	Channels          []wireChannel `json:"channels,omitempty"`
 	Members           []wireMember  `json:"members,omitempty"`
 
-	ChannelID  string       `json:"channel_id,omitempty"`
-	SenderType string       `json:"sender_type,omitempty"`
-	Body       string       `json:"body,omitempty"`
-	ReplyTo    int64        `json:"reply_to,omitempty"`
-	HopCount   int          `json:"hop_count,omitempty"`
-	Name       string       `json:"name,omitempty"`
-	PeerID     string       `json:"peer_id,omitempty"`
-	Message    *wireMessage `json:"message,omitempty"`
-	Channel    *wireChannel `json:"channel,omitempty"`
-	Member     *wireMember  `json:"member,omitempty"`
+	ChannelID   string           `json:"channel_id,omitempty"`
+	SenderType  string           `json:"sender_type,omitempty"`
+	SenderName  string           `json:"sender_name,omitempty"`
+	Body        string           `json:"body,omitempty"`
+	Attachments []wireAttachment `json:"attachments,omitempty"`
+	ReplyTo     int64            `json:"reply_to,omitempty"`
+	HopCount    int              `json:"hop_count,omitempty"`
+	Name        string           `json:"name,omitempty"`
+	PeerID      string           `json:"peer_id,omitempty"`
+	Seq         int64            `json:"seq,omitempty"`
+	Active      bool             `json:"active,omitempty"`
+	Online      bool             `json:"online,omitempty"`
+	Message     *wireMessage     `json:"message,omitempty"`
+	Channel     *wireChannel     `json:"channel,omitempty"`
+	Member      *wireMember      `json:"member,omitempty"`
 
 	Code       string `json:"code,omitempty"`
 	ErrMessage string `json:"error,omitempty"`
 }
 
+type wireAttachment struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 type wireChannel struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	PeerID   string `json:"peer_id,omitempty"`
-	PeerName string `json:"peer_name,omitempty"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	RoleScope   string `json:"role_scope,omitempty"`
+	PeerID      string `json:"peer_id,omitempty"`
+	PeerName    string `json:"peer_name,omitempty"`
+	LastSeq     int64  `json:"last_seq,omitempty"`
+	LastReadSeq int64  `json:"last_read_seq,omitempty"`
+	UnreadCount int    `json:"unread_count,omitempty"`
 }
 
 type wireMember struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Role        string `json:"role"`
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Role        string   `json:"role"`
+	Online      bool     `json:"online,omitempty"`
+	Verified    bool     `json:"verified,omitempty"`
+	Roles       []string `json:"roles,omitempty"`
 }
 
 type wireMessage struct {
-	Seq        int64     `json:"seq"`
-	ChannelID  string    `json:"channel_id"`
-	SenderID   string    `json:"sender_id"`
-	SenderName string    `json:"sender_name"`
-	SenderType string    `json:"sender_type"`
-	Body       string    `json:"body"`
+	Seq         int64            `json:"seq"`
+	ChannelID   string           `json:"channel_id"`
+	SenderID    string           `json:"sender_id"`
+	SenderName  string           `json:"sender_name"`
+	SenderType  string           `json:"sender_type"`
+	Body        string           `json:"body"`
+	Attachments []wireAttachment `json:"attachments,omitempty"`
 	ReplyTo    int64     `json:"reply_to,omitempty"`
 	HopCount   int       `json:"hop_count"`
 	CreatedAt  time.Time `json:"created_at"`

@@ -3,7 +3,7 @@ import { chimeFor } from '../lib/chime';
 import type { PendingApproval } from '../types';
 
 /** Shows in the tab title, on the app's icon, and with a sound that approvals are waiting. */
-export function useAttention(approvals: PendingApproval[], loaded: boolean) {
+export function useAttention(approvals: PendingApproval[], loaded: boolean, place = '', unread = 0) {
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!loaded) return;
@@ -14,7 +14,8 @@ export function useAttention(approvals: PendingApproval[], loaded: boolean) {
 
   const n = approvals.length;
   useEffect(() => {
-    document.title = n ? `(${n}) Needs approval · Chaski` : 'Chaski';
+    const base = place ? `${place} · Chaski` : 'Chaski';
+    document.title = n ? `(${n}) Needs approval · ${base}` : unread ? `(${unread}) ${base}` : base;
     (n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.())?.catch(() => undefined);
-  }, [n]);
+  }, [n, place, unread]);
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"chaski/internal/config"
+	"chaski/internal/team"
 )
 
 // systemInfo describes startup configuration. Secrets are reported only as set or not set.
@@ -17,8 +18,12 @@ type systemInfo struct {
 	WorkspacePath    string            `json:"workspace_path"`
 	ConfigDir        string            `json:"config_dir"`
 	DiscordEnabled   bool              `json:"discord_enabled"`
+	DiscordTokenSet  bool              `json:"discord_token_set"`
+	DiscordChannelID string            `json:"discord_channel_id,omitempty"`
 	Managed          bool              `json:"managed,omitempty"`
+	EnterpriseURL    string            `json:"enterprise_url,omitempty"`
 	RelayURL         string            `json:"relay_url,omitempty"`
+	Team             *team.Info        `json:"team,omitempty"`
 	UnavailableTools map[string]string `json:"unavailable_tools"`
 	// ModelProblem says why no chat can start, while there is no usable default model.
 	ModelProblem string `json:"model_problem,omitempty"`
@@ -48,6 +53,18 @@ func (s *Server) settingsResponse() settingsResponse {
 	if err := s.cfg.CheckModel(); err != nil {
 		problem = err.Error()
 	}
+	var teamInfo *team.Info
+	if s.team != nil {
+		ti := s.team.Info()
+		if ti.Username != "" || len(ti.Spaces) > 0 || ti.ConsoleURL != "" {
+			teamInfo = &ti
+		}
+	}
+	enterpriseURL := s.cfg.Server.RelayURL
+	if teamInfo != nil && teamInfo.ConsoleURL != "" {
+		enterpriseURL = teamInfo.ConsoleURL
+	}
+	discordToken, discordChannel := s.cfg.DiscordConfig()
 	return settingsResponse{
 		Settings:      settings,
 		Endpoints:     s.endpointList(),
@@ -56,14 +73,18 @@ func (s *Server) settingsResponse() settingsResponse {
 		System: systemInfo{
 			ListenAddr:       s.cfg.Server.ListenAddr,
 			Loopback:         s.cfg.IsLoopback(),
-			AuthRequired:     s.cfg.Server.AuthToken != "",
+			AuthRequired:     s.cfg.AuthToken() != "",
 			GatewayURL:       s.cfg.LiteLLM.BaseURL,
 			GatewayKeySet:    s.cfg.LiteLLM.APIKey != "",
 			WorkspacePath:    s.cfg.Workspace.Path,
 			ConfigDir:        s.cfg.Workspace.ConfigDir,
-			DiscordEnabled:   s.cfg.Discord.BotToken != "" && s.cfg.Discord.ChannelID != "",
+			DiscordEnabled:   discordToken != "" && discordChannel != "",
+			DiscordTokenSet:  discordToken != "",
+			DiscordChannelID: discordChannel,
 			Managed:          s.cfg.Server.Managed,
-			RelayURL:         s.cfg.Server.RelayURL,
+			EnterpriseURL:    enterpriseURL,
+			RelayURL:         enterpriseURL,
+			Team:             teamInfo,
 			UnavailableTools: s.cfg.UnavailableTools(),
 			ModelProblem:     problem,
 		},

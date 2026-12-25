@@ -174,14 +174,21 @@ func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Decision string `json:"decision"`
-		Note     string `json:"note"`
+		Decision string                 `json:"decision"`
+		Note     string                 `json:"note"`
+		Answers  []agent.QuestionAnswer `json:"answers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	switch err := s.agent.Decide(id, body.Decision, body.Note, agent.SourceWeb); {
+	var err error
+	if body.Decision == agent.DecisionAnswer || len(body.Answers) > 0 {
+		err = s.agent.AnswerQuestion(id, body.Answers, body.Note, agent.SourceWeb)
+	} else {
+		err = s.agent.Decide(id, body.Decision, body.Note, agent.SourceWeb)
+	}
+	switch {
 	case errors.Is(err, agent.ErrApprovalGone):
 		writeErr(w, http.StatusConflict, err)
 	case err != nil:

@@ -219,10 +219,12 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if os.Getenv("CHASKI_MANAGED") == "1" || os.Getenv("CHASKI_MANAGED") == "true" {
 		cfg.Server.Managed = true
 	}
-	if u := os.Getenv("CHASKI_RELAY_URL"); u != "" {
+	if u := os.Getenv("CHASKI_ENTERPRISE_URL"); u != "" {
+		cfg.Server.RelayURL = u
+	} else if u := os.Getenv("CHASKI_RELAY_URL"); u != "" {
 		cfg.Server.RelayURL = u
 	} else if cfg.Server.Managed && cfg.Server.RelayURL == "" {
-		cfg.Server.RelayURL = "/relay"
+		cfg.Server.RelayURL = "/console"
 	}
 	if cfg.Agent.MaxSteps <= 0 {
 		cfg.Agent.MaxSteps = 100

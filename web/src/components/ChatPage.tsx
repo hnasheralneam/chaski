@@ -11,6 +11,7 @@ import { m3Tokens, segmented } from '../theme/m3';
 import type { Attachment, Session, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
 import { AsideCard, type AsideQuestion } from './AsideCard';
+import { QuestionCard } from './QuestionCard';
 import { ChatView } from './ChatView';
 import { Composer, type SendMode } from './Composer';
 import { AgentsPanel, GoalPanel, JobsPanel, TodoPanel } from './Dock';
@@ -146,6 +147,20 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   const approvals = detail?.approvals ?? [];
   const asker = detail?.children?.find((c) => c.id === approvals[0]?.session_id)?.title;
+  const hasPlanAnswer = useMemo(() => {
+    if (session?.approval !== 'plan' || busy || approvals.length > 0 || readOnly) return false;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.kind === 'user/message') return false;
+      if (ev.kind === 'assistant/message' && ev.payload?.content && !ev.payload?.tool_calls?.length) return true;
+    }
+    return false;
+  }, [session?.approval, busy, approvals.length, readOnly, events]);
+  const approvePlan = (mode: 'full' | 'ask') => id && attempt(async () => {
+    await api.patchSession(id, { approval: mode });
+    await refreshDetail();
+    await api.sendMessage(id, { text: 'Approved. Execute the plan.', mode: 'queue' });
+  });
   const stop = (target: string) => attempt(() => api.stopSession(target));
   const recent = [...new Set([defaults.workspace_path, ...sessions.map((s) => s.workspace_path)])];
 
@@ -160,7 +175,38 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
             <TodoPanel todos={todos} />
             <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
-          {approvals[0] && <ApprovalCard key={approvals[0].id} approval={approvals[0]} more={approvals.length - 1} asker={asker} onDecide={(d, note) => attempt(() => api.decide(approvals[0].id, d, note))} />}
+          {approvals[0] && (
+            approvals[0].questions?.length ? (
+              <QuestionCard
+                key={approvals[0].id}
+                approval={approvals[0]}
+                more={approvals.length - 1}
+                asker={asker}
+                onAnswer={(answers) => attempt(() => api.decide(approvals[0].id, 'answer', '', answers))}
+                onDismiss={() => attempt(() => api.decide(approvals[0].id, 'deny', ''))}
+              />
+            ) : (
+              <ApprovalCard key={approvals[0].id} approval={approvals[0]} more={approvals.length - 1} asker={asker} onDecide={(d, note) => attempt(() => api.decide(approvals[0].id, d, note))} />
+            )
+          )}
+          {hasPlanAnswer && (
+            <Stack
+              role="region"
+              aria-label="Plan approval"
+              direction={{ xs: 'column', sm: 'row' }}
+              alignItems={{ xs: 'stretch', sm: 'center' }}
+              gap={1}
+              sx={{ mb: 1, px: 2, py: 1.25, borderRadius: 4, bgcolor: m3Tokens.surfaceContainer, border: `1px solid ${m3Tokens.outlineVariant}` }}
+            >
+              <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+                Plan mode — reply below to refine the plan, or approve to start executing.
+              </Typography>
+              <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+                <Button size="small" variant="outlined" color="inherit" onClick={() => approvePlan('ask')}>Approve (Ask first)</Button>
+                <Button size="small" variant="contained" onClick={() => approvePlan('full')}>Approve &amp; execute</Button>
+              </Stack>
+            </Stack>
+          )}
         </>
       )}
       {aside && aside.sessionId === sessionId && <AsideCard key={aside.key} aside={aside} onClose={closeAside} />}

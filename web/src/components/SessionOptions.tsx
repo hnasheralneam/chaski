@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ListItemText, Menu, MenuItem } from '@mui/material';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import EffortIcon from '@mui/icons-material/PsychologyOutlined';
+import PlanIcon from '@mui/icons-material/AssignmentOutlined';
 import AskIcon from '@mui/icons-material/ShieldOutlined';
 import FullIcon from '@mui/icons-material/GppMaybeOutlined';
 import { m3Tokens } from '../theme/m3';
@@ -37,6 +38,7 @@ function nearestEffort(want: string, offered: Choice[]): string {
 
 const APPROVALS: Choice[] = [
   { value: 'ask', label: 'Ask first', hint: 'Commits, deletions, secrets and more need your approval' },
+  { value: 'plan', label: 'Plan mode', hint: 'Read-only exploration; writes and commands stay off until you approve a plan' },
   { value: 'full', label: 'Full access', hint: 'Nothing is asked; rules that deny still apply' },
 ];
 
@@ -92,7 +94,7 @@ export function SessionOptions({ options, models, modelLabels = {}, modelHints =
       )}
       <ModelPicker value={selectedModel} choices={modelChoices} onPick={(model_alias) => onChange({ model_alias })} />
       <Picker name="Thinking" icon={<EffortIcon />} prefix="Thinking: " value={effort} choices={efforts} onPick={(v) => onChange({ effort: v })} />
-      <Picker name="Permissions" icon={options.approval === 'full' ? <FullIcon /> : <AskIcon />} warn={options.approval === 'full'} value={options.approval} choices={APPROVALS} onPick={(v) => onChange({ approval: v as ApprovalMode })} />
+      <Picker name="Permissions" icon={options.approval === 'full' ? <FullIcon /> : options.approval === 'plan' ? <PlanIcon /> : <AskIcon />} warn={options.approval === 'full'} value={options.approval} choices={APPROVALS} onPick={(v) => onChange({ approval: v as ApprovalMode })} />
       <FolderPicker open={browsing} initial={options.workspace_path} onClose={() => setBrowsing(false)} onPick={(workspace_path) => { setBrowsing(false); onChange({ workspace_path }); }} />
     </>
   );

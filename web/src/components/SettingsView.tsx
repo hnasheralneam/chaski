@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import LogoutIcon from '@mui/icons-material/Logout';
 import { api, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
 import { rebase, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SystemInfo } from '../lib/settings';
 import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
+import { AccessTokenSetting } from './AccessTokenSetting';
 import { ApprovalRules } from './ApprovalRules';
+import { DiscordSetting } from './DiscordSetting';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
 import { ServerLog } from './ServerLog';
@@ -18,10 +21,12 @@ interface Props {
   version: number;
   onSaved: () => void;
   onError: (e: unknown) => void;
+  onLogout?: () => void;
+  onConfig?: (r: SettingsResponse) => void;
 }
 
 /** In the order they appear on the page. */
-const SECTIONS = ['Appearance', 'Models', 'Sessions', 'Notifications', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
+const SECTIONS = ['Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
 type SectionTitle = (typeof SECTIONS)[number];
 
 function Section({ title, hint, children }: { title: SectionTitle; hint?: string; children: ReactNode }) {
@@ -38,7 +43,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   const rows: [string, ReactNode][] = [
     ...(system.managed ? [['Managed instance', (
       <>
-        Managed by Chaski Relay{system.relay_url ? <> — <Link href={system.relay_url} underline="hover">Open Relay Dashboard</Link></> : null}
+        Managed by Chaski Enterprise{(system.enterprise_url || system.relay_url) ? <> — <Link href={`${system.enterprise_url || system.relay_url}/?return_to=${encodeURIComponent(window.location.pathname + window.location.hash)}`} underline="hover">Open Enterprise Console</Link></> : null}
       </>
     )] as [string, ReactNode]] : []),
     ['Address', `${system.listen_addr} (${system.loopback ? 'this machine only' : 'reachable from the network'})`],
@@ -61,7 +66,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ plugins, version, onSaved, onError }: Props) {
+export function SettingsView({ plugins, version, onSaved, onError, onLogout, onConfig }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -172,6 +177,10 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
 
         <Section title="Notifications"><NotificationSetting onError={onError} /></Section>
 
+        <Section title="Discord" hint="Run Chaski sessions from a Discord channel with threaded replies, slash commands, and approval buttons. Changes connect right away.">
+          <DiscordSetting onError={onError} onChanged={onSaved} />
+        </Section>
+
         <Section title="Permissions" hint="Checked from top to bottom; the first match decides, and anything else is allowed. Sessions with full access skip the questions but still obey Deny.">
           <ApprovalRules rules={draft.approvals} onChange={(approvals) => set({ approvals })} />
         </Section>
@@ -191,8 +200,33 @@ export function SettingsView({ plugins, version, onSaved, onError }: Props) {
           </Stack>
         </Section>
 
-        <Section title="System" hint="Read-only. Change these in config.yaml or .env, then restart Chaski.">
+        <Section title="System" hint="Access token changes apply immediately. Other settings are read-only — change them in config.yaml or .env, then restart Chaski.">
           <SystemRows system={system} />
+          {!system.managed && (
+            <Box sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${m3Tokens.outlineVariant}` }}>
+              <Typography component="h3" variant="body2" fontWeight={600} sx={{ mb: 0.75 }}>Access token</Typography>
+              <AccessTokenSetting
+                authRequired={system.auth_required}
+                onChange={(r) => {
+                  accept(r, true);
+                  onConfig?.(r);
+                }}
+                onError={onError}
+              />
+            </Box>
+          )}
+          {onLogout && (
+            <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
+              <Button variant="outlined" size="small" startIcon={<LogoutIcon />} onClick={onLogout}>
+                Sign out
+              </Button>
+              {system.managed && system.relay_url && (
+                <Button variant="text" size="small" component="a" href={system.relay_url}>
+                  Open Relay dashboard
+                </Button>
+              )}
+            </Stack>
+          )}
         </Section>
 
         <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>

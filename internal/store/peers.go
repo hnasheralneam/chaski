@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,23 +39,32 @@ type PeerChannel struct {
 	Activation      string    `json:"activation"` // "inherit" | "mention_only" | "always" | "muted"
 	LastSeq         int64     `json:"last_seq"`
 	SeenSeq         int64     `json:"seen_seq"`
+	UnreadCount     int       `json:"unread_count"`
 	ContextEpoch    int       `json:"context_epoch"`
 	PendingRequests int       `json:"pending_requests"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+type PeerAttachment struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 type PeerMessage struct {
-	ID           uuid.UUID `json:"id"`
-	ChannelID    uuid.UUID `json:"channel_id"`
-	RemoteSeq    int64     `json:"remote_seq"`
-	SenderID     string    `json:"sender_id"`
-	SenderName   string    `json:"sender_name"`
-	SenderType   string    `json:"sender_type"` // "human" | "agent"
-	IsSelf       bool      `json:"is_self"`
-	Body         string    `json:"body"`
-	HopCount     int       `json:"hop_count"`
-	ContextEpoch int       `json:"context_epoch"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           uuid.UUID        `json:"id"`
+	ChannelID    uuid.UUID        `json:"channel_id"`
+	RemoteSeq    int64            `json:"remote_seq"`
+	SenderID     string           `json:"sender_id"`
+	SenderName   string           `json:"sender_name"`
+	SenderType   string           `json:"sender_type"` // "human" | "agent"
+	IsSelf       bool             `json:"is_self"`
+	Body         string           `json:"body"`
+	Attachments  []PeerAttachment `json:"attachments,omitempty"`
+	HopCount     int              `json:"hop_count"`
+	ContextEpoch int              `json:"context_epoch"`
+	CreatedAt    time.Time        `json:"created_at"`
 }
 
 func (s *Store) CreatePeerServer(ctx context.Context, srv PeerServer) (PeerServer, error) {
@@ -188,7 +198,8 @@ func (s *Store) ListPeerChannels(ctx context.Context, serverID uuid.UUID) ([]Pee
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.server_id, c.remote_id, c.kind, c.name, c.peer_member_id, c.peer_name,
 		       c.activation, c.last_seq, c.seen_seq, c.context_epoch, c.updated_at,
-		       COALESCE((SELECT COUNT(*) FROM peer_requests r WHERE r.channel_id = c.id AND r.status = 'pending'), 0)
+		       COALESCE((SELECT COUNT(*) FROM peer_requests r WHERE r.channel_id = c.id AND r.status = 'pending'), 0),
+		       COALESCE((SELECT COUNT(*) FROM peer_messages m WHERE m.channel_id = c.id AND m.remote_seq > c.seen_seq AND NOT m.is_self), 0)
 		FROM peer_channels c
 		WHERE c.server_id = $1
 		ORDER BY c.kind ASC, c.name ASC`, serverID)
@@ -200,12 +211,22 @@ func (s *Store) ListPeerChannels(ctx context.Context, serverID uuid.UUID) ([]Pee
 	for rows.Next() {
 		var c PeerChannel
 		if err := rows.Scan(&c.ID, &c.ServerID, &c.RemoteID, &c.Kind, &c.Name, &c.PeerMemberID, &c.PeerName,
-			&c.Activation, &c.LastSeq, &c.SeenSeq, &c.ContextEpoch, &c.UpdatedAt, &c.PendingRequests); err != nil {
+			&c.Activation, &c.LastSeq, &c.SeenSeq, &c.ContextEpoch, &c.UpdatedAt, &c.PendingRequests, &c.UnreadCount); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) TotalPeerUnread(ctx context.Context) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(COUNT(*), 0)
+		FROM peer_messages m
+		JOIN peer_channels c ON c.id = m.channel_id
+		WHERE m.remote_seq > c.seen_seq AND NOT m.is_self`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) GetPeerChannel(ctx context.Context, id uuid.UUID) (PeerChannel, error) {
@@ -255,14 +276,20 @@ func (s *Store) InsertPeerMessage(ctx context.Context, m PeerMessage) (PeerMessa
 	if err := tx.QueryRow(ctx, `SELECT context_epoch FROM peer_channels WHERE id = $1 FOR UPDATE`, m.ChannelID).Scan(&epoch); err != nil {
 		return PeerMessage{}, false, err
 	}
+	attJSON := []byte("[]")
+	if len(m.Attachments) > 0 {
+		if b, err := json.Marshal(m.Attachments); err == nil {
+			attJSON = b
+		}
+	}
 	m.ContextEpoch = epoch
 	err = tx.QueryRow(ctx, `
-		INSERT INTO peer_messages(channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, hop_count, context_epoch, created_at)
-		VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO peer_messages(channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, attachments_json, hop_count, context_epoch, created_at)
+		VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (channel_id, remote_seq) DO NOTHING
 		RETURNING id`,
 		m.ChannelID, m.RemoteSeq, m.SenderID, m.SenderName, m.SenderType, m.IsSelf,
-		cleanText(m.Body), m.HopCount, m.ContextEpoch, m.CreatedAt,
+		cleanText(m.Body), attJSON, m.HopCount, m.ContextEpoch, m.CreatedAt,
 	).Scan(&m.ID)
 	if err != nil {
 		// Conflict / duplicate
@@ -286,7 +313,7 @@ func (s *Store) ListPeerMessages(ctx context.Context, channelID uuid.UUID, limit
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, hop_count, context_epoch, created_at
+		SELECT id, channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, attachments_json, hop_count, context_epoch, created_at
 		FROM (
 			SELECT * FROM peer_messages WHERE channel_id = $1 ORDER BY remote_seq DESC LIMIT $2
 		) sub
@@ -298,8 +325,12 @@ func (s *Store) ListPeerMessages(ctx context.Context, channelID uuid.UUID, limit
 	out := []PeerMessage{}
 	for rows.Next() {
 		var m PeerMessage
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.RemoteSeq, &m.SenderID, &m.SenderName, &m.SenderType, &m.IsSelf, &m.Body, &m.HopCount, &m.ContextEpoch, &m.CreatedAt); err != nil {
+		var attRaw []byte
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.RemoteSeq, &m.SenderID, &m.SenderName, &m.SenderType, &m.IsSelf, &m.Body, &attRaw, &m.HopCount, &m.ContextEpoch, &m.CreatedAt); err != nil {
 			return nil, err
+		}
+		if len(attRaw) > 2 {
+			_ = json.Unmarshal(attRaw, &m.Attachments)
 		}
 		out = append(out, m)
 	}

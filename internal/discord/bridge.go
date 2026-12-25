@@ -19,41 +19,57 @@ import (
 )
 
 type Bridge struct {
-	cfg   *config.Config
-	store *store.Store
-	agent *agent.Manager
-	dg    *discordgo.Session
-	msg   Messenger
-	blobs *blobs.Store
+	cfg       *config.Config
+	store     *store.Store
+	agent     *agent.Manager
+	dg        *discordgo.Session
+	msg       Messenger
+	blobs     *blobs.Store
+	channelID string
 
-	mu      sync.Mutex
-	editors map[uuid.UUID]*StreamEditor
-	pending map[string]string        // sessionID -> Discord messageID with ⏳ reaction
-	asked   map[uuid.UUID]messageRef // approval requests waiting for an answer
-	names   map[string]string        // thread ID -> the name last given to it
+	mu        sync.Mutex
+	editors   map[uuid.UUID]*StreamEditor
+	pending   map[string]string                // sessionID -> Discord messageID with ⏳ reaction
+	asked     map[uuid.UUID]messageRef         // approval requests waiting for an answer
+	questions map[uuid.UUID]*discordQuestion   // question prompts waiting for an answer
+	names     map[string]string                // thread ID -> the name last given to it
 }
 
 func New(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Store) (*Bridge, error) {
-	dg, err := discordgo.New("Bot " + cfg.Discord.BotToken)
+	return NewWithCredentials(cfg, st, mgr, bl, cfg.Discord.BotToken, cfg.Discord.ChannelID)
+}
+
+func NewWithCredentials(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Store, botToken, channelID string) (*Bridge, error) {
+	dg, err := discordgo.New("Bot " + botToken)
 	if err != nil {
 		return nil, err
 	}
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent | discordgo.IntentsGuilds
 	b := &Bridge{
-		cfg:     cfg,
-		store:   st,
-		agent:   mgr,
-		dg:      dg,
-		msg:     &discordMessenger{dg: dg},
-		blobs:   bl,
-		editors: make(map[uuid.UUID]*StreamEditor),
-		pending: make(map[string]string),
-		asked:   make(map[uuid.UUID]messageRef),
-		names:   make(map[string]string),
+		cfg:       cfg,
+		store:     st,
+		agent:     mgr,
+		dg:        dg,
+		msg:       &discordMessenger{dg: dg},
+		blobs:     bl,
+		channelID: channelID,
+		editors:   make(map[uuid.UUID]*StreamEditor),
+		pending:   make(map[string]string),
+		asked:     make(map[uuid.UUID]messageRef),
+		questions: make(map[uuid.UUID]*discordQuestion),
+		names:     make(map[string]string),
 	}
 	dg.AddHandler(b.onMessageCreate)
 	dg.AddHandler(b.onInteractionCreate)
 	return b, nil
+}
+
+// BotUsername returns the connected bot's username if available.
+func (b *Bridge) BotUsername() string {
+	if b == nil || b.dg == nil || b.dg.State == nil || b.dg.State.User == nil {
+		return ""
+	}
+	return b.dg.State.User.Username
 }
 
 func (b *Bridge) Start(ctx context.Context) error {
@@ -84,6 +100,18 @@ func (b *Bridge) registerCommands() {
 		{Name: "goal", Description: "Work toward a goal on its own until it is reached", Options: []*discordgo.ApplicationCommandOption{
 			{Type: discordgo.ApplicationCommandOptionString, Name: "goal", Description: "What to achieve, or pause, resume, or clear. Leave empty to see the goal."},
 		}},
+		{Name: "mode", Description: "View or change this session's mode (ask, plan, or full)", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "mode",
+				Description: "ask (ask first), plan (read-only planning), or full (full access)",
+				Choices: []*discordgo.ApplicationCommandOptionChoice{
+					{Name: "ask — Ask before risky calls", Value: store.ApprovalAsk},
+					{Name: "plan — Read-only planning", Value: store.ApprovalPlan},
+					{Name: "full — Full access", Value: store.ApprovalFull},
+				},
+			},
+		}},
 		{Name: "continue", Description: "Continue the last run where it stopped"},
 		{Name: "stop", Description: "Stop the active run in this thread"},
 		{Name: "compact", Description: "Compact session context in this thread"},
@@ -112,7 +140,7 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 			return
 		}
 	}
-	if !isAllowedScope(m.GuildID, m.ChannelID, ch.ParentID, b.cfg.Discord.ChannelID) {
+	if !isAllowedScope(m.GuildID, m.ChannelID, ch.ParentID, b.channelID) {
 		return
 	}
 
@@ -123,13 +151,20 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 	}
 
 	// Top-level message in DISCORD_CHANNEL_ID starts a new session + thread.
-	if m.ChannelID == b.cfg.Discord.ChannelID {
+	if m.ChannelID == b.channelID {
 		header, err := b.cfg.Snapshot()
 		if err != nil {
 			return
 		}
 		goal, isGoal := strings.CutPrefix(content, "!goal ")
 		content = strings.TrimSpace(goal)
+		approvalMode := ""
+		if !isGoal {
+			if planned, isPlan := strings.CutPrefix(content, "!plan "); isPlan {
+				content = strings.TrimSpace(planned)
+				approvalMode = store.ApprovalPlan
+			}
+		}
 		thread, err := s.MessageThreadStartComplex(m.ChannelID, m.ID, &discordgo.ThreadStart{
 			Name:                trimThreadName(content),
 			AutoArchiveDuration: 1440,
@@ -139,7 +174,7 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		}
 		sess, err := b.store.CreateSession(ctx, store.NewSession{
 			Title: trimThreadName(content), ModelAlias: b.cfg.Settings().DefaultAlias, WorkspacePath: b.cfg.Workspace.Path, Header: header,
-			DiscordMsgID: m.ID, DiscordThreadID: thread.ID,
+			Approval: approvalMode, DiscordMsgID: m.ID, DiscordThreadID: thread.ID,
 		})
 		if err != nil {
 			log.Printf("discord: create session: %v", err)
@@ -176,6 +211,13 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		_, _ = b.msg.Send(m.ChannelID, b.goal(sess.ID, strings.TrimPrefix(content, "!goal"), b.receive(ctx, m)...))
 		return
 	}
+	if content == "!mode" || strings.HasPrefix(content, "!mode ") {
+		_, _ = b.msg.Send(m.ChannelID, b.setMode(ctx, sess, strings.TrimSpace(strings.TrimPrefix(content, "!mode"))))
+		return
+	}
+	if b.answerPendingQuestion(sess.ID, m.ChannelID, content) {
+		return
+	}
 	if b.agent.Actor(sess.ID).IsBusy() {
 		_ = s.MessageReactionAdd(m.ChannelID, m.ID, "⏳")
 		b.mu.Lock()
@@ -187,7 +229,15 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 
 func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	if i.Type == discordgo.InteractionMessageComponent {
-		b.onApprovalButton(s, i)
+		if strings.HasPrefix(i.MessageComponentData().CustomID, "question:") {
+			b.onQuestionButton(s, i)
+		} else {
+			b.onApprovalButton(s, i)
+		}
+		return
+	}
+	if i.Type == discordgo.InteractionModalSubmit {
+		b.onQuestionModal(s, i)
 		return
 	}
 	if i.GuildID == "" || i.Type != discordgo.InteractionApplicationCommand {
@@ -227,6 +277,12 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 			command = opts[0].StringValue()
 		}
 		reply = b.goal(sess.ID, command)
+	case "mode":
+		mode := ""
+		if opts := i.ApplicationCommandData().Options; len(opts) > 0 {
+			mode = opts[0].StringValue()
+		}
+		reply = b.setMode(context.Background(), sess, mode)
 	case "interrupt":
 		opts := i.ApplicationCommandData().Options
 		if len(opts) > 0 {
@@ -238,6 +294,30 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{Content: reply},
 	})
+}
+
+// setMode views or updates a session's approval/execution mode from Discord.
+func (b *Bridge) setMode(ctx context.Context, sess *store.Session, raw string) string {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		return fmt.Sprintf("Current mode: **%s**.", sess.Approval)
+	}
+	switch mode {
+	case store.ApprovalAsk, store.ApprovalPlan, store.ApprovalFull:
+	default:
+		return "Mode must be `ask`, `plan`, or `full`."
+	}
+	if err := b.store.UpdateSessionOptions(ctx, sess.ID, "", mode, nil); err != nil {
+		return "Could not change mode: " + err.Error()
+	}
+	switch mode {
+	case store.ApprovalPlan:
+		return "Mode set to **plan** (read-only planning)."
+	case store.ApprovalFull:
+		return "Mode set to **full** (full access)."
+	default:
+		return "Mode set to **ask** (ask first)."
+	}
 }
 
 // goal runs a goal command and says where the goal stands now.
@@ -297,11 +377,11 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			return
 		}
 		if n.Type == "session_created" && sess.DiscordThreadID == nil {
-			starter, err := b.dg.ChannelMessageSend(b.cfg.Discord.ChannelID, fmt.Sprintf("**%s** — session started from Web", sess.Title))
+			starter, err := b.dg.ChannelMessageSend(b.channelID, fmt.Sprintf("**%s** — session started from Web", sess.Title))
 			if err != nil {
 				return
 			}
-			thread, err := b.dg.MessageThreadStartComplex(b.cfg.Discord.ChannelID, starter.ID, &discordgo.ThreadStart{
+			thread, err := b.dg.MessageThreadStartComplex(b.channelID, starter.ID, &discordgo.ThreadStart{
 				Name:                trimThreadName(sess.Title),
 				AutoArchiveDuration: 1440,
 			})

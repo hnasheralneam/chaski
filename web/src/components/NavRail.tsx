@@ -1,5 +1,7 @@
 import { useState, type MouseEvent } from 'react';
-import { Badge, BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { Badge, BottomNavigation, BottomNavigationAction, Box, ButtonBase, Chip, Divider, Fab, LinearProgress, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import KeyIcon from '@mui/icons-material/VpnKeyOutlined';
+import UpgradeIcon from '@mui/icons-material/SystemUpdateAltOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -9,11 +11,15 @@ import TuneIcon from '@mui/icons-material/Tune';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import UsageIcon from '@mui/icons-material/BarChart';
 import BellIcon from '@mui/icons-material/NotificationsOutlined';
+import AccountIcon from '@mui/icons-material/AccountCircleOutlined';
+import LogoutIcon from '@mui/icons-material/Logout';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import MoreIcon from '@mui/icons-material/MoreHoriz';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import { useAppearance } from '../theme/appearance';
 import { m3Tokens, motion, rounded } from '../theme/m3';
 import { pluginIcon } from '../lib/pluginIcons';
+import type { TeamStatus } from '../lib/settings';
 import type { PluginSummary } from '../types';
 
 export type View = 'chat' | 'groups' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings' | 'plugin';
@@ -60,8 +66,51 @@ interface RailProps {
   onNew: () => void;
   onSearch: () => void;
   unread: number;
+  groupsUnread?: number;
   /** Opens past notifications next to the element. */
   onNotices: (anchor: HTMLElement) => void;
+  /** Present when the user is signed in (access token or managed SSO). */
+  onLogout?: () => void;
+  /** Present when this instance is managed by Chaski Enterprise. */
+  relayUrl?: string;
+  team?: TeamStatus;
+  onUpgradeWorkspace?: () => void;
+}
+
+function consoleLink(base: string, hash = '') {
+  const clean = base.replace(/\/+$/, '');
+  const ret = encodeURIComponent(window.location.pathname + window.location.hash);
+  return `${clean}/?return_to=${ret}${hash}`;
+}
+
+function fmtTokens(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function QuotaMeter({ team }: { team: TeamStatus }) {
+  const l = team.usage_limit;
+  if (!l?.enabled || (!l.daily_limit && !l.monthly_limit)) return null;
+  const rows: { label: string; used: number; limit: number }[] = [];
+  if (l.daily_limit > 0) rows.push({ label: 'Daily quota', used: l.daily_used, limit: l.daily_limit });
+  if (l.monthly_limit > 0) rows.push({ label: 'Monthly quota', used: l.monthly_used, limit: l.monthly_limit });
+  return (
+    <Box sx={{ px: 2, py: 1, minWidth: 210 }}>
+      {rows.map((r) => {
+        const pct = Math.min(100, Math.round((r.used / r.limit) * 100));
+        return (
+          <Box key={r.label} sx={{ mb: 0.75, '&:last-child': { mb: 0 } }}>
+            <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.25 }}>
+              <Typography variant="caption" color="text.secondary">{r.label}</Typography>
+              <Typography variant="caption" fontWeight={600}>{fmtTokens(r.used)} / {fmtTokens(r.limit)}</Typography>
+            </Stack>
+            <LinearProgress variant="determinate" value={pct} color={pct >= 90 ? 'error' : pct >= 75 ? 'warning' : 'primary'} sx={{ height: 5, borderRadius: 3 }} />
+          </Box>
+        );
+      })}
+    </Box>
+  );
 }
 
 function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string; Icon: typeof ChatIcon; selected?: boolean; badge?: number; onClick: (e: MouseEvent<HTMLElement>) => void }) {
@@ -84,10 +133,11 @@ function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string
   );
 }
 
-export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices }: RailProps) {
+export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace }: RailProps) {
+  const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
   const { shows, uiPlugins } = useShown(view, pluginId, plugins);
   const items = (group: typeof DESTINATIONS) => group.filter((d) => shows(d.view)).map((d) => (
-    <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
+    <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} onClick={() => onNavigate(d.view)} />
   ));
   return (
     <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
@@ -114,6 +164,52 @@ export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, 
       <Tooltip title={unread ? `Notifications (${unread} unread)` : 'Notifications'} placement="right">
         <span><RailItem label="Alerts" Icon={BellIcon} badge={unread} onClick={(e) => onNotices(e.currentTarget)} /></span>
       </Tooltip>
+      {onLogout && (
+        <>
+          <Tooltip title={team?.display_name || team?.username || (relayUrl ? 'Enterprise account' : 'Session')} placement="right">
+            <span><RailItem label={team?.username ? team.username.slice(0, 9) : 'Account'} Icon={AccountIcon} badge={team?.update_available ? 1 : 0} onClick={(e) => setAccountAnchor(e.currentTarget)} /></span>
+          </Tooltip>
+          <Menu
+            anchorEl={accountAnchor}
+            open={Boolean(accountAnchor)}
+            onClose={() => setAccountAnchor(null)}
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          >
+            <Box sx={{ px: 2, py: 1, maxWidth: 260 }}>
+              <Typography variant="body2" fontWeight={600} noWrap>
+                {team?.display_name || team?.username || (relayUrl ? 'Chaski Enterprise' : 'Signed in with access token')}
+              </Typography>
+              {team?.roles && team.roles.length > 0 && (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                  {team.roles.map((r) => <Chip key={r} label={r} size="small" sx={{ height: 20, fontSize: 11 }} />)}
+                  {team.is_admin && <Chip label="Admin" size="small" color="primary" sx={{ height: 20, fontSize: 11 }} />}
+                </Stack>
+              )}
+            </Box>
+            {team && <QuotaMeter team={team} />}
+            <Divider />
+            {relayUrl && (
+              <MenuItem component="a" href={consoleLink(relayUrl)} onClick={() => setAccountAnchor(null)}>
+                <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon>Enterprise Console
+              </MenuItem>
+            )}
+            {relayUrl && team?.byok_allowed && (
+              <MenuItem component="a" href={consoleLink(relayUrl, '#my')} onClick={() => setAccountAnchor(null)}>
+                <ListItemIcon><KeyIcon fontSize="small" /></ListItemIcon>Personal API keys
+              </MenuItem>
+            )}
+            {team?.update_available && onUpgradeWorkspace && (
+              <MenuItem onClick={() => { setAccountAnchor(null); onUpgradeWorkspace(); }}>
+                <ListItemIcon><UpgradeIcon fontSize="small" color="primary" /></ListItemIcon>Upgrade workspace
+              </MenuItem>
+            )}
+            <MenuItem onClick={() => { setAccountAnchor(null); onLogout(); }}>
+              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>Sign out
+            </MenuItem>
+          </Menu>
+        </>
+      )}
     </Stack>
   );
 }
@@ -126,7 +222,7 @@ interface BarProps extends RailProps {
   onOpenSessions: () => void;
 }
 
-export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices, onOpenSessions }: BarProps) {
+export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { shows, uiPlugins } = useShown(view, pluginId, plugins);
   const inMore = view === 'plugin' || MORE.some((d) => d.view === view);
@@ -137,7 +233,7 @@ export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch
         {shows('tasks') && <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />}
         <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
         <BottomNavigationAction value="search" label="Search" icon={<SearchIcon />} onClick={onSearch} />
-        <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
+        <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread && !groupsUnread && !team?.update_available}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
       </BottomNavigation>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
         <MenuItem onClick={(e) => { setAnchor(null); onNotices(e.currentTarget); }}>
@@ -153,9 +249,30 @@ export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch
         })}
         {MORE.filter((d) => shows(d.view)).map(({ view: v, label, Icon }) => (
           <MenuItem key={v} selected={v === view} onClick={() => { setAnchor(null); onNavigate(v); }}>
-            <ListItemIcon><Icon fontSize="small" /></ListItemIcon>{label}
+            <ListItemIcon><Badge badgeContent={v === 'groups' ? groupsUnread : 0} color="primary"><Icon fontSize="small" /></Badge></ListItemIcon>{label}
           </MenuItem>
         ))}
+        {onLogout && [
+          <Divider key="session-divider" />,
+          ...(relayUrl ? [
+            <MenuItem key="console" component="a" href={consoleLink(relayUrl)} onClick={() => setAnchor(null)}>
+              <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon>Enterprise Console
+            </MenuItem>,
+          ] : []),
+          ...(relayUrl && team?.byok_allowed ? [
+            <MenuItem key="keys" component="a" href={consoleLink(relayUrl, '#my')} onClick={() => setAnchor(null)}>
+              <ListItemIcon><KeyIcon fontSize="small" /></ListItemIcon>Personal API keys
+            </MenuItem>,
+          ] : []),
+          ...(team?.update_available && onUpgradeWorkspace ? [
+            <MenuItem key="upgrade" onClick={() => { setAnchor(null); onUpgradeWorkspace(); }}>
+              <ListItemIcon><UpgradeIcon fontSize="small" color="primary" /></ListItemIcon>Upgrade workspace
+            </MenuItem>,
+          ] : []),
+          <MenuItem key="logout" onClick={() => { setAnchor(null); onLogout(); }}>
+            <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>Sign out
+          </MenuItem>,
+        ]}
       </Menu>
     </>
   );

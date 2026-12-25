@@ -1,10 +1,12 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -220,14 +222,120 @@ func (m *Manager) SendFrame(serverID uuid.UUID, f wireFrame) error {
 	}
 }
 
-func (m *Manager) SendHumanMessage(ctx context.Context, channelID uuid.UUID, body string) error {
+func (m *Manager) SendHumanMessage(ctx context.Context, channelID uuid.UUID, body string, attachments ...store.PeerAttachment) error {
 	ch, err := m.store.GetPeerChannel(ctx, channelID)
 	if err != nil {
 		return err
 	}
+	var wireAtts []wireAttachment
+	for _, a := range attachments {
+		wireAtts = append(wireAtts, wireAttachment{ID: a.ID, Name: a.Name, ContentType: a.ContentType, Size: a.Size})
+	}
 	return m.SendFrame(ch.ServerID, wireFrame{
-		Type: "message.send", ChannelID: ch.RemoteID, SenderType: "human", Body: body, HopCount: 0,
+		Type: "message.send", ChannelID: ch.RemoteID, SenderType: "human", Body: body, Attachments: wireAtts, HopCount: 0,
 	})
+}
+
+func (m *Manager) SendTyping(ctx context.Context, channelID uuid.UUID, senderType string, active bool) error {
+	ch, err := m.store.GetPeerChannel(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	if senderType != "agent" {
+		senderType = "human"
+	}
+	return m.SendFrame(ch.ServerID, wireFrame{
+		Type: "typing", ChannelID: ch.RemoteID, SenderType: senderType, Active: active,
+	})
+}
+
+func (m *Manager) MarkChannelRead(ctx context.Context, channelID uuid.UUID, seq int64) error {
+	ch, err := m.store.GetPeerChannel(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	if seq <= 0 {
+		seq = ch.LastSeq
+	}
+	if err := m.store.UpdatePeerChannel(ctx, channelID, nil, true); err != nil {
+		return err
+	}
+	_ = m.SendFrame(ch.ServerID, wireFrame{Type: "channel.read", ChannelID: ch.RemoteID, Seq: seq})
+	m.emit("peer_status", map[string]any{"server_id": ch.ServerID})
+	return nil
+}
+
+func (m *Manager) serverSession(ctx context.Context, serverID uuid.UUID) (httpBase, token string, err error) {
+	srv, err := m.store.GetPeerServer(ctx, serverID)
+	if err != nil {
+		return "", "", err
+	}
+	m.mu.Lock()
+	sc := m.conns[serverID]
+	m.mu.Unlock()
+	if sc == nil {
+		return "", "", errors.New("server is not connected")
+	}
+	sc.mu.RLock()
+	tok := sc.token
+	sc.mu.RUnlock()
+	if tok == "" {
+		return "", "", errors.New("server session not ready")
+	}
+	return wsToHTTP(srv.URL), tok, nil
+}
+
+func (m *Manager) UploadAttachment(ctx context.Context, serverID uuid.UUID, filename, contentType string, data []byte) (store.PeerAttachment, error) {
+	httpBase, tok, err := m.serverSession(ctx, serverID)
+	if err != nil {
+		return store.PeerAttachment{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpBase+"/v1/attachments", bytes.NewReader(data))
+	if err != nil {
+		return store.PeerAttachment{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("X-Filename", filename)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return store.PeerAttachment{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return store.PeerAttachment{}, fmt.Errorf("upload failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	var att store.PeerAttachment
+	if err := json.NewDecoder(resp.Body).Decode(&att); err != nil {
+		return store.PeerAttachment{}, err
+	}
+	return att, nil
+}
+
+func (m *Manager) DownloadAttachment(ctx context.Context, serverID uuid.UUID, attID string) (data []byte, contentType, disposition string, err error) {
+	httpBase, tok, err := m.serverSession(ctx, serverID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpBase+"/v1/attachments/"+attID, nil)
+	if err != nil {
+		return nil, "", "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", "", fmt.Errorf("attachment not found (%d)", resp.StatusCode)
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, 11<<20))
+	return data, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), err
 }
 
 func (m *Manager) CreateChannel(ctx context.Context, serverID uuid.UUID, name string) error {
@@ -373,7 +481,7 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 			_, _, _ = m.store.InsertPeerMessage(ctx, store.PeerMessage{
 				ChannelID: ch.ID, RemoteSeq: wm.Seq, SenderID: wm.SenderID, SenderName: wm.SenderName,
 				SenderType: wm.SenderType, IsSelf: wm.SenderID == srv.MemberID, Body: wm.Body,
-				HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
+				Attachments: wireToStoreAttachments(wm.Attachments), HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
 			})
 		}
 	}
@@ -412,12 +520,66 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				})
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
+		case "channels.sync":
+			for _, rc := range f.Channels {
+				_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
+					ServerID: srv.ID, RemoteID: rc.ID, Kind: rc.Kind, Name: rc.Name,
+					PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
+				})
+			}
+			m.emit("peer_status", map[string]any{"server_id": srv.ID})
 		case "member.new":
 			if f.Member != nil {
 				sc.mu.Lock()
-				sc.members = append(sc.members, *f.Member)
+				replaced := false
+				for i := range sc.members {
+					if sc.members[i].ID == f.Member.ID {
+						sc.members[i] = *f.Member
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					sc.members = append(sc.members, *f.Member)
+				}
 				sc.mu.Unlock()
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
+			}
+		case "member.removed":
+			if f.MemberID != "" {
+				sc.mu.Lock()
+				kept := sc.members[:0]
+				for _, mem := range sc.members {
+					if mem.ID != f.MemberID {
+						kept = append(kept, mem)
+					}
+				}
+				sc.members = kept
+				sc.mu.Unlock()
+				m.emit("peer_status", map[string]any{"server_id": srv.ID})
+			}
+		case "presence.update":
+			if f.MemberID != "" {
+				sc.mu.Lock()
+				for i := range sc.members {
+					if sc.members[i].ID == f.MemberID {
+						sc.members[i].Online = f.Online
+						break
+					}
+				}
+				sc.mu.Unlock()
+				m.emit("peer_status", map[string]any{"server_id": srv.ID})
+			}
+		case "typing":
+			if ch, err := m.store.GetPeerChannelByRemote(ctx, srv.ID, f.ChannelID); err == nil {
+				m.emit("peer_typing", map[string]any{
+					"server_id":   srv.ID,
+					"channel_id":  ch.ID,
+					"member_id":   f.MemberID,
+					"sender_name": f.SenderName,
+					"sender_type": f.SenderType,
+					"active":      f.Active,
+				})
 			}
 		case "message.new":
 			if f.Message != nil {
@@ -440,12 +602,27 @@ func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID,
 	isSelf := wm.SenderID == srv.MemberID
 	msg, inserted, err := m.store.InsertPeerMessage(ctx, store.PeerMessage{
 		ChannelID: ch.ID, RemoteSeq: wm.Seq, SenderID: wm.SenderID, SenderName: wm.SenderName,
-		SenderType: wm.SenderType, IsSelf: isSelf, Body: wm.Body, HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
+		SenderType: wm.SenderType, IsSelf: isSelf, Body: wm.Body,
+		Attachments: wireToStoreAttachments(wm.Attachments), HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
 	})
 	if err != nil || !inserted {
 		return
 	}
 	m.emit("peer_message", map[string]any{"server_id": serverID, "channel_id": ch.ID, "message": msg})
+	if !isSelf && m.notify != nil && (ch.Kind == "dm" || strings.Contains(strings.ToLower(msg.Body), "@"+strings.ToLower(srv.DisplayName))) {
+		title := fmt.Sprintf("%s in %s", msg.SenderName, ch.Name)
+		if ch.Kind == "dm" {
+			title = fmt.Sprintf("DM from %s", msg.SenderName)
+		}
+		preview := msg.Body
+		if preview == "" && len(msg.Attachments) > 0 {
+			preview = fmt.Sprintf("Sent %d attachment(s)", len(msg.Attachments))
+		}
+		if len(preview) > 120 {
+			preview = preview[:117] + "…"
+		}
+		m.notify(agent.Notice{Title: title, Body: preview, Urgent: ch.Kind == "dm"})
+	}
 	if isSelf || !srv.Enabled || srv.Mode != "auto_reply" {
 		return
 	}
@@ -461,6 +638,17 @@ func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID,
 			log.Printf("peer runner (%s/%s): %v", srv.Name, ch.Name, err)
 		}
 	}()
+}
+
+func wireToStoreAttachments(atts []wireAttachment) []store.PeerAttachment {
+	if len(atts) == 0 {
+		return nil
+	}
+	out := make([]store.PeerAttachment, len(atts))
+	for i, a := range atts {
+		out[i] = store.PeerAttachment{ID: a.ID, Name: a.Name, ContentType: a.ContentType, Size: a.Size}
+	}
+	return out
 }
 
 func shouldActivate(srv store.PeerServer, ch store.PeerChannel, body string) bool {

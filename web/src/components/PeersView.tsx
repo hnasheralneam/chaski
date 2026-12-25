@@ -5,15 +5,20 @@ import {
   Select, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import BackIcon from '@mui/icons-material/ArrowBack';
+import CloseIcon from '@mui/icons-material/Close';
+import ForumIcon from '@mui/icons-material/ForumOutlined';
 import LockOpenIcon from '@mui/icons-material/LockOpenOutlined';
+import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import TagIcon from '@mui/icons-material/Tag';
+import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import { api } from '../api';
-import type { PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer } from '../types';
+import type { PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PeerTypingEvent } from '../types';
 import { m3Tokens } from '../theme/m3';
 import { JoinServerDialog } from './JoinServerDialog';
 import { PeerRequestCard } from './PeerRequestCard';
@@ -23,11 +28,25 @@ interface Props {
   models: string[];
   modelLabels: Record<string, string>;
   version: number;
+  typing?: Record<string, (PeerTypingEvent & { at: number })[]>;
+  onStartChat?: (prompt: string, title?: string) => void;
+  onOpenWiki?: (slug: string) => void;
   onToast: (msg: string) => void;
   onError: (e: unknown) => void;
 }
 
-export function PeersView({ isMobile, models, modelLabels, version, onToast, onError }: Props) {
+const WIKI_REF_RE = /(?:\[\[([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)\]\]|wiki:([a-z0-9_-]+(?:\/[a-z0-9_-]+)?))/gi;
+
+function extractWikiRefs(text: string): string[] {
+  const refs = new Set<string>();
+  for (const m of text.matchAll(WIKI_REF_RE)) {
+    const slug = (m[1] || m[2] || '').trim();
+    if (slug) refs.add(slug);
+  }
+  return [...refs];
+}
+
+export function PeersView({ isMobile, models, modelLabels, version, typing, onStartChat, onOpenWiki, onToast, onError }: Props) {
   const [servers, setServers] = useState<PeerServer[]>([]);
   const [serverId, setServerId] = useState<string>('');
   const [channels, setChannels] = useState<PeerChannel[]>([]);
@@ -39,6 +58,10 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
   const [effectiveGrants, setEffectiveGrants] = useState<string[]>([]);
   const [composerText, setComposerText] = useState('');
   const [composerMode, setComposerMode] = useState<'human' | 'agent'>('human');
+  const [pendingAttachments, setPendingAttachments] = useState<PeerAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const typingTimerRef = useRef<number | undefined>(undefined);
   const [joinOpen, setJoinOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [grantsOpen, setGrantsOpen] = useState(false);
@@ -92,6 +115,10 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
       setMessages(r.messages || []);
       setRequests(r.pending_requests || []);
       setEffectiveGrants(r.effective_grants || []);
+      const lastSeq = r.messages?.[r.messages.length - 1]?.remote_seq ?? r.channel?.last_seq ?? 0;
+      if (lastSeq > (r.channel?.seen_seq ?? 0)) {
+        api.peerMarkRead(cid, lastSeq).catch(() => {});
+      }
     } catch (e) {
       onError(e);
     }
@@ -104,15 +131,51 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
 
   const send = async () => {
     const text = composerText.trim();
-    if (!text || !channelId) return;
+    if ((!text && pendingAttachments.length === 0) || !channelId) return;
+    const atts = pendingAttachments;
     setComposerText('');
+    setPendingAttachments([]);
+    if (typingTimerRef.current) {
+      window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = undefined;
+      api.peerTyping(channelId, false).catch(() => {});
+    }
     try {
-      await api.peerSendMessage(channelId, text, composerMode);
+      await api.peerSendMessage(channelId, text, composerMode, atts.length ? atts : undefined);
       if (composerMode === 'agent') onToast('Asked your Chaski to reply');
       loadMessages(channelId);
     } catch (e) {
       setComposerText(text);
+      setPendingAttachments(atts);
       onError(e);
+    }
+  };
+
+  const handleTypingChange = (next: string) => {
+    setComposerText(next);
+    if (!channelId || composerMode !== 'human') return;
+    if (!typingTimerRef.current && next.trim()) {
+      api.peerTyping(channelId, true).catch(() => {});
+    }
+    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(() => {
+      typingTimerRef.current = undefined;
+      api.peerTyping(channelId, false).catch(() => {});
+    }, 3500);
+  };
+
+  const handleAttach = async (files: FileList | null) => {
+    if (!files || !activeServer) return;
+    setUploading(true);
+    try {
+      for (const f of Array.from(files)) {
+        const att = await api.peerUploadAttachment(activeServer.id, f);
+        setPendingAttachments((prev) => [...prev, att]);
+      }
+    } catch (e) {
+      onError(e);
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -166,8 +229,9 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
             {groupChannels.map((c) => (
               <ListItemButton key={c.id} selected={c.id === channelId} onClick={() => setChannelId(c.id)} sx={{ borderRadius: 3, mb: 0.25 }}>
                 <TagIcon sx={{ fontSize: 16, mr: 1, color: 'text.secondary' }} />
-                <ListItemText primary={c.name} slotProps={{ primary: { variant: 'body2', noWrap: true, fontWeight: c.last_seq > c.seen_seq ? 700 : 400 } }} />
-                {c.pending_requests > 0 && <Badge badgeContent={c.pending_requests} color="primary" sx={{ mr: 1 }} />}
+                <ListItemText primary={c.name} slotProps={{ primary: { variant: 'body2', noWrap: true, fontWeight: (c.unread_count || 0) > 0 || c.last_seq > c.seen_seq ? 700 : 400 } }} />
+                {(c.unread_count || 0) > 0 && <Chip size="small" color="primary" label={c.unread_count} sx={{ height: 18, fontSize: 11, mr: 0.5 }} />}
+                {c.pending_requests > 0 && <Badge badgeContent={c.pending_requests} color="secondary" sx={{ mr: 1 }} />}
               </ListItemButton>
             ))}
           </List>
@@ -177,13 +241,20 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
             <IconButton size="small" aria-label="New direct chat" onClick={() => setNewDMOpen(true)}><AddIcon sx={{ fontSize: 16 }} /></IconButton>
           </Stack>
           <List dense disablePadding>
-            {dmChannels.map((c) => (
-              <ListItemButton key={c.id} selected={c.id === channelId} onClick={() => setChannelId(c.id)} sx={{ borderRadius: 3, mb: 0.25 }}>
-                <PersonIcon sx={{ fontSize: 16, mr: 1, color: 'text.secondary' }} />
-                <ListItemText primary={c.peer_name || c.name} slotProps={{ primary: { variant: 'body2', noWrap: true, fontWeight: c.last_seq > c.seen_seq ? 700 : 400 } }} />
-                {c.pending_requests > 0 && <Badge badgeContent={c.pending_requests} color="primary" sx={{ mr: 1 }} />}
-              </ListItemButton>
-            ))}
+            {dmChannels.map((c) => {
+              const peerOnline = members.find((m) => m.id === c.peer_member_id)?.online;
+              return (
+                <ListItemButton key={c.id} selected={c.id === channelId} onClick={() => setChannelId(c.id)} sx={{ borderRadius: 3, mb: 0.25 }}>
+                  <Box sx={{ position: 'relative', mr: 1, display: 'inline-flex' }}>
+                    <PersonIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+                    {peerOnline && <Box sx={{ position: 'absolute', right: -2, bottom: -1, width: 7, height: 7, borderRadius: '50%', bgcolor: 'success.main', border: `1px solid ${m3Tokens.canvas}` }} />}
+                  </Box>
+                  <ListItemText primary={c.peer_name || c.name} slotProps={{ primary: { variant: 'body2', noWrap: true, fontWeight: (c.unread_count || 0) > 0 || c.last_seq > c.seen_seq ? 700 : 400 } }} />
+                  {(c.unread_count || 0) > 0 && <Chip size="small" color="primary" label={c.unread_count} sx={{ height: 18, fontSize: 11, mr: 0.5 }} />}
+                  {c.pending_requests > 0 && <Badge badgeContent={c.pending_requests} color="secondary" sx={{ mr: 1 }} />}
+                </ListItemButton>
+              );
+            })}
           </List>
         </Box>
       ) : (
@@ -234,28 +305,66 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
 
           {/* Message stream */}
           <Stack spacing={1.5} sx={{ flex: 1, overflow: 'auto', px: { xs: 2, md: 3 }, py: 2 }}>
-            {messages.map((m) => (
-              <Stack key={m.id} alignItems={m.is_self ? 'flex-end' : 'flex-start'}>
-                <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mb: 0.25, px: 0.5 }}>
-                  <Typography variant="caption" fontWeight={600}>{m.sender_name}</Typography>
-                  <Chip
-                    size="small"
-                    icon={m.sender_type === 'agent' ? <SmartToyIcon sx={{ fontSize: 12 }} /> : <PersonIcon sx={{ fontSize: 12 }} />}
-                    label={m.sender_type === 'agent' ? 'Agent' : 'Human'}
-                    sx={{ height: 18, fontSize: 10 }}
-                  />
+            {messages.map((m) => {
+              const wikiRefs = extractWikiRefs(m.body || '');
+              return (
+                <Stack key={m.id} alignItems={m.is_self ? 'flex-end' : 'flex-start'}>
+                  <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mb: 0.25, px: 0.5 }}>
+                    <Typography variant="caption" fontWeight={600}>{m.sender_name}</Typography>
+                    <Chip
+                      size="small"
+                      icon={m.sender_type === 'agent' ? <SmartToyIcon sx={{ fontSize: 12 }} /> : <PersonIcon sx={{ fontSize: 12 }} />}
+                      label={m.sender_type === 'agent' ? 'Agent' : 'Human'}
+                      sx={{ height: 18, fontSize: 10 }}
+                    />
+                    {onStartChat && (
+                      <Tooltip title="Discuss in a new personal session">
+                        <IconButton
+                          size="small"
+                          sx={{ p: 0.25, opacity: 0.65, '&:hover': { opacity: 1 } }}
+                          onClick={() => onStartChat(
+                            `From ${activeServer.name} (${activeChannel.kind === 'dm' ? '@' + (activeChannel.peer_name || activeChannel.name) : '#' + activeChannel.name}), ${m.sender_name} wrote:\n\n> ${m.body}\n\nLet's discuss this.`,
+                            `${activeChannel.name}: ${m.sender_name}`,
+                          )}
+                        >
+                          <ForumIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                  <Box
+                    sx={{
+                      maxWidth: '75%', px: 2, py: 1.25, borderRadius: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                      bgcolor: m.is_self ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainerHigh,
+                      color: m.is_self ? m3Tokens.onSecondaryContainer : m3Tokens.onSurface,
+                    }}
+                  >
+                    {m.body && <Typography variant="body2">{m.body}</Typography>}
+                    {m.attachments && m.attachments.length > 0 && (
+                      <Stack spacing={1} sx={{ mt: m.body ? 1 : 0 }}>
+                        {m.attachments.map((att) => {
+                          const url = api.peerAttachmentURL(activeServer.id, att.id);
+                          return att.content_type.startsWith('image/') ? (
+                            <Box key={att.id} component="a" href={url} target="_blank" rel="noreferrer" sx={{ display: 'block' }}>
+                              <Box component="img" src={url} alt={att.name} sx={{ maxWidth: 280, maxHeight: 220, borderRadius: 2, display: 'block' }} />
+                            </Box>
+                          ) : (
+                            <Chip key={att.id} component="a" href={url} target="_blank" rel="noreferrer" clickable size="small" icon={<AttachFileIcon />} label={att.name} />
+                          );
+                        })}
+                      </Stack>
+                    )}
+                    {wikiRefs.length > 0 && onOpenWiki && (
+                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
+                        {wikiRefs.map((slug) => (
+                          <Chip key={slug} size="small" variant="outlined" icon={<MenuBookIcon sx={{ fontSize: 14 }} />} label={slug} onClick={() => onOpenWiki(slug)} sx={{ height: 22, fontSize: 11 }} />
+                        ))}
+                      </Stack>
+                    )}
+                  </Box>
                 </Stack>
-                <Box
-                  sx={{
-                    maxWidth: '75%', px: 2, py: 1.25, borderRadius: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    bgcolor: m.is_self ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainerHigh,
-                    color: m.is_self ? m3Tokens.onSecondaryContainer : m3Tokens.onSurface,
-                  }}
-                >
-                  <Typography variant="body2">{m.body}</Typography>
-                </Box>
-              </Stack>
-            ))}
+              );
+            })}
             {messages.length === 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 4 }}>
                 No messages yet in this {activeChannel.kind === 'dm' ? 'direct chat' : 'channel'}.
@@ -285,8 +394,28 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
             </Stack>
           )}
 
+          {/* Live typing indicator */}
+          {(() => {
+            const activeTypers = (typing?.[activeChannel.id] || []).filter((t) => Date.now() - t.at < 8000);
+            if (activeTypers.length === 0) return null;
+            const label = activeTypers.map((t) => (t.sender_type === 'agent' ? `${t.sender_name}'s agent is thinking…` : `${t.sender_name} is typing…`)).join(', ');
+            return (
+              <Typography variant="caption" color="text.secondary" sx={{ px: { xs: 2.5, md: 3.5 }, pb: 0.5, fontStyle: 'italic' }}>
+                {label}
+              </Typography>
+            );
+          })()}
+
           {/* Composer: Human-to-channel by default, explicit toggle to instruct agent */}
-          <Box sx={{ px: { xs: 2, md: 3 }, pb: 2, pt: 1 }}>
+          <Box sx={{ px: { xs: 2, md: 3 }, pb: 2, pt: 0.5 }}>
+            {pendingAttachments.length > 0 && (
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 0.75 }}>
+                {pendingAttachments.map((att) => (
+                  <Chip key={att.id} size="small" icon={<AttachFileIcon />} label={att.name} deleteIcon={<CloseIcon />} onDelete={() => setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))} />
+                ))}
+              </Stack>
+            )}
+            <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => { handleAttach(e.target.files); e.target.value = ''; }} />
             <Stack
               direction="row"
               alignItems="center"
@@ -306,17 +435,24 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
                   onClick={() => setComposerMode((m) => (m === 'human' ? 'agent' : 'human'))}
                 />
               </Tooltip>
+              {composerMode === 'human' && (
+                <Tooltip title="Attach file or image">
+                  <IconButton size="small" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+                    <AttachFileIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              )}
               <InputBase
                 fullWidth
                 multiline
                 maxRows={5}
                 placeholder={composerMode === 'agent' ? 'Privately instruct your Chaski to reply here…' : `Message ${activeChannel.kind === 'dm' ? '@' + (activeChannel.peer_name || activeChannel.name) : '#' + activeChannel.name}`}
                 value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
+                onChange={(e) => handleTypingChange(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
                 sx={{ fontSize: 14 }}
               />
-              <IconButton color="primary" disabled={!composerText.trim()} onClick={send}><SendIcon fontSize="small" /></IconButton>
+              <IconButton color="primary" disabled={!composerText.trim() && pendingAttachments.length === 0} onClick={send}><SendIcon fontSize="small" /></IconButton>
             </Stack>
           </Box>
         </Stack>
@@ -368,7 +504,11 @@ export function PeersView({ isMobile, models, modelLabels, version, onToast, onE
                   setNewDMOpen(false);
                 } catch (e) { onError(e); }
               }}>
-                <ListItemText primary={m.display_name} secondary={m.id} />
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: m.online ? 'success.main' : 'text.disabled', mr: 1.5, flexShrink: 0 }} />
+                <ListItemText
+                  primary={<Stack direction="row" alignItems="center" spacing={0.5}><span>{m.display_name}</span>{m.verified && <VerifiedIcon sx={{ fontSize: 14, color: 'primary.main' }} />}</Stack>}
+                  secondary={m.online ? 'Online' : 'Offline'}
+                />
               </ListItemButton>
             ))}
             {members.filter((m) => m.id !== activeServer?.member_id).length === 0 && (

@@ -23,7 +23,7 @@ func (a *SessionActor) userPayload(sess *store.Session, msg QueuedMessage, event
 	var blocks []string
 	contextHash := surface.LastContextHash
 
-	block := a.volatileContext(sess.WorkspacePath)
+	block := a.volatileContext(sess)
 	if h := shortHash(block); h != contextHash {
 		blocks, contextHash = append(blocks, block), h
 	}
@@ -69,7 +69,7 @@ func (a *SessionActor) instructions(sess *store.Session) []instructionFile {
 // aboutSession is the context a compaction puts next to its summary, since it replaces the messages that held it.
 func (a *SessionActor) aboutSession(sess *store.Session) func() compaction.Context {
 	return func() compaction.Context {
-		block, files := a.volatileContext(sess.WorkspacePath), a.instructions(sess)
+		block, files := a.volatileContext(sess), a.instructions(sess)
 		parts := []string{block}
 		for _, f := range files {
 			parts = append(parts, f.String())
@@ -78,13 +78,16 @@ func (a *SessionActor) aboutSession(sess *store.Session) func() compaction.Conte
 	}
 }
 
-func (a *SessionActor) volatileContext(workspace string) string {
+func (a *SessionActor) volatileContext(sess *store.Session) string {
 	var pages []string
 	if a.mgr.wiki != nil {
 		pages, _ = a.mgr.wiki.List()
 	}
 	line := fmt.Sprintf("[Context: date=%s | workspace=%s | wiki_pages=%s]",
-		time.Now().Format("2006-01-02 (Monday)"), workspace, strings.Join(pages, ","))
+		time.Now().Format("2006-01-02 (Monday)"), sess.WorkspacePath, strings.Join(pages, ","))
+	if sess.Approval == store.ApprovalPlan {
+		line += "\n[Mode: plan (read-only) — Explore with read, search, browser, and question tools. File writes, edits, and command execution are disabled. End your turn with a clear, actionable plan for the user to review before switching to execution mode.]"
+	}
 	if a.mgr.cfg.TeamContext != nil {
 		if t := a.mgr.cfg.TeamContext(); t != "" {
 			line += "\n" + t

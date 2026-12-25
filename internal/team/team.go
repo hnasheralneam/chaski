@@ -27,12 +27,27 @@ type Space struct {
 	Name string `json:"name"`
 }
 
-// Info is what the relay shares with this user at the moment.
+type UsageLimit struct {
+	Enabled      bool  `json:"enabled"`
+	DailyLimit   int64 `json:"daily_limit"`
+	MonthlyLimit int64 `json:"monthly_limit"`
+	DailyUsed    int64 `json:"daily_used"`
+	MonthlyUsed  int64 `json:"monthly_used"`
+}
+
+// Info is what Chaski Enterprise shares with this user at the moment.
 type Info struct {
-	Username   string   `json:"username"`
-	Spaces     []Space  `json:"spaces"`
-	MCPServers []string `json:"mcp_servers"`
-	ChatURL    string   `json:"chat_url"`
+	Username        string     `json:"username"`
+	DisplayName     string     `json:"display_name,omitempty"`
+	IsAdmin         bool       `json:"is_admin,omitempty"`
+	Roles           []string   `json:"roles,omitempty"`
+	ConsoleURL      string     `json:"console_url,omitempty"`
+	BYOKAllowed     bool       `json:"byok_allowed,omitempty"`
+	UsageLimit      UsageLimit `json:"usage_limit,omitempty"`
+	UpdateAvailable bool       `json:"update_available,omitempty"`
+	Spaces          []Space    `json:"spaces"`
+	MCPServers      []string   `json:"mcp_servers"`
+	ChatURL         string     `json:"chat_url"`
 }
 
 type Page struct {

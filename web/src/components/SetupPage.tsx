@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Link, List, ListItemButton, ListItemText, Stack, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DoneIcon from '@mui/icons-material/CheckCircleOutline';
+import ShieldIcon from '@mui/icons-material/ShieldOutlined';
 import { api } from '../api';
 import { aliasFor, contextLabel, listedContext, matchesQuery, type DiscoveredModel } from '../lib/models';
 import type { Endpoint, SettingsResponse } from '../lib/settings';
 import { m3Tokens } from '../theme/m3';
+import { AccessTokenSetting } from './AccessTokenSetting';
 import { EndpointDialog } from './EndpointDialog';
 import { SearchField } from './SearchField';
 import { Emblem, Loader } from './Shapes';
@@ -17,16 +19,19 @@ interface Props {
   config: SettingsResponse;
   /** The model answered and is saved as the default. */
   onDone: (response: SettingsResponse) => void;
+  /** Called when the access token is updated during onboarding. */
+  onAuthChange?: (response: SettingsResponse) => void;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 /** Takes the place of the start page until there is a model that works: a service, one of its models, and a test. */
-export function SetupPage({ config, onDone }: Props) {
+export function SetupPage({ config, onDone, onAuthChange }: Props) {
   const [endpoint, setEndpoint] = useState<Endpoint | null>(null);
   const [offered, setOffered] = useState<DiscoveredModel[]>();
   const [model, setModel] = useState<DiscoveredModel | null>(null);
   const [adding, setAdding] = useState(false);
+  const [showTokenForm, setShowTokenForm] = useState(false);
   const step = !endpoint ? 1 : !model ? 2 : 3;
 
   return (
@@ -47,6 +52,45 @@ export function SetupPage({ config, onDone }: Props) {
             ? <Models key={endpoint.id} endpoint={endpoint} initial={offered} onPick={setModel} onBack={() => setEndpoint(null)} />
             : <Test endpoint={endpoint} model={model} onDone={onDone} onBack={() => setModel(null)} />}
       </Box>
+      {!config.system.managed && (
+        <Box component="section" aria-label="Protect access" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', mt: 2, p: { xs: 2, md: 2.5 }, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>
+          {config.system.auth_required ? (
+            <Stack direction="row" spacing={1.25} alignItems="center">
+              <DoneIcon fontSize="small" sx={{ color: m3Tokens.primary }} />
+              <Typography variant="body2" color="text.secondary">
+                Access token is set. You can update or remove it anytime in <Link href="#/settings">Settings</Link>.
+              </Typography>
+            </Stack>
+          ) : (
+            <Stack spacing={1.5}>
+              <Stack direction="row" spacing={1.25} alignItems="flex-start">
+                <ShieldIcon fontSize="small" sx={{ color: m3Tokens.primary, mt: 0.25 }} />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="body2" fontWeight={600}>Recommended: Set an access token</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Anyone who can reach this address can use Chaski until a token is set. You can also do this later in Settings.
+                  </Typography>
+                </Box>
+                {!showTokenForm && (
+                  <Button size="small" variant="outlined" onClick={() => setShowTokenForm(true)} sx={{ flexShrink: 0 }}>
+                    Set token
+                  </Button>
+                )}
+              </Stack>
+              {showTokenForm && (
+                <AccessTokenSetting
+                  compact
+                  authRequired={false}
+                  onChange={(r) => {
+                    setShowTokenForm(false);
+                    onAuthChange?.(r);
+                  }}
+                />
+              )}
+            </Stack>
+          )}
+        </Box>
+      )}
       {adding && (
         <EndpointDialog
           endpoint={null} names={config.endpoints.map((e) => e.name)} onClose={() => setAdding(false)}

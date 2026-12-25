@@ -22,7 +22,30 @@ const (
 	DecisionAllow   = "allow"
 	DecisionSession = "session" // allow, and stop asking for this reason in this session
 	DecisionDeny    = "deny"
+	DecisionAnswer  = "answer" // answered a question tool prompt
 )
+
+// planAllowedBuiltins are the built-in tools permitted while a session is in plan mode.
+var planAllowedBuiltins = map[string]bool{
+	"read": true, "glob": true, "grep": true,
+	"wiki_list": true, "wiki_read": true,
+	"session_search": true, "session_read": true,
+	"web_search": true, "web_read": true,
+	"browser":    true,
+	"todo_write": true,
+	"question":   true,
+	"subagent":   true,
+}
+
+func isPlanAllowed(spec config.ToolSpec) bool {
+	if spec.Handler == "builtin" {
+		return planAllowedBuiltins[spec.Name]
+	}
+	if spec.Handler == "mcp" {
+		return spec.ReadOnly
+	}
+	return false
+}
 
 // Approval is a tool call waiting for a person.
 type Approval struct {
@@ -33,15 +56,19 @@ type Approval struct {
 	CallID    string    `json:"tool_call_id"`
 	Tool      string    `json:"tool"`
 	// Description is what an MCP server says about the tool.
-	Description string    `json:"description,omitempty"`
-	Subject     string    `json:"subject"`
-	Reason      string    `json:"reason"`
-	CreatedAt   time.Time `json:"created_at"`
+	Description string           `json:"description,omitempty"`
+	Subject     string           `json:"subject"`
+	Reason      string           `json:"reason"`
+	Questions   []QuestionPrompt `json:"questions,omitempty"`
+	CreatedAt   time.Time        `json:"created_at"`
 
 	answer chan approvalAnswer
 }
 
-type approvalAnswer struct{ decision, note, source string }
+type approvalAnswer struct {
+	decision, note, source string
+	answers                []QuestionAnswer
+}
 
 // ErrApprovalGone is returned for an approval that was already answered or whose turn has ended.
 var ErrApprovalGone = errors.New("this request is no longer waiting for an answer")
@@ -56,10 +83,7 @@ func rootOf(sess *store.Session) uuid.UUID {
 // authorize applies the approval rules to a resolved call and waits for a person when they say so. A nil error means go ahead.
 func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callID string, spec config.ToolSpec, args json.RawMessage) error {
 	action, reason := a.mgr.cfg.CheckApproval(spec, args)
-	switch action {
-	case config.ActionAllow:
-		return nil
-	case config.ActionDeny:
+	if action == config.ActionDeny {
 		return fmt.Errorf("blocked by an approval rule (%s). Do not try to work around it", cmp.Or(reason, "not allowed"))
 	}
 
@@ -67,6 +91,12 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	root, err := a.mgr.store.GetSession(ctx, rootID)
 	if err != nil {
 		return err
+	}
+	if root.Approval == store.ApprovalPlan && !isPlanAllowed(spec) {
+		return fmt.Errorf("denied in plan mode: %s is not allowed while planning (read-only). Explore with read, search, browser, or question tools, and end your turn with a plan for the user to review", spec.Name)
+	}
+	if action == config.ActionAllow {
+		return nil
 	}
 	if root.Approval == store.ApprovalFull || a.mgr.isGranted(rootID, spec.Name, reason) {
 		return nil

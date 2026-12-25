@@ -208,15 +208,12 @@ func main() {
 		logs.Info("tool %s is off: %s", name, reason)
 	}
 
-	if cfg.Discord.BotToken != "" && cfg.Discord.ChannelID != "" {
-		bridge, err := discord.New(cfg, st, mgr, bl)
-		if err != nil {
-			log.Fatalf("init discord: %v", err)
-		}
-		if err := bridge.Start(ctx); err != nil {
-			log.Fatalf("start discord: %v", err)
-		}
-		logs.Info("discord bridge active on channel %s", cfg.Discord.ChannelID)
+	discordMgr := discord.NewManager(ctx, cfg, st, mgr, bl)
+	if err := discordMgr.Start(); err != nil {
+		log.Fatalf("start discord: %v", err)
+	}
+	if _, ch := cfg.DiscordConfig(); ch != "" && discordMgr.Status().Connected {
+		logs.Info("discord bridge active on channel %s", ch)
 	}
 
 	webFS, err := web.DistFS()
@@ -224,7 +221,7 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	srv := api.NewServer(ctx, api.Deps{
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Logs: serverLog, Web: webFS,
+		Config: cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 

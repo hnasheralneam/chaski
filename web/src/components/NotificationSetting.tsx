@@ -31,7 +31,9 @@ export function NotificationSetting({ onError }: { onError: (e: unknown) => void
 
   return (
     <Stack spacing={0.5} alignItems="flex-start">
-      <FormControlLabel control={<Switch checked={sound} onChange={(e) => toggleSound(e.target.checked)} />} label="Play a sound when Chaski needs my approval" />
+      <Stack direction="row" alignItems="center">
+        <FormControlLabel control={<Switch checked={sound} onChange={(e) => toggleSound(e.target.checked)} />} label="Play a sound when Chaski needs my approval" />
+      </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ pb: 1 }}>While Chaski is open in this browser. Applies right away.</Typography>
       <Stack direction="row" alignItems="center">
         <FormControlLabel control={<Switch checked={on} disabled={busy || Boolean(problem)} onChange={(e) => toggle(e.target.checked)} />} label="Notify me in this browser" />

@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
-import type { Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -73,6 +73,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   authStatus: () => req<{ required: boolean; authorized: boolean }>('/api/auth/status'),
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
+  logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  setAuthToken: (token: string) => req<SettingsResponse>('/api/auth/token', { method: 'PUT', body: JSON.stringify({ token }) }),
   listSessions: (includeArchived = false) =>
     req<{ sessions: Session[]; approvals: PendingApproval[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
   createSession: (body: NewSession) => req<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(body) }),
@@ -145,11 +147,15 @@ export const api = {
     req<{ reply: string }>('/api/config/models/test', { method: 'POST', body: JSON.stringify({ endpoint, model }), signal }),
   removeEndpoint: (id: string) => req<SettingsResponse>(`/api/config/endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   putSettings: (settings: Settings) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  getDiscord: () => req<DiscordStatus>('/api/config/discord'),
+  saveDiscord: (body: { bot_token?: string; channel_id: string }) =>
+    req<DiscordStatus>('/api/config/discord', { method: 'PUT', body: JSON.stringify(body) }),
+  removeDiscord: () => req<DiscordStatus>('/api/config/discord', { method: 'DELETE' }),
 
   upload: (file: File) =>
     req<Attachment>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
-  decide: (id: string, decision: Decision, note = '') =>
-    req(`/api/approvals/${id}`, { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  decide: (id: string, decision: Decision, note = '', answers?: QuestionAnswer[]) =>
+    req(`/api/approvals/${id}`, { method: 'POST', body: JSON.stringify({ decision, note, ...(answers ? { answers } : {}) }) }),
   killJob: (id: string, jobId: string) => req(`/api/sessions/${id}/jobs/${jobId}`, { method: 'DELETE' }),
   branch: (id: string, seq: number) => req<Session>(`/api/sessions/${id}/branch`, { method: 'POST', body: JSON.stringify({ seq }) }),
   changes: (id: string) => req<{ changes: FileChange[] }>(`/api/sessions/${id}/changes`),
@@ -197,7 +203,7 @@ export const api = {
   pushUnsubscribe: (endpoint: string) => req('/api/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
   pushTest: () => req('/api/push/test', { method: 'POST' }),
 
-  peerServers: () => req<{ identity_id: string; servers: PeerServer[] }>('/api/peers/servers'),
+  peerServers: () => req<{ identity_id: string; servers: PeerServer[]; total_unread?: number }>('/api/peers/servers'),
   peerJoinServer: (invite_url: string, display_name: string) =>
     req<PeerServer>('/api/peers/servers/join', { method: 'POST', body: JSON.stringify({ invite_url, display_name }) }),
   peerUpdateServer: (id: string, patch: Partial<Pick<PeerServer, 'name' | 'mode' | 'default_activation' | 'model_alias' | 'enabled' | 'daily_turn_limit'>>) =>
@@ -208,8 +214,20 @@ export const api = {
     req(`/api/peers/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(body) }),
   peerMessages: (channelId: string) =>
     req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages`),
-  peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human') =>
-    req(`/api/peers/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify({ body, mode }) }),
+  peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human', attachments?: PeerAttachment[]) =>
+    req(`/api/peers/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify({ body, mode, attachments }) }),
+  peerMarkRead: (channelId: string, seq?: number) =>
+    req(`/api/peers/channels/${channelId}/read`, { method: 'POST', body: JSON.stringify({ seq: seq ?? 0 }) }),
+  peerTyping: (channelId: string, active: boolean) =>
+    req(`/api/peers/channels/${channelId}/typing`, { method: 'POST', body: JSON.stringify({ active }) }),
+  peerUploadAttachment: async (serverId: string, file: File): Promise<PeerAttachment> => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`/api/peers/servers/${serverId}/attachments`, { method: 'POST', body: fd });
+    if (!res.ok) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
+    return res.json();
+  },
+  peerAttachmentURL: (serverId: string, attId: string) => `/api/peers/servers/${serverId}/attachments/${attId}`,
   peerUpdateChannel: (channelId: string, body: { activation?: string; mark_seen?: boolean }) =>
     req(`/api/peers/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   peerGrants: (opts?: { server_id?: string; slug?: string }) => {
@@ -224,7 +242,7 @@ export const api = {
     req(`/api/peers/requests/${requestId}/resolve`, { method: 'POST', body: JSON.stringify(body) }),
 };
 
-export type Decision = 'allow' | 'session' | 'deny';
+export type Decision = 'allow' | 'session' | 'deny' | 'answer';
 
 export const blobURL = (a: Attachment) => `/api/blobs/${a.sha256}`;
 export const fileURL = (sessionId: string, path: string) => `/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;

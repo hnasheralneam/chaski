@@ -13,8 +13,8 @@ const authCookieName = "chaski_auth"
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := s.cfg.Server.AuthToken
-		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/status" {
+		token := s.cfg.AuthToken()
+		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -27,7 +27,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) isAuthorized(r *http.Request) bool {
-	expected := s.cfg.Server.AuthToken
+	expected := s.cfg.AuthToken()
 	if expected == "" {
 		return true
 	}
@@ -45,9 +45,27 @@ func (s *Server) isAuthorized(r *http.Request) bool {
 	return false
 }
 
+func setAuthCookie(w http.ResponseWriter, r *http.Request, token string) {
+	cookie := &http.Cookie{
+		Name:     authCookieName,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+	}
+	if token == "" {
+		cookie.Value = ""
+		cookie.MaxAge = -1
+	} else {
+		cookie.Value = url.QueryEscape(token) // cookies cannot hold every character a token may have
+		cookie.MaxAge = int((365 * 24 * time.Hour).Seconds())
+	}
+	http.SetCookie(w, cookie)
+}
+
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"required":   s.cfg.Server.AuthToken != "",
+		"required":   s.cfg.AuthToken() != "",
 		"authorized": s.isAuthorized(r),
 	})
 }
@@ -60,19 +78,33 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	expected := s.cfg.Server.AuthToken
+	expected := s.cfg.AuthToken()
 	if expected != "" && subtle.ConstantTimeCompare([]byte(body.Token), []byte(expected)) != 1 {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     authCookieName,
-		Value:    url.QueryEscape(body.Token), // cookies cannot hold every character a token may have
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int((365 * 24 * time.Hour).Seconds()),
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-	})
+	setAuthCookie(w, r, body.Token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	setAuthCookie(w, r, "")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetAuthToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := s.cfg.SetAuthToken(body.Token); err != nil {
+		writeSettingsErr(w, err)
+		return
+	}
+	// Keep the current browser signed in with the new token, or clear the cookie if removed.
+	setAuthCookie(w, r, body.Token)
+	writeJSON(w, http.StatusOK, s.settingsResponse())
 }

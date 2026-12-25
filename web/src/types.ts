@@ -14,7 +14,7 @@ export interface RequestHeader {
   header_hash: string;
 }
 
-export type ApprovalMode = 'ask' | 'full';
+export type ApprovalMode = 'ask' | 'full' | 'plan';
 
 /** What a session works toward on its own, one round after another. */
 export interface Goal {
@@ -94,6 +94,18 @@ export interface Attachment {
   path?: string;
 }
 
+export interface QuestionPrompt {
+  question: string;
+  choices?: string[];
+  multi_select?: boolean;
+}
+
+export interface QuestionAnswer {
+  question: string;
+  selected?: string[];
+  text?: string;
+}
+
 export interface Approval {
   id: string;
   session_id: string;
@@ -105,6 +117,7 @@ export interface Approval {
   /** The command, path, or arguments; empty for an MCP call without arguments. */
   subject: string;
   reason: string;
+  questions?: QuestionPrompt[];
   created_at: string;
 }
 
@@ -397,6 +410,7 @@ export interface PeerChannel {
   activation: 'inherit' | 'mention_only' | 'always' | 'muted';
   last_seq: number;
   seen_seq: number;
+  unread_count?: number;
   context_epoch: number;
   pending_requests: number;
   updated_at: string;
@@ -406,6 +420,16 @@ export interface PeerMember {
   id: string;
   display_name: string;
   role: string;
+  online?: boolean;
+  verified?: boolean;
+  roles?: string[];
+}
+
+export interface PeerAttachment {
+  id: string;
+  name: string;
+  content_type: string;
+  size: number;
 }
 
 export interface PeerMessage {
@@ -417,9 +441,19 @@ export interface PeerMessage {
   sender_type: 'human' | 'agent';
   is_self: boolean;
   body: string;
+  attachments?: PeerAttachment[];
   hop_count: number;
   context_epoch: number;
   created_at: string;
+}
+
+export interface PeerTypingEvent {
+  server_id: string;
+  channel_id: string;
+  member_id: string;
+  sender_name: string;
+  sender_type: 'human' | 'agent';
+  active: boolean;
 }
 
 export interface PeerGrant {

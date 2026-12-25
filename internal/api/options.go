@@ -11,7 +11,7 @@ import (
 
 func validateOptions(approval, effort string) error {
 	switch approval {
-	case "", store.ApprovalAsk, store.ApprovalFull:
+	case "", store.ApprovalAsk, store.ApprovalFull, store.ApprovalPlan:
 	default:
 		return fmt.Errorf("unknown approval mode %q", approval)
 	}

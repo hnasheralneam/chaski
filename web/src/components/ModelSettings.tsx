@@ -156,7 +156,7 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
       <Box>
         {managed ? (
           <Typography variant="body2" color="text.secondary">
-            Your organization provides these models through Chaski Relay. Personal keys, if you may use them, are added in the {managed.dashboard ? <Link href={managed.dashboard}>Relay dashboard</Link> : 'Relay dashboard'}.
+            Your organization provides these models through Chaski Enterprise. Personal keys, if you may use them, are added in the {managed.dashboard ? <Link href={`${managed.dashboard}/?return_to=${encodeURIComponent(window.location.pathname + window.location.hash)}#my`}>Enterprise Console</Link> : 'Enterprise Console'}.
           </Typography>
         ) : <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Add endpoint</Button>}
         {error && <Typography role="alert" variant="body2" color="error" sx={{ mt: 1 }}>{error}</Typography>}

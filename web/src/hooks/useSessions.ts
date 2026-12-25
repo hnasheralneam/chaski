@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Feed } from '../lib/feed';
 import { ApiError, api, connectWS, UnauthorizedError } from '../api';
-import type { PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
+import type { PeerTypingEvent, PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
 
 /** Runs fn at most once at a time; calls made meanwhile collapse into one trailing run. */
 function coalesce(fn: () => Promise<void>, delayMs: number): () => void {
@@ -76,6 +76,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   const [pluginsVersion, setPluginsVersion] = useState(0);
   const [noticesVersion, setNoticesVersion] = useState(0);
   const [peersVersion, setPeersVersion] = useState(0);
+  const [peerTyping, setPeerTyping] = useState<Record<string, (PeerTypingEvent & { at: number })[]>>({});
   const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(activeId);
@@ -227,6 +228,16 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         case 'plugins_updated':
           setPluginsVersion((v) => v + 1);
           return;
+        case 'peer_typing': {
+          const d = ev.data as PeerTypingEvent | undefined;
+          if (d?.channel_id && d.member_id) {
+            setPeerTyping((prev) => {
+              const cur = (prev[d.channel_id] || []).filter((t) => t.member_id !== d.member_id && Date.now() - t.at < 8000);
+              return { ...prev, [d.channel_id]: d.active ? [...cur, { ...d, at: Date.now() }] : cur };
+            });
+          }
+          return;
+        }
         case 'peer_message':
         case 'peer_status':
         case 'peer_request':
@@ -298,5 +309,5 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     });
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerTyping, connected, refreshSessions, refreshDetail };
 }

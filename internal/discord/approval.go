@@ -22,6 +22,10 @@ type messageRef struct{ channel, id string }
 
 // showApproval posts a request with buttons in the session's thread, and closes it once it is answered anywhere.
 func (b *Bridge) showApproval(ctx context.Context, req *agent.Approval, status string) {
+	if req.IsQuestion() {
+		b.showQuestion(ctx, req, status)
+		return
+	}
 	if status != "waiting" {
 		b.mu.Lock()
 		ref, ok := b.asked[req.ID]

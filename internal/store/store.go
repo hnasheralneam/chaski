@@ -24,10 +24,12 @@ const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
 const sessionColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
 	request_header, ` + sessionFields
 
-// Approval modes: ApprovalAsk applies the approval rules, ApprovalFull runs every allowed call without asking.
+// Approval modes: ApprovalAsk applies the approval rules, ApprovalFull runs every allowed call without asking,
+// ApprovalPlan explores read-only and ends with a plan before executing.
 const (
 	ApprovalAsk  = "ask"
 	ApprovalFull = "full"
+	ApprovalPlan = "plan"
 )
 
 type Store struct {

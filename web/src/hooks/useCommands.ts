@@ -12,6 +12,9 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import LightIcon from '@mui/icons-material/LightModeOutlined';
 import DarkIcon from '@mui/icons-material/DarkModeOutlined';
 import SystemIcon from '@mui/icons-material/BrightnessAutoOutlined';
+import LogoutIcon from '@mui/icons-material/Logout';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import KeyIcon from '@mui/icons-material/VpnKeyOutlined';
 import { exportURL } from '../api';
 import type { Command } from '../components/CommandPalette';
 import { DESTINATIONS, type View } from '../components/NavRail';
@@ -29,6 +32,9 @@ interface Options {
   onNew: () => void;
   onNavigate: (view: View, id?: string | null) => void;
   onStop: (id: string) => void;
+  onLogout?: () => void;
+  enterpriseUrl?: string;
+  byokAllowed?: boolean;
 }
 
 const THEMES = [
@@ -45,7 +51,7 @@ function download(url: string) {
 }
 
 /** What the command palette can run right now. */
-export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onStop }: Options): Command[] {
+export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onStop, onLogout, enterpriseUrl, byokAllowed }: Options): Command[] {
   const { mode, setMode } = useColorScheme();
   const commands: Command[] = [{ id: 'new', group: 'Go to', label: 'New session', keywords: 'chat create start', Icon: AddIcon, run: onNew }];
 
@@ -77,6 +83,20 @@ export function useCommands({ view, pluginId, plugins, session, actions, onNew, 
 
   for (const t of THEMES) {
     if (t.mode !== (mode ?? 'system')) commands.push({ id: `theme-${t.mode}`, group: 'Theme', label: t.label, keywords: 'appearance mode color', Icon: t.Icon, run: () => setMode(t.mode) });
+  }
+  if (enterpriseUrl) {
+    const go = (hash = '') => {
+      const clean = enterpriseUrl.replace(/\/+$/, '');
+      const ret = encodeURIComponent(window.location.pathname + window.location.hash);
+      window.location.href = `${clean}/?return_to=${ret}${hash}`;
+    };
+    commands.push({ id: 'enterprise-console', group: 'Organization', label: 'Open Enterprise Console', keywords: 'enterprise admin console dashboard team quota', Icon: OpenInNewIcon, run: () => go() });
+    if (byokAllowed) {
+      commands.push({ id: 'enterprise-keys', group: 'Organization', label: 'Manage personal API keys', keywords: 'byok keys api enterprise', Icon: KeyIcon, run: () => go('#my') });
+    }
+  }
+  if (onLogout) {
+    commands.push({ id: 'logout', group: 'Session', label: 'Sign out', keywords: 'logout lock token auth', Icon: LogoutIcon, run: onLogout });
   }
   return commands;
 }

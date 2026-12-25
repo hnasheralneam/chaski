@@ -41,6 +41,7 @@ type Deps struct {
 	MCP       *mcp.Manager
 	Plugins   *plugins.Manager
 	Peers     *peer.Manager
+	Discord   DiscordController
 	Logs      *logs.Log
 	Web       fs.FS
 }
@@ -57,6 +58,7 @@ type Server struct {
 	mcp       *mcp.Manager
 	plugins   *plugins.Manager
 	peers     *peer.Manager
+	discord   DiscordController
 	logs      *logs.Log
 	ws        *WSHub
 	webFS     fs.FS
@@ -67,7 +69,7 @@ type Server struct {
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
-		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
+		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, discord: d.Discord, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(), providers: &providers.List{},
 	}
 	s.startEventFanout(ctx)
@@ -79,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("PUT /api/auth/token", s.handleSetAuthToken)
 	mux.HandleFunc("GET /api/internal/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/ws", s.ws.ServeWS)
 
@@ -163,6 +167,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/config/endpoints/{id}", s.unlessManaged(s.handleRemoveEndpoint))
 	mux.HandleFunc("GET /api/config/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/config/settings", s.handlePutSettings)
+	mux.HandleFunc("GET /api/config/discord", s.handleGetDiscord)
+	mux.HandleFunc("PUT /api/config/discord", s.handlePutDiscord)
+	mux.HandleFunc("DELETE /api/config/discord", s.handleDeleteDiscord)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("there is no such API endpoint"))

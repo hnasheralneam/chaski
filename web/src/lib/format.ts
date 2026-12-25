@@ -74,6 +74,10 @@ export function parseArgs(raw: unknown): Record<string, any> {
 
 export function summarizeArgs(args: Record<string, any>, workspace: string): string {
   if (Array.isArray(args.todos)) return `${args.todos.filter((t) => t?.status === 'completed').length} of ${args.todos.length} done`;
+  if (Array.isArray(args.questions) && args.questions.length > 0) {
+    const first = String(args.questions[0]?.question ?? '').split('\n')[0];
+    return args.questions.length > 1 ? `${first} (+${args.questions.length - 1} more)` : first;
+  }
   const key = SUMMARY_KEYS.find((k) => typeof args[k] === 'string' && args[k]);
   if (!key) return Array.isArray(args.describe) ? `describe ${args.describe.join(', ')}` : '';
   const text = String(args[key]).split('\n')[0];

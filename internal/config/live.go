@@ -56,6 +56,109 @@ func (invalidError) Is(target error) bool { return target == ErrInvalidSettings 
 
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
+// AuthToken returns the configured access token safely.
+func (c *Config) AuthToken() string {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	return c.Server.AuthToken
+}
+
+// SetAuthToken updates server.auth_token in config.yaml and in memory.
+// An empty token disables token authentication.
+func (c *Config) SetAuthToken(token string) error {
+	c.sessionsMu.Lock()
+	if c.Server.Managed {
+		c.sessionsMu.Unlock()
+		return invalidError{ErrManaged}
+	}
+	if strings.Contains(token, "$") {
+		c.sessionsMu.Unlock()
+		return invalidError{errors.New("access token cannot contain $")}
+	}
+	if c.Server.AuthToken != token {
+		if err := c.saveServerKey("auth_token", token); err != nil {
+			c.sessionsMu.Unlock()
+			return fmt.Errorf("save config.yaml: %w", err)
+		}
+		c.Server.AuthToken = token
+	}
+	c.sessionsMu.Unlock()
+	if c.OnSettings != nil {
+		c.OnSettings()
+	}
+	return nil
+}
+
+// Discord returns the configured Discord bot token and channel ID safely.
+func (c *Config) DiscordConfig() (botToken, channelID string) {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	return c.Discord.BotToken, c.Discord.ChannelID
+}
+
+// SetDiscord updates discord.bot_token and discord.channel_id in config.yaml and in memory.
+func (c *Config) SetDiscord(botToken, channelID string) error {
+	c.sessionsMu.Lock()
+	if strings.Contains(botToken, "$") || strings.Contains(channelID, "$") {
+		c.sessionsMu.Unlock()
+		return invalidError{errors.New("Discord settings cannot contain $")}
+	}
+	if c.Discord.BotToken != botToken || c.Discord.ChannelID != channelID {
+		if err := c.saveSectionKeys("discord", map[string]any{
+			"bot_token":  botToken,
+			"channel_id": channelID,
+		}); err != nil {
+			c.sessionsMu.Unlock()
+			return fmt.Errorf("save config.yaml: %w", err)
+		}
+		c.Discord.BotToken = botToken
+		c.Discord.ChannelID = channelID
+	}
+	c.sessionsMu.Unlock()
+	if c.OnSettings != nil {
+		c.OnSettings()
+	}
+	return nil
+}
+
+func (c *Config) saveServerKey(key string, value any) error {
+	return c.saveSectionKeys("server", map[string]any{key: value})
+}
+
+func (c *Config) saveSectionKeys(section string, values map[string]any) error {
+	if c.path == "" {
+		return errors.New("no config file is loaded")
+	}
+	raw, err := os.ReadFile(c.path)
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return errors.New("the file is not a YAML mapping")
+	}
+	parent := child(doc.Content[0], section, yaml.MappingNode)
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		var node yaml.Node
+		if err := node.Encode(values[key]); err != nil {
+			return err
+		}
+		target := child(parent, key, node.Kind)
+		node.LineComment = target.LineComment
+		*target = node
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	return replaceFile(c.path, out.Bytes())
+}
+
 // Settings returns a consistent copy of the live settings.
 func (c *Config) Settings() Settings {
 	c.sessionsMu.RLock()

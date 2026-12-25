@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -21,7 +22,11 @@ func (s *Server) registerPeerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/peers/servers/{id}/channels", s.handlePeerCreateChannel)
 	mux.HandleFunc("GET /api/peers/channels/{id}/messages", s.handlePeerListMessages)
 	mux.HandleFunc("POST /api/peers/channels/{id}/messages", s.handlePeerSendMessage)
+	mux.HandleFunc("POST /api/peers/channels/{id}/read", s.handlePeerMarkRead)
+	mux.HandleFunc("POST /api/peers/channels/{id}/typing", s.handlePeerTyping)
 	mux.HandleFunc("PATCH /api/peers/channels/{id}", s.handlePeerUpdateChannel)
+	mux.HandleFunc("POST /api/peers/servers/{id}/attachments", s.handlePeerUploadAttachment)
+	mux.HandleFunc("GET /api/peers/servers/{id}/attachments/{attID}", s.handlePeerDownloadAttachment)
 	mux.HandleFunc("GET /api/peers/grants", s.handlePeerListGrants)
 	mux.HandleFunc("POST /api/peers/grants", s.handlePeerCreateGrant)
 	mux.HandleFunc("DELETE /api/peers/grants/{id}", s.handlePeerRevokeGrant)
@@ -39,7 +44,8 @@ func (s *Server) handlePeerListServers(w http.ResponseWriter, r *http.Request) {
 	if s.peers != nil {
 		id = s.peers.IdentityID()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"identity_id": id, "servers": servers})
+	totalUnread, _ := s.store.TotalPeerUnread(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"identity_id": id, "servers": servers, "total_unread": totalUnread})
 }
 
 func (s *Server) handlePeerJoinServer(w http.ResponseWriter, r *http.Request) {
@@ -215,16 +221,17 @@ func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Body string `json:"body"`
-		Mode string `json:"mode"` // "human" (default) | "agent"
+		Body        string                 `json:"body"`
+		Mode        string                 `json:"mode"` // "human" (default) | "agent"
+		Attachments []store.PeerAttachment `json:"attachments,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	body := strings.TrimSpace(req.Body)
-	if body == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("message body is required"))
+	if body == "" && len(req.Attachments) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("message body or attachment is required"))
 		return
 	}
 	if req.Mode == "agent" {
@@ -235,11 +242,111 @@ func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeOK(w)
 		return
 	}
-	if err := s.peers.SendHumanMessage(r.Context(), id, body); err != nil {
+	if err := s.peers.SendHumanMessage(r.Context(), id, body, req.Attachments...); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	writeOK(w)
+}
+
+func (s *Server) handlePeerMarkRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Seq int64 `json:"seq"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
+	if s.peers != nil {
+		if err := s.peers.MarkChannelRead(r.Context(), id, req.Seq); err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+	} else if err := s.store.UpdatePeerChannel(r.Context(), id, nil, true); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerTyping(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeOK(w)
+		return
+	}
+	var req struct {
+		Active bool `json:"active"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
+	_ = s.peers.SendTyping(r.Context(), id, "human", req.Active)
+	writeOK(w)
+}
+
+func (s *Server) handlePeerUploadAttachment(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, (10<<20)+64*1024)
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid multipart upload"))
+		return
+	}
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("file field required"))
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (10<<20)+1))
+	if err != nil || len(data) > 10<<20 {
+		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file exceeds 10 MiB limit"))
+		return
+	}
+	ct := hdr.Header.Get("Content-Type")
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	att, err := s.peers.UploadAttachment(r.Context(), id, hdr.Filename, ct, data)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, att)
+}
+
+func (s *Server) handlePeerDownloadAttachment(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	data, ct, disp, err := s.peers.DownloadAttachment(r.Context(), id, r.PathValue("attID"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	if disp != "" {
+		w.Header().Set("Content-Disposition", disp)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) handlePeerUpdateChannel(w http.ResponseWriter, r *http.Request) {

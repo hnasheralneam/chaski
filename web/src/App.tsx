@@ -12,7 +12,7 @@ import { useAttention } from './hooks/useAttention';
 import { useNotices } from './hooks/useNotices';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
-import { NavRail, BottomBar } from './components/NavRail';
+import { NavRail, BottomBar, DESTINATIONS } from './components/NavRail';
 import { SessionList } from './components/SessionList';
 import type { SessionActions } from './components/SessionMenu';
 import { ChatPage } from './components/ChatPage';
@@ -44,6 +44,7 @@ export function App() {
   const { view, sessionId, pluginId, navigate } = useRoute();
   const canvas = useColors()[useScheme()].canvas;
   const [auth, setAuth] = useState<'checking' | 'locked' | 'ready'>('checking');
+  const [authRequired, setAuthRequired] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -63,9 +64,18 @@ export function App() {
   const live = useSessions(auth === 'ready', sessionId, showArchived, onError);
   const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
 
-  useAttention(approvals, loaded);
-
   const { notices, unread, refresh: refreshNotices, markRead } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError);
+
+  const activeSession = view === 'chat' && sessionId
+    ? (detail?.session.id === sessionId ? detail.session : sessions.find((s) => s.id === sessionId))
+    : null;
+  const activePlugin = view === 'plugin' && pluginId ? plugins.find((p) => p.id === pluginId) : null;
+  const place = view === 'chat'
+    ? (activeSession?.title || 'Sessions')
+    : view === 'plugin'
+      ? (activePlugin?.nav || activePlugin?.name || 'Plugin')
+      : (DESTINATIONS.find((d) => d.view === view)?.label ?? '');
+  useAttention(approvals, loaded, place, unread);
   const [bell, setBell] = useState<HTMLElement | null>(null);
   const openNotices = (anchor: HTMLElement) => {
     setBell(anchor);
@@ -76,7 +86,11 @@ export function App() {
     let timer: number | undefined;
     let closed = false;
     const check = () => api.authStatus().then(
-      (s) => { if (!closed) setAuth(s.required && !s.authorized ? 'locked' : 'ready'); },
+      (s) => {
+        if (closed) return;
+        setAuthRequired(s.required);
+        setAuth(s.required && !s.authorized ? 'locked' : 'ready');
+      },
       () => {
         if (closed) return;
         setToast('Chaski cannot be reached. Trying again…');
@@ -190,6 +204,41 @@ export function App() {
       openChat(s.id);
     });
   }, [attempt, navigate, openChat, refreshSessions]);
+  const applyConfig = useCallback((r: SettingsResponse) => {
+    setConfig(r);
+    setAuthRequired(r.system.auth_required);
+  }, []);
+  const [groupsUnread, setGroupsUnread] = useState(0);
+  useEffect(() => {
+    if (auth !== 'ready') return;
+    api.peerServers().then((r) => setGroupsUnread(r.total_unread ?? 0)).catch(() => {});
+  }, [auth, live.peersVersion]);
+
+  const canLogout = auth === 'ready' && (authRequired || Boolean(config?.system.managed));
+  const relayUrl = config?.system.managed ? (config.system.enterprise_url || config.system.relay_url || undefined) : undefined;
+  const team = config?.system.team;
+  const upgradeWorkspace = useCallback(async () => {
+    try {
+      setToast('Upgrading workspace…');
+      await fetch('/console/api/my/instance/upgrade', { method: 'POST' });
+      window.location.reload();
+    } catch (e) {
+      onError(e);
+    }
+  }, [onError]);
+  const logout = useCallback(async () => {
+    if (config?.system.managed) {
+      const base = new URL(config.system.enterprise_url || config.system.relay_url || '/', window.location.origin);
+      window.location.href = new URL('/console/auth/logout', base).toString();
+      return;
+    }
+    try {
+      await api.logout();
+      setAuth('locked');
+    } catch (e) {
+      onError(e);
+    }
+  }, [config?.system.managed, config?.system.enterprise_url, config?.system.relay_url, onError]);
   const commands = useCommands({
     view,
     pluginId,
@@ -199,6 +248,9 @@ export function App() {
     onNew: startNew,
     onNavigate: (v, id) => navigate(v, id),
     onStop: (id) => attempt(() => api.stopSession(id)),
+    onLogout: canLogout ? logout : undefined,
+    enterpriseUrl: relayUrl,
+    byokAllowed: team?.byok_allowed,
   });
 
   const list = (
@@ -212,7 +264,7 @@ export function App() {
   return (
     <>
       <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
-        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} onNotices={openNotices} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgradeWorkspace} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
@@ -227,7 +279,7 @@ export function App() {
               Connection lost. Reconnecting…
             </Typography>
           )}
-          {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={setConfig} /></Suspense>}
+          {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
           {view === 'chat' && !settingUp && (
             <ChatPage
               sessionId={sessionId}
@@ -252,12 +304,12 @@ export function App() {
           )}
           {view !== 'chat' && auth === 'ready' && (
             <Suspense fallback={<ViewFallback />}>
-              {view === 'groups' && <PeersView isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} onToast={setToast} onError={onError} />}
+              {view === 'groups' && <PeersView isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} typing={live.peerTyping} onStartChat={startPluginChat} onOpenWiki={() => navigate('wiki')} onToast={setToast} onError={onError} />}
               {view === 'tasks' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
               {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-              {view === 'settings' && <SettingsView plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
+              {view === 'settings' && <SettingsView plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
               {view === 'plugin' && pluginId && (
                 <PluginView
                   key={pluginId}
@@ -271,7 +323,7 @@ export function App() {
               )}
             </Suspense>
           )}
-          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} onNotices={openNotices} onOpenSessions={() => setDrawerOpen(true)} />}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 

@@ -50,7 +50,7 @@ export function StartOverview({ sessions, approvals, folder, onOpen, onFolder }:
     <Stack spacing={1.5} sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 3 }}>
       {approvals.length > 0 && (
         <Group title="Waiting for you">
-          {approvals.map((a) => <Row key={a.id} icon={<ApprovalIcon color="primary" sx={{ fontSize: 20 }} />} title={a.title} detail={`${a.reason || `Allow ${a.tool}?`}: ${(a.subject || a.tool).split('\n')[0]}`} end={ago(a.created_at)} onClick={() => onOpen(a.root_id)} />)}
+          {approvals.map((a) => <Row key={a.id} icon={<ApprovalIcon color="primary" sx={{ fontSize: 20 }} />} title={a.title} detail={a.questions?.length ? (a.subject ? `${a.reason} (${a.subject})` : a.reason) : `${a.reason || `Allow ${a.tool}?`}: ${(a.subject || a.tool).split('\n')[0]}`} end={ago(a.created_at)} onClick={() => onOpen(a.root_id)} />)}
         </Group>
       )}
       {running.length > 0 && (

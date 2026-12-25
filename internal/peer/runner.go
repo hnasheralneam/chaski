@@ -103,6 +103,10 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	wire := buildPeerMessages(srv, ch, granted, history, ownerInstruction)
 	silent := false
 	var finalText string
+	_ = m.SendFrame(srv.ID, wireFrame{Type: "typing", ChannelID: ch.RemoteID, SenderType: "agent", Active: true})
+	defer func() {
+		_ = m.SendFrame(srv.ID, wireFrame{Type: "typing", ChannelID: ch.RemoteID, SenderType: "agent", Active: false})
+	}()
 
 	for step := 0; step < 5; step++ {
 		resp, err := m.llm.StreamChat(ctx, llm.ChatRequest{

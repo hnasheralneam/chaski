@@ -41,6 +41,34 @@ export interface Settings {
   show_thinking: boolean;
 }
 
+export interface TeamUsageLimit {
+  enabled: boolean;
+  daily_limit: number;
+  monthly_limit: number;
+  daily_used: number;
+  monthly_used: number;
+}
+
+export interface TeamStatus {
+  username: string;
+  display_name?: string;
+  is_admin?: boolean;
+  roles?: string[];
+  console_url?: string;
+  byok_allowed?: boolean;
+  usage_limit?: TeamUsageLimit;
+  update_available?: boolean;
+}
+
+export interface DiscordStatus {
+  enabled: boolean;
+  token_set: boolean;
+  channel_id: string;
+  connected: boolean;
+  bot_username?: string;
+  error?: string;
+}
+
 export interface SystemInfo {
   listen_addr: string;
   loopback: boolean;
@@ -50,8 +78,12 @@ export interface SystemInfo {
   workspace_path: string;
   config_dir: string;
   discord_enabled: boolean;
+  discord_token_set?: boolean;
+  discord_channel_id?: string;
   managed?: boolean;
+  enterprise_url?: string;
   relay_url?: string;
+  team?: TeamStatus;
   unavailable_tools: Record<string, string>;
   /** Why no chat can start: there is no usable default model. */
   model_problem?: string;

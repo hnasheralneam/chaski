@@ -128,7 +128,40 @@ func TestLoginWorksWithAnyToken(t *testing.T) {
 		s.do("POST", "/api/auth/login", `{"token":"wrong"}`, 401)
 		s.do("POST", "/api/auth/login", fmt.Sprintf(`{"token":%q}`, token), 200)
 		s.do("GET", "/api/sessions", "", 200)
+		s.do("POST", "/api/auth/logout", "", 200)
+		if raw := s.do("GET", "/api/auth/status", "", 200); !strings.Contains(raw, `"authorized":false`) {
+			t.Fatal(raw)
+		}
+		s.do("GET", "/api/sessions", "", 401)
 	}
+}
+
+func TestSetAuthToken(t *testing.T) {
+	s := newSite(t, "")
+	s.do("GET", "/api/sessions", "", 200)
+
+	// Setting a token rejects $ because config.yaml expands env refs on load.
+	s.do("PUT", "/api/auth/token", `{"token":"bad$tok"}`, 400)
+
+	// Setting a token enables auth and keeps the caller signed in.
+	raw := s.do("PUT", "/api/auth/token", `{"token":"new-secret-123"}`, 200)
+	if !strings.Contains(raw, `"auth_required":true`) {
+		t.Fatalf("expected auth_required:true, got %s", raw)
+	}
+	s.do("GET", "/api/sessions", "", 200)
+
+	// Logging out now blocks access until signed in again.
+	s.do("POST", "/api/auth/logout", "", 200)
+	s.do("GET", "/api/sessions", "", 401)
+	s.do("POST", "/api/auth/login", `{"token":"new-secret-123"}`, 200)
+	s.do("GET", "/api/sessions", "", 200)
+
+	// Clearing the token disables auth again.
+	raw = s.do("PUT", "/api/auth/token", `{"token":""}`, 200)
+	if !strings.Contains(raw, `"auth_required":false`) {
+		t.Fatalf("expected auth_required:false, got %s", raw)
+	}
+	s.do("GET", "/api/sessions", "", 200)
 }
 
 func TestUnknownAddresses(t *testing.T) {
