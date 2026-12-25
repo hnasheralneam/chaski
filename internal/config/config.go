@@ -49,6 +49,8 @@ type Config struct {
 type ServerConfig struct {
 	ListenAddr string `yaml:"listen_addr"`
 	AuthToken  string `yaml:"auth_token"`
+	Managed    bool   `yaml:"managed,omitempty"`
+	RelayURL   string `yaml:"relay_url,omitempty"`
 }
 
 type DatabaseConfig struct {
@@ -197,6 +199,14 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	}
 	if addr := os.Getenv("CHASKI_LISTEN_ADDR"); addr != "" {
 		cfg.Server.ListenAddr = addr
+	}
+	if os.Getenv("CHASKI_MANAGED") == "1" || os.Getenv("CHASKI_MANAGED") == "true" {
+		cfg.Server.Managed = true
+	}
+	if u := os.Getenv("CHASKI_RELAY_URL"); u != "" {
+		cfg.Server.RelayURL = u
+	} else if cfg.Server.Managed && cfg.Server.RelayURL == "" {
+		cfg.Server.RelayURL = "/relay"
 	}
 	if cfg.Agent.MaxSteps <= 0 {
 		cfg.Agent.MaxSteps = 100

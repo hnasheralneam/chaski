@@ -34,6 +34,8 @@ export interface SystemInfo {
   workspace_path: string;
   config_dir: string;
   discord_enabled: boolean;
+  managed?: boolean;
+  relay_url?: string;
   unavailable_tools: Record<string, string>;
 }
 

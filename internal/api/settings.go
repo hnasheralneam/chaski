@@ -21,6 +21,8 @@ type systemInfo struct {
 	WorkspacePath    string            `json:"workspace_path"`
 	ConfigDir        string            `json:"config_dir"`
 	DiscordEnabled   bool              `json:"discord_enabled"`
+	Managed          bool              `json:"managed,omitempty"`
+	RelayURL         string            `json:"relay_url,omitempty"`
 	UnavailableTools map[string]string `json:"unavailable_tools"`
 }
 
@@ -56,6 +58,8 @@ func (s *Server) settingsResponse() settingsResponse {
 			WorkspacePath:    s.cfg.Workspace.Path,
 			ConfigDir:        s.cfg.Workspace.ConfigDir,
 			DiscordEnabled:   s.cfg.Discord.BotToken != "" && s.cfg.Discord.ChannelID != "",
+			Managed:          s.cfg.Server.Managed,
+			RelayURL:         s.cfg.Server.RelayURL,
 			UnavailableTools: s.cfg.UnavailableTools(),
 		},
 	}
@@ -63,6 +67,31 @@ func (s *Server) settingsResponse() settingsResponse {
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.settingsResponse())
+}
+
+// handleActivity reports whether sessions are actively running so an external orchestrator can reap idle instances safely.
+func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
+	activeRuns := 0
+	if s.store != nil {
+		if ids, err := s.store.ActiveSessionIDs(r.Context()); err == nil {
+			activeRuns = len(ids)
+		}
+	}
+	hasSchedules := false
+	if s.store != nil {
+		if scheds, err := s.store.ListSchedules(r.Context()); err == nil {
+			for _, sc := range scheds {
+				if sc.Enabled {
+					hasSchedules = true
+					break
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active_runs":   activeRuns,
+		"has_schedules": hasSchedules,
+	})
 }
 
 func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {

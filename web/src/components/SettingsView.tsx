@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, Button, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import { api, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
 import { rebase, toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
@@ -33,7 +33,12 @@ function Section({ title, hint, children }: { title: SectionTitle; hint?: string
 }
 
 function SystemRows({ system }: { system: SystemInfo }) {
-  const rows: [string, string][] = [
+  const rows: [string, ReactNode][] = [
+    ...(system.managed ? [['Managed instance', (
+      <>
+        Managed by Chaski Relay{system.relay_url ? <> — <Link href={system.relay_url} underline="hover">Open Relay Dashboard</Link></> : null}
+      </>
+    )] as [string, ReactNode]] : []),
     ['Address', `${system.listen_addr} (${system.loopback ? 'this machine only' : 'reachable from the network'})`],
     ['Access token', system.auth_required ? 'Required' : 'Not set, anyone who can reach the address has access'],
     ['Model gateway', `${system.gateway_url || 'Not set'} (${system.gateway_key_set ? 'key set' : 'no key'})`],
