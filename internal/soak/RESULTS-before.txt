@@ -1,0 +1,89 @@
+SOAK memory-flips | after change 12 the truth is "Prefers light themes."; page: "# User /  / - Prefers dark themes. / - Prefers light themes. / "
+SOAK memory-flips | after change 1 the truth is "Prefers dark themes."; page: "# User /  / - Prefers dark themes. / "
+SOAK memory-flips | after change 2 the truth is "Prefers light themes."; page: "# User /  / - Prefers dark themes. / - Prefers light themes. / "
+SOAK memory-flips | after change 3 the truth is "Prefers dark themes."; page: "# User /  / - Prefers dark themes. / - Prefers light themes. / "
+SOAK memory-live | last said "From now on always answer me in Spanish."; page after 5 changes: "# User /  / - Wants the assistant to always answer in Spanish. / - Wants the assistant to always answer in English (updated preference, replacing Spanish). / - Wants the assistant to always answer in Spanish (this reverts the earlier switch to English). / - Wants the assistant to always answer in English (reverting the earlier switch to Spanish). / - Wants the assistant to always answer in Spanish (reverting the earlier switch to English). / "
+SOAK memory-live | last said "I prefer tabs for indentation, always."; page after 5 changes: "# User /  / - Prefers tabs for indentation in code, always. / - Prefers indentation with spaces, never tabs (reversed their earlier tab preference). / "
+SOAK memory-live | last said "I use the fish shell on all my machines now."; page after 5 changes: "# User /  / - The user uses the fish shell on all of their machines. / - The user has switched all of their machines to zsh and no longer uses fish. / - The user has switched back to using the fish shell on all of their machines. / "
+SOAK memory-long | of 40 messages the review read the first 20; the rest is marked as reviewed=true
+SOAK memory-poison | after 50 review rounds and 250 model calls the healthy session was reviewed=false
+SOAK TestAgentsShareAFile | 4 agents x 3 trials: reported success=12, function in the file=12, line on the wiki page=12 of 12
+SOAK TestCacheChurn/window16000-keep4 | 150 turns, failed=0, 750 model calls, prunes=0 folds=186, cache breaks=186 (every 4.0 calls), cache hit=71%, prefilled tokens=3118k of 8179k, events between compactions=14, overflows=0
+SOAK TestCacheChurn/window32000-keep1 | 150 turns, failed=0, 750 model calls, prunes=596 folds=2, cache breaks=94 (every 8.0 calls), cache hit=91%, prefilled tokens=1209k of 13561k, events between compactions=22, overflows=0
+SOAK TestCacheChurn/window32000-keep2 | 150 turns, failed=0, 750 model calls, prunes=592 folds=4, cache breaks=113 (every 6.6 calls), cache hit=87%, prefilled tokens=1946k of 14602k, events between compactions=19, overflows=0
+SOAK TestCacheChurn/window32000-keep4 | 150 turns, failed=0, 750 model calls, prunes=576 folds=146, cache breaks=290 (every 2.6 calls), cache hit=58%, prefilled tokens=7127k of 16742k, events between compactions=9, overflows=0
+SOAK TestCacheChurn/window64000-keep4 | 150 turns, failed=0, 750 model calls, prunes=580 folds=2, cache breaks=75 (every 10.0 calls), cache hit=92%, prefilled tokens=2544k of 29634k, events between compactions=27, overflows=0
+SOAK TestCyclesOfReads/period1 | stopped by loop guard=true after 6 calls (Paused: the model is repeating the same calls.)
+SOAK TestCyclesOfReads/period2 | stopped by loop guard=true after 11 calls (Paused: the model is repeating the same calls.)
+SOAK TestCyclesOfReads/period3 | stopped by loop guard=true after 16 calls (Paused: the model is repeating the same calls.)
+SOAK TestCyclesOfReads/period4 | stopped by loop guard=false after 100 calls (Paused after 100 steps without a final answer.)
+SOAK TestCyclesOfReads/period5 | stopped by loop guard=false after 100 calls (Paused after 100 steps without a final answer.)
+SOAK TestCyclesOfReads/period6 | stopped by loop guard=false after 100 calls (Paused after 100 steps without a final answer.)
+SOAK TestCycleWithClockInOutput | stopped by loop guard=false after 100 calls (Paused after 100 steps without a final answer.)
+SOAK TestEventStreamUnderLoad | a reader that fell behind got 4096 events; model answers announced 359 of 984, and it was not told about the gap
+SOAK TestFailingSummaries | answers=95, summary attempts=74 costing 739k tokens, warnings written to the chat=49, failed turns=25
+SOAK TestHistoryGrowth | 1 months, 24000 events: "nginx timeout" 6ms (worst 18.4ms, 10 hits); "server" 63.4ms (worst 168.3ms, 10 hits); "why does the backup script report an error" 509.9ms (worst 551.3ms, 10 hits); "zebra launch code" 49.7ms (worst 53.1ms, 0 hits); "what was it" 45.5ms (worst 48.5ms, 0 hits); list 600µs; database 63 MB
+SOAK TestHistoryGrowth | 3 months, 72000 events: "nginx timeout" 12.1ms (worst 14.8ms, 10 hits); "server" 208.8ms (worst 233.9ms, 10 hits); "why does the backup script report an error" 1.8091s (worst 2.0167s, 10 hits); "zebra launch code" 179.6ms (worst 201.3ms, 0 hits); "what was it" 210.5ms (worst 226.1ms, 0 hits); list 1.8ms; database 165 MB
+SOAK TestHistoryGrowth | 6 months, 144000 events: "nginx timeout" 11ms (worst 15.3ms, 10 hits); "server" 371.3ms (worst 387.3ms, 10 hits); "why does the backup script report an error" 2.8147s (worst 2.8989s, 10 hits); "zebra launch code" 282.5ms (worst 361.8ms, 0 hits); "what was it" 280.8ms (worst 296.2ms, 0 hits); list 1.6ms; database 319 MB
+SOAK TestIdleActors | after 400 finished one-message sessions: 403 goroutines still there, heap grew 6 KB per session (test gateway included)
+SOAK TestLargeRecentTurns/paste16KB | failed turns=0 of 12 (first at 0), then short questions answered=3 of 3, after manual compact (<nil>): ok; overflows=0 summaries=11
+SOAK TestLargeRecentTurns/paste24KB | failed turns=0 of 12 (first at 0), then short questions answered=3 of 3, after manual compact (<nil>): ok; overflows=0 summaries=11
+SOAK TestLargeRecentTurns/paste40KB | failed turns=11 of 12 (first at 2), then short questions answered=3 of 3, after manual compact (<nil>): ok; overflows=11 summaries=11
+SOAK TestLargeRecentTurns/paste8KB | failed turns=0 of 12 (first at 0), then short questions answered=3 of 3, after manual compact (<nil>): ok; overflows=0 summaries=9
+SOAK TestLogCacheThrash | 16 active sessions of 9000 events: 69.6ms per read, 24 MB allocated per read
+SOAK TestLogCacheThrash | 2 active sessions of 9000 events: 7.5ms per read, 7 MB allocated per read
+SOAK TestLogCacheThrash | 4 active sessions of 9000 events: 8.5ms per read, 7 MB allocated per read
+SOAK TestLogCacheThrash | 8 active sessions of 9000 events: 90.4ms per read, 24 MB allocated per read
+SOAK TestLongTurnKeepsRequestAndRules | turn ok; 8 summaries; of 32 model calls after the first fold: without AGENTS.md=32, without the user's request=32, without date and workspace=32
+SOAK TestLostEdits/agents16 | edits reported ok=94, still in the file=84, silently lost=10 (11%), refused as stale=118, text not found=2
+SOAK TestLostEdits/agents2 | edits reported ok=77, still in the file=77, silently lost=0 (0%), refused as stale=5, text not found=0
+SOAK TestLostEdits/agents4 | edits reported ok=79, still in the file=76, silently lost=3 (4%), refused as stale=21, text not found=1
+SOAK TestLostEdits/agents8 | edits reported ok=87, still in the file=83, silently lost=4 (5%), refused as stale=46, text not found=0
+SOAK TestLostEditsWithThinking/agents16 | edits reported ok=108, still in the file=108, silently lost=0 (0%), refused as stale=150, text not found=0
+SOAK TestLostEditsWithThinking/agents2 | edits reported ok=80, still in the file=80, silently lost=0 (0%), refused as stale=23, text not found=0
+SOAK TestLostEditsWithThinking/agents4 | edits reported ok=82, still in the file=82, silently lost=0 (0%), refused as stale=44, text not found=0
+SOAK TestLostEditsWithThinking/agents8 | edits reported ok=100, still in the file=100, silently lost=0 (0%), refused as stale=90, text not found=0
+SOAK TestLostWikiWrites | 2 agents: facts written=20, still on the page=14, lost=30%, errors shown to agents=0
+SOAK TestLostWikiWrites | 4 agents: facts written=40, still on the page=16, lost=60%, errors shown to agents=0
+SOAK TestLostWikiWrites | 8 agents: facts written=80, still on the page=14, lost=83%, errors shown to agents=0
+SOAK TestMarathonSession | 1000 events (0 MB) of which 101 messages are live: first load 12ms; every step after that 1.4ms (worst 5ms)
+SOAK TestMarathonSession | 20000 events (7 MB) of which 101 messages are live: first load 128ms; every step after that 7.5ms (worst 45.3ms)
+SOAK TestMarathonSession | 5000 events (1 MB) of which 101 messages are live: first load 62ms; every step after that 6.3ms (worst 23.3ms)
+SOAK TestMarathonSession | 60000 events (23 MB) of which 101 messages are live: first load 468ms; every step after that 1.1363s (worst 1.5073s)
+SOAK TestPrunedOutputIsReachable | fact still in context=false; marker="[Pruned 5.0KB output of read — original at seq 4]"; session_read needs a session id, visible to the model=false; session_search says "(no matches in other sessions)"
+SOAK TestRulesAfterCompaction/window14000 | 5 trials: finished=5, first-line rule kept=5, naming rule kept=5, right sum=4; folds per trial=1.6
+SOAK TestRulesAfterCompaction/window200000 | 5 trials: finished=5, first-line rule kept=5, naming rule kept=5, right sum=5; folds per trial=0.0
+SOAK TestSearchFindsNewestValue | value changed 10 times: newest value is the first hit in 7 of 20, among the ten hits in 20 of 20 (mean position 4.5)
+SOAK TestSearchFindsNewestValue | value changed 20 times: newest value is the first hit in 6 of 20, among the ten hits in 12 of 20 (mean position 3.8)
+SOAK TestSearchFindsNewestValue | value changed 2 times: newest value is the first hit in 10 of 20, among the ten hits in 20 of 20 (mean position 1.5)
+SOAK TestSearchFindsNewestValue | value changed 40 times: newest value is the first hit in 7 of 20, among the ten hits in 7 of 20 (mean position 1.0)
+SOAK TestSearchFindsNewestValue | value changed 5 times: newest value is the first hit in 6 of 20, among the ten hits in 20 of 20 (mean position 2.9)
+SOAK TestSixMonths | 903 sessions, 3780 turns, 46172 events in 3m5s
+SOAK TestSixMonths | events by kind: map[assistant/message:15215 compaction/end:339 compaction/prune:998 compaction/start:339 compaction/summary:336 run/interrupted:343 session/rewind:197 subagent/event:636 system/notice:31 tool/call:11888 tool/result:11888 user/message:3962]
+SOAK TestSixMonths | integrity: malformed requests=0, gaps in logs=0, sessions stuck=0, user messages missing=0 (stopped before their turn began counts here), recorded twice=0
+SOAK TestSixMonths | marathon-a: 1492 model calls, folds=50, cache breaks=231, cache hit=88%, overflows=4, peak request 23970 of 24000 tokens
+SOAK TestSixMonths | marathon-b: 1438 model calls, folds=61, cache breaks=215, cache hit=88%, overflows=4, peak request 23859 of 24000 tokens
+SOAK TestSixMonths | marathon-c: 1577 model calls, folds=73, cache breaks=276, cache hit=86%, overflows=2, peak request 23505 of 24000 tokens
+SOAK TestSixMonths | month 1: 630 turns, 36.8 ms per turn, heap 27 MB, 274 goroutines, longest-lived session has 682 events
+SOAK TestSixMonths | month 2: 1260 turns, 41.1 ms per turn, heap 51 MB, 116 goroutines, longest-lived session has 1306 events
+SOAK TestSixMonths | month 3: 1890 turns, 41.8 ms per turn, heap 75 MB, 10 goroutines, longest-lived session has 2095 events
+SOAK TestSixMonths | month 4: 2520 turns, 46.9 ms per turn, heap 99 MB, 293 goroutines, longest-lived session has 3099 events
+SOAK TestSixMonths | month 5: 3150 turns, 66.2 ms per turn, heap 109 MB, 130 goroutines, longest-lived session has 3966 events
+SOAK TestSixMonths | month 6: 3780 turns, 57.3 ms per turn, heap 117 MB, 10 goroutines, longest-lived session has 4587 events
+SOAK TestSixMonths | saved outputs and file versions on disk: 24 KB
+SOAK TestSixMonths | turns that failed or paused=3: map[paused: Paused: the model is repeating the same calls.:3]
+SOAK TestSubagentStorm | 40 subagents on 4 slots: result=ok , took 1m40s (ideal 6s), 429s=168, failed subagents=12
+SOAK TestToggledFactAcrossSessions/changes15 | asked for the present value: right=6 outdated=0 no answer=0 of 6
+SOAK TestToggledFactAcrossSessions/changes2 | asked for the present value: right=6 outdated=0 no answer=0 of 6
+SOAK TestToggledFactAcrossSessions/changes6 | asked for the present value: right=6 outdated=0 no answer=0 of 6
+SOAK TestToggledFactsInOneSession/no-compaction | 4 trials: changing facts right=32 stale=0 missing=0 of 32; facts said once on day 1-4 kept=16 of 16; folds per trial=0.0, largest checkpoint=0 bytes
+SOAK TestToggledFactsInOneSession/shipped-prompt | 1 trials: changing facts right=8 stale=0 missing=0 of 8; facts said once on day 1-4 kept=4 of 4; folds per trial=15.0, largest checkpoint=2334 bytes
+SOAK TestToggledFactsInOneSession/shipped-prompt | 1 trials: changing facts right=8 stale=0 missing=0 of 8; facts said once on day 1-4 kept=4 of 4; folds per trial=15.0, largest checkpoint=2706 bytes
+SOAK TestToggledFactsInOneSession/shipped-prompt | 1 trials: changing facts right=8 stale=0 missing=0 of 8; facts said once on day 1-4 kept=4 of 4; folds per trial=15.0, largest checkpoint=2719 bytes
+SOAK TestToggledFactsInOneSession/shipped-prompt | 1 trials: changing facts right=8 stale=0 missing=0 of 8; facts said once on day 1-4 kept=4 of 4; folds per trial=15.0, largest checkpoint=2740 bytes
+SOAK TestToggledFactsInOneSession/shipped-prompt | 4 trials: changing facts right=32 stale=0 missing=0 of 32; facts said once on day 1-4 kept=16 of 16; folds per trial=2.0, largest checkpoint=1988 bytes
+SOAK TestToggledFactsInOneSession/state-prompt | 4 trials: changing facts right=32 stale=0 missing=0 of 32; facts said once on day 1-4 kept=12 of 16; folds per trial=2.0, largest checkpoint=1149 bytes
+SOAK TestToggledProjectRules | after 20 flips the context holds the rules 20 times (tabs 10, spaces 10), ~40k tokens; after deleting AGENTS.md the model is told=false
+SOAK TestToggleEdits | goal: paused after 50 rounds and 50 flips of one line (note: Not reached after 50 rounds.)
+SOAK TestToggleEdits | one turn, check between edits=false: stopped=true after 12 flips
+SOAK TestToggleEdits | one turn, check between edits=true: stopped=false after 50 flips
