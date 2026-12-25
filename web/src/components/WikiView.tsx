@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, IconButton, InputBase, List, ListItemButton, ListItemText, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, InputBase, List, ListItemButton, ListItemText, Stack, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import HistoryIcon from '@mui/icons-material/History';
 import { api } from '../api';
+import type { PeerGrant } from '../types';
 import { m3Tokens, mono } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Markdown } from './Markdown';
@@ -26,6 +27,7 @@ export function WikiView({ isMobile, onError }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  const [grants, setGrants] = useState<PeerGrant[]>([]);
   const dirty = draft !== null && draft !== saved;
 
   const loadList = useCallback(async () => {
@@ -52,6 +54,7 @@ export function WikiView({ isMobile, onError }: Props) {
       setSlug(target);
       setSaved(r.content);
       setDraft(null);
+      api.peerGrants({ slug: target }).then((g) => setGrants(g.grants || [])).catch(() => setGrants([]));
     } catch (e) {
       onError(e);
     }
@@ -144,6 +147,26 @@ export function WikiView({ isMobile, onError }: Props) {
               </>
             )}
           </Stack>
+          {grants.length > 0 && (
+            <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ mx: { xs: 2, md: 3 }, mb: 1.5, px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }}>
+              <Typography variant="caption" fontWeight={600}>Shared with:</Typography>
+              {grants.map((g) => (
+                <Chip
+                  key={g.id}
+                  size="small"
+                  label={`${g.server_name || 'Server'} · ${g.scope_type === 'server' ? 'all' : g.scope_label || g.scope_id}`}
+                  onDelete={async () => {
+                    try {
+                      await api.peerRevokeGrant(g.id);
+                      setGrants((prev) => prev.filter((x) => x.id !== g.id));
+                    } catch (e) {
+                      onError(e);
+                    }
+                  }}
+                />
+              ))}
+            </Stack>
+          )}
           <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2, md: 3 }, pb: 4 }}>
             <Box sx={{ maxWidth: 800, mx: 'auto', pt: 1 }}>
               {draft === null ? <Markdown text={saved || '*This page is empty.*'} /> : (

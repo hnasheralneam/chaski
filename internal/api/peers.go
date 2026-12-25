@@ -1,0 +1,355 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"chaski/internal/peer"
+	"chaski/internal/store"
+
+	"github.com/google/uuid"
+)
+
+func (s *Server) registerPeerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/peers/servers", s.handlePeerListServers)
+	mux.HandleFunc("POST /api/peers/servers/join", s.handlePeerJoinServer)
+	mux.HandleFunc("PATCH /api/peers/servers/{id}", s.handlePeerUpdateServer)
+	mux.HandleFunc("DELETE /api/peers/servers/{id}", s.handlePeerLeaveServer)
+	mux.HandleFunc("GET /api/peers/servers/{id}/channels", s.handlePeerListChannels)
+	mux.HandleFunc("POST /api/peers/servers/{id}/channels", s.handlePeerCreateChannel)
+	mux.HandleFunc("GET /api/peers/channels/{id}/messages", s.handlePeerListMessages)
+	mux.HandleFunc("POST /api/peers/channels/{id}/messages", s.handlePeerSendMessage)
+	mux.HandleFunc("PATCH /api/peers/channels/{id}", s.handlePeerUpdateChannel)
+	mux.HandleFunc("GET /api/peers/grants", s.handlePeerListGrants)
+	mux.HandleFunc("POST /api/peers/grants", s.handlePeerCreateGrant)
+	mux.HandleFunc("DELETE /api/peers/grants/{id}", s.handlePeerRevokeGrant)
+	mux.HandleFunc("GET /api/peers/requests", s.handlePeerListRequests)
+	mux.HandleFunc("POST /api/peers/requests/{id}/resolve", s.handlePeerResolveRequest)
+}
+
+func (s *Server) handlePeerListServers(w http.ResponseWriter, r *http.Request) {
+	servers, err := s.store.ListPeerServers(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	id := ""
+	if s.peers != nil {
+		id = s.peers.IdentityID()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity_id": id, "servers": servers})
+}
+
+func (s *Server) handlePeerJoinServer(w http.ResponseWriter, r *http.Request) {
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var req struct {
+		InviteURL   string `json:"invite_url"`
+		DisplayName string `json:"display_name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	srv, err := s.peers.JoinServer(r.Context(), req.InviteURL, req.DisplayName)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, srv)
+}
+
+func (s *Server) handlePeerUpdateServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name              *string `json:"name"`
+		Mode              *string `json:"mode"`
+		DefaultActivation *string `json:"default_activation"`
+		ModelAlias        *string `json:"model_alias"`
+		Enabled           *bool   `json:"enabled"`
+		DailyTurnLimit    *int    `json:"daily_turn_limit"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	patch := store.PeerServerPatch{
+		Name: req.Name, Mode: req.Mode, DefaultActivation: req.DefaultActivation,
+		ModelAlias: req.ModelAlias, Enabled: req.Enabled, DailyTurnLimit: req.DailyTurnLimit,
+	}
+	var (
+		srv store.PeerServer
+		err error
+	)
+	if s.peers != nil {
+		srv, err = s.peers.UpdateServer(r.Context(), id, patch)
+	} else {
+		srv, err = s.store.UpdatePeerServer(r.Context(), id, patch)
+	}
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, srv)
+}
+
+func (s *Server) handlePeerLeaveServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var err error
+	if s.peers != nil {
+		err = s.peers.LeaveServer(r.Context(), id)
+	} else {
+		err = s.store.DeletePeerServer(r.Context(), id)
+	}
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerListChannels(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	channels, err := s.store.ListPeerChannels(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	var members any = []any{}
+	if s.peers != nil {
+		if m := s.peers.Members(id); m != nil {
+			members = m
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "members": members})
+}
+
+func (s *Server) handlePeerCreateChannel(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var req struct {
+		Kind         string `json:"kind"` // "channel" | "dm"
+		Name         string `json:"name"`
+		PeerMemberID string `json:"peer_member_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var err error
+	if req.Kind == "dm" {
+		err = s.peers.OpenDM(r.Context(), id, req.PeerMemberID)
+	} else {
+		err = s.peers.CreateChannel(r.Context(), id, req.Name)
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ch, err := s.store.GetPeerChannel(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	msgs, err := s.store.ListPeerMessages(r.Context(), id, 150)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	grants, err := s.store.EffectivePeerGrants(r.Context(), ch)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if grants == nil {
+		grants = []string{}
+	}
+	reqs, err := s.store.ListPeerRequests(r.Context(), &id, true)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_ = s.store.UpdatePeerChannel(r.Context(), id, nil, true)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"channel":          ch,
+		"messages":         msgs,
+		"effective_grants": grants,
+		"pending_requests": reqs,
+	})
+}
+
+func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var req struct {
+		Body string `json:"body"`
+		Mode string `json:"mode"` // "human" (default) | "agent"
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	body := strings.TrimSpace(req.Body)
+	if body == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("message body is required"))
+		return
+	}
+	if req.Mode == "agent" {
+		if err := s.peers.InstructAgent(r.Context(), id, body); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeOK(w)
+		return
+	}
+	if err := s.peers.SendHumanMessage(r.Context(), id, body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerUpdateChannel(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Activation *string `json:"activation"`
+		MarkSeen   bool    `json:"mark_seen"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.UpdatePeerChannel(r.Context(), id, req.Activation, req.MarkSeen); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerListGrants(w http.ResponseWriter, r *http.Request) {
+	var serverID *uuid.UUID
+	if raw := r.URL.Query().Get("server_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		serverID = &id
+	}
+	slug := strings.TrimSpace(r.URL.Query().Get("slug"))
+	grants, err := s.store.ListPeerGrants(r.Context(), serverID, slug)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"grants": grants})
+}
+
+func (s *Server) handlePeerCreateGrant(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ServerID  uuid.UUID `json:"server_id"`
+		ScopeType string    `json:"scope_type"`
+		ScopeID   string    `json:"scope_id"`
+		WikiSlug  string    `json:"wiki_slug"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	g, err := s.store.CreatePeerGrant(r.Context(), store.PeerGrant{
+		ServerID: req.ServerID, ScopeType: req.ScopeType, ScopeID: req.ScopeID, WikiSlug: req.WikiSlug,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, g)
+}
+
+func (s *Server) handlePeerRevokeGrant(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.RevokePeerGrant(r.Context(), id); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerListRequests(w http.ResponseWriter, r *http.Request) {
+	var chID *uuid.UUID
+	if raw := r.URL.Query().Get("channel_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		chID = &id
+	}
+	pendingOnly := r.URL.Query().Get("all") != "1"
+	reqs, err := s.store.ListPeerRequests(r.Context(), chID, pendingOnly)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requests": reqs})
+}
+
+func (s *Server) handlePeerResolveRequest(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var in peer.ResolveInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.peers.ResolveRequest(r.Context(), id, in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeOK(w)
+}

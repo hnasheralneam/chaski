@@ -75,6 +75,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [pluginsVersion, setPluginsVersion] = useState(0);
   const [noticesVersion, setNoticesVersion] = useState(0);
+  const [peersVersion, setPeersVersion] = useState(0);
   const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(activeId);
@@ -226,6 +227,12 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         case 'plugins_updated':
           setPluginsVersion((v) => v + 1);
           return;
+        case 'peer_message':
+        case 'peer_status':
+        case 'peer_request':
+        case 'peer_grants':
+          setPeersVersion((v) => v + 1);
+          return;
         case 'tool_output': {
           const callId = ev.tool_call_id;
           if (!active || !callId) return;
@@ -284,11 +291,12 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
         setNoticesVersion((v) => v + 1);
+        setPeersVersion((v) => v + 1);
         queueList();
         queueDetail();
       }
     });
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, connected, refreshSessions, refreshDetail };
 }

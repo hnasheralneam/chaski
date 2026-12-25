@@ -306,3 +306,90 @@ export interface StreamEvent {
   queue?: QueuedMessage[];
   data?: any;
 }
+
+export interface PeerServer {
+  id: string;
+  name: string;
+  url: string;
+  fingerprint: string;
+  member_id: string;
+  display_name: string;
+  mode: 'inbox_only' | 'auto_reply';
+  default_activation: 'mention_only' | 'always';
+  model_alias: string;
+  enabled: boolean;
+  daily_turn_limit: number;
+  status: string;
+  last_error?: string;
+  unread_count: number;
+  pending_requests: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PeerChannel {
+  id: string;
+  server_id: string;
+  remote_id: string;
+  kind: 'channel' | 'dm';
+  name: string;
+  peer_member_id?: string;
+  peer_name?: string;
+  activation: 'inherit' | 'mention_only' | 'always' | 'muted';
+  last_seq: number;
+  seen_seq: number;
+  context_epoch: number;
+  pending_requests: number;
+  updated_at: string;
+}
+
+export interface PeerMember {
+  id: string;
+  display_name: string;
+  role: string;
+}
+
+export interface PeerMessage {
+  id: string;
+  channel_id: string;
+  remote_seq: number;
+  sender_id: string;
+  sender_name: string;
+  sender_type: 'human' | 'agent';
+  is_self: boolean;
+  body: string;
+  hop_count: number;
+  context_epoch: number;
+  created_at: string;
+}
+
+export interface PeerGrant {
+  id: string;
+  server_id: string;
+  server_name?: string;
+  scope_type: 'server' | 'channel' | 'user';
+  scope_id: string;
+  scope_label?: string;
+  wiki_slug: string;
+  created_at: string;
+}
+
+export interface PeerRequest {
+  id: string;
+  server_id: string;
+  server_name?: string;
+  channel_id: string;
+  channel_name?: string;
+  channel_kind?: string;
+  requester_id: string;
+  requester_name: string;
+  requester_type: string;
+  question: string;
+  reason?: string;
+  candidate_slugs: string[];
+  draft_answer?: string;
+  status: string;
+  resolution_note?: string;
+  created_at: string;
+  resolved_at?: string;
+}

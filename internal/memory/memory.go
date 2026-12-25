@@ -105,7 +105,7 @@ func (s *Service) review(ctx context.Context, sess store.Session) error {
 		if err != nil {
 			return err
 		}
-		if err := s.save(facts); err != nil {
+		if err := s.save(ctx, facts); err != nil {
 			return err
 		}
 	}
@@ -158,7 +158,13 @@ func (s *Service) known() (string, error) {
 }
 
 // save adds facts to the page as it is now, since it may have been edited while the model was reading.
-func (s *Service) save(facts []string) error {
+// It refuses to auto-append to any wiki page that has active external peer grants.
+func (s *Service) save(ctx context.Context, facts []string) error {
+	if s.store != nil {
+		if shared, err := s.store.HasPeerGrantsForSlug(ctx, page); err == nil && shared {
+			return nil
+		}
+	}
 	known, err := s.known()
 	if err != nil {
 		return err

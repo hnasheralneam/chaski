@@ -16,6 +16,7 @@ import (
 	"chaski/internal/logs"
 	"chaski/internal/mcp"
 	"chaski/internal/notify"
+	"chaski/internal/peer"
 	"chaski/internal/plugins"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
@@ -36,6 +37,7 @@ type Deps struct {
 	Schedules *schedule.Service
 	MCP       *mcp.Manager
 	Plugins   *plugins.Manager
+	Peers     *peer.Manager
 	Logs      *logs.Log
 	Web       fs.FS
 }
@@ -50,6 +52,7 @@ type Server struct {
 	schedules *schedule.Service
 	mcp       *mcp.Manager
 	plugins   *plugins.Manager
+	peers     *peer.Manager
 	logs      *logs.Log
 	ws        *WSHub
 	webFS     fs.FS
@@ -59,7 +62,7 @@ type Server struct {
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, blobs: d.Blobs,
-		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
+		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(),
 	}
 	s.startEventFanout(ctx)
@@ -71,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("GET /api/internal/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/ws", s.ws.ServeWS)
 
 	mux.HandleFunc("GET /api/sessions", s.handleListSessions)
@@ -136,6 +140,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/wiki/{slug}", s.handleWikiDelete)
 	mux.HandleFunc("GET /api/wiki/{slug}/history", s.handleWikiHistory)
 	mux.HandleFunc("GET /api/wiki-diff/{hash}", s.handleWikiDiff)
+
+	s.registerPeerRoutes(mux)
 
 	mux.HandleFunc("GET /api/config/system-prompt", s.handleGetPrompt)
 	mux.HandleFunc("PUT /api/config/system-prompt", s.handlePutPrompt)

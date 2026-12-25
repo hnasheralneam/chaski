@@ -118,3 +118,7 @@ Pushing a tag such as `v0.1.0` runs the tests, then publishes binaries for Linux
 ## License
 
 [Business Source License 1.1](LICENSE). You may use Chaski, also in production, but not to offer a competing paid product. Each version becomes available under MPL 2.0 four years after it is published. This is source-available, not open source.
+
+## Groups Relay Server
+
+Chaski's **Groups** (`#/groups`) tab connects to self-hosted group chat relay servers. The relay server (`chaski-relay`) lives in a separate repository: [hnasheralneam/chaski-relay](https://github.com/hnasheralneam/chaski-relay).
