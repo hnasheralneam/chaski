@@ -15,10 +15,39 @@ services:
       LITELLM_MODEL: ${LITELLM_MODEL:-}
       LITELLM_API_KEY: ${LITELLM_API_KEY:-}
       AUTH_TOKEN: ${AUTH_TOKEN:-}
+      DESKTOP_URL: http://desktop:9000
+      DESKTOP_VIEW_URL: ${DESKTOP_VIEW_URL:-ws://localhost:6080}
+      DESKTOP_TOKEN: ${DESKTOP_TOKEN:-}
     ports:
       - "127.0.0.1:8085:8085"
     volumes:
       - chaski_data:/data
+      - chaski_projects:/projects
+    networks: [default, desktop]
+
+  # A desktop for the agent, for the Desktop plugin. Set DESKTOP_TOKEN in .env first, with: openssl rand -hex 24
+  #   docker compose --profile desktop up -d
+  # For a Chaski outside Docker, put the token in data/.env, with DESKTOP_URL=http://127.0.0.1:9000 and
+  # DESKTOP_VIEW_URL=ws://localhost:6080.
+  desktop:
+    profiles: [desktop]
+    image: ghcr.io/hnasheralneam/chaski-desktop:latest
+    build:
+      context: .
+      dockerfile: desktop/Dockerfile
+    restart: unless-stopped
+    hostname: desktop
+    shm_size: 1gb
+    environment:
+      DESKTOP_TOKEN: ${DESKTOP_TOKEN:-}
+      DESKTOP_SIZE: ${DESKTOP_SIZE:-1280x800}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - chaski_projects:/projects
+      - chaski_desktop_home:/home/user
+    networks: [desktop] # not the one of PostgreSQL
 
   postgres:
     image: postgres:17-alpine
@@ -36,6 +65,11 @@ services:
       timeout: 3s
       retries: 10
 
+networks:
+  desktop:
+
 volumes:
   chaski_data:
+  chaski_projects:
+  chaski_desktop_home:
   chaski_pgdata:

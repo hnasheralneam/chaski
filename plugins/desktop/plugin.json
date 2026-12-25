@@ -1,0 +1,13 @@
+{
+  "name": "Desktop",
+  "description": "A full Linux desktop in a container of its own, for the agent to work on while you watch or take over.",
+  "icon": "monitor",
+  "nav": "Desktop",
+  "ui": "ui/index.html",
+  "env": ["DESKTOP_URL", "DESKTOP_VIEW_URL", "DESKTOP_TOKEN"],
+  "mcp": {
+    "url": "${DESKTOP_URL}/mcp",
+    "headers": { "Authorization": "Bearer ${DESKTOP_TOKEN}" }
+  },
+  "network": ["${DESKTOP_VIEW_URL}"]
+}

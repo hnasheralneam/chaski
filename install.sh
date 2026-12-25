@@ -7,12 +7,13 @@
 #   CHASKI_DIR           the folder to install to (default: ~/chaski)
 #   CHASKI_PORT          the port to listen on (default: 8085)
 #   CHASKI_LAN           yes lets other machines open Chaski (default: no)
+#   CHASKI_DESKTOP       yes adds a desktop for the agent, in a container of its own (default: no)
 #   CHASKI_DATABASE_URL  direct: use this PostgreSQL instead of one in Docker
 #   CHASKI_START         direct: yes starts Chaski at the end
 #   CHASKI_INSTALL_DIR   direct: where the program goes (default: /usr/local/bin)
 #   CHASKI_VERSION       a release such as v0.2.0 (default: latest)
 # For testing and forks:
-#   CHASKI_REPO, CHASKI_IMAGE, CHASKI_DOWNLOAD_URL (a folder with the binaries and SHA256SUMS), CHASKI_PROJECT (the name
+#   CHASKI_REPO, CHASKI_IMAGE, CHASKI_DESKTOP_IMAGE, CHASKI_DOWNLOAD_URL (a folder with the binaries and SHA256SUMS), CHASKI_PROJECT (the name
 #   of the containers and volumes), CHASKI_WAIT (seconds to wait for the first answer)
 set -eu
 
@@ -204,6 +205,97 @@ choose_network() {
   fi
 }
 
+# --- The desktop -------------------------------------------------------------
+
+# set_env FILE NAME VALUE replaces an entry or adds it.
+set_env() {
+  if grep -q "^$2=" "$1"; then
+    changed="$(sed "s|^$2=.*|$2=$3|" "$1")"
+    printf '%s\n' "$changed" >"$1" # writing in place keeps the permissions
+  else
+    if [ -n "$(tail -c 1 "$1")" ]; then echo >>"$1"; fi
+    printf '%s\n' "$2=$3" >>"$1"
+  fi
+}
+
+desktop_on() {
+  case ",$(env_value "$DIR/.env" COMPOSE_PROFILES)," in *,desktop,*) return 0 ;; esac
+  return 1
+}
+
+# choose_desktop sets ADD_DESKTOP. It asks once: an installation remembers the answer as COMPOSE_PROFILES.
+choose_desktop() {
+  ADD_DESKTOP=no
+  DESKTOP_IMAGE="${CHASKI_DESKTOP_IMAGE:-ghcr.io/$REPO-desktop:${VERSION#v}}"
+  if desktop_on; then return 0; fi
+  if [ -z "${CHASKI_DESKTOP:-}" ]; then
+    if [ "$TTY" = no ] || ! docker_works; then return 0; fi
+    if [ "$INSTALLED" = direct ] || { [ -n "$INSTALLED" ] && grep -q '^COMPOSE_PROFILES=' "$DIR/.env"; }; then return 0; fi
+    say ""
+    say "Chaski can have a desktop: Linux with Firefox in a container of its own, where the agent"
+    say "sees the screen and clicks while you watch or take over. The download is about 400 MB."
+  fi
+  if yes_no "Add the desktop?" no "${CHASKI_DESKTOP:-}" CHASKI_DESKTOP; then
+    docker_works || die "the desktop needs Docker with Compose, which is missing, not running, or not allowed for this user."
+    ADD_DESKTOP=yes
+  fi
+}
+
+# save_desktop SETTINGS URL: Compose reads .env, Chaski reads SETTINGS. They are the same file in a container installation.
+save_desktop() {
+  view="$(free_port 6080)"
+  address="$(web_address "$BIND" "$view")"
+  profiles="$(env_value "$DIR/.env" COMPOSE_PROFILES)"
+  if [ ! -f "$DIR/.env" ]; then (umask 077; echo "# Settings of the desktop. What Chaski needs of them is in $1." >"$DIR/.env"); fi
+  set_env "$DIR/.env" COMPOSE_PROFILES "${profiles:+$profiles,}desktop"
+  set_env "$DIR/.env" DESKTOP_BIND "$BIND"
+  set_env "$DIR/.env" DESKTOP_VIEW_PORT "$view"
+  secret="$(new_secret)"
+  set_env "$DIR/.env" DESKTOP_TOKEN "$secret"
+  set_env "$1" DESKTOP_TOKEN "$secret"
+  set_env "$1" DESKTOP_URL "$2"
+  set_env "$1" DESKTOP_VIEW_URL "ws://${address#http://}"
+}
+
+# start_desktop downloads and starts the desktop while Chaski is already in use, and goes on when this script ends.
+# PLUGIN says whether its plugin could be installed.
+start_desktop() {
+  desktop_on || return 0
+  apart=""
+  if have setsid; then apart=setsid; fi # or Ctrl+C in this terminal would stop the download
+  # shellcheck disable=SC2016,SC2086 # for the inner shell to expand; no word at all when empty
+  (cd "$DIR" && nohup $apart sh -c '
+    for try in 1 2 3 4 5; do
+      if docker compose pull --quiet desktop || docker image inspect "$1" >/dev/null 2>&1; then
+        if docker compose up -d --no-deps desktop; then echo "The desktop is running."; exit; fi
+      fi
+      sleep $((try * 10))
+    done
+    echo "The desktop could not be started. Try again with: docker compose up -d desktop"' sh "$DESKTOP_IMAGE" </dev/null >desktop.log 2>&1 &)
+  say ""
+  say "The desktop is downloaded in the background. See how it goes in $DIR/desktop.log"
+  if [ "$ADD_DESKTOP" = no ]; then return 0; fi
+  if [ "$PLUGIN" = no ]; then say "Install the Desktop plugin on Chaski's Tools page."; fi
+  say "To turn it on, approve the Desktop plugin's addresses on Chaski's Tools page."
+}
+
+# desktop_service prints the service for docker-compose.yml. The caller adds ports, volumes, and networks.
+desktop_service() {
+  cat <<YAML
+
+  # A desktop for the agent. It is on while COMPOSE_PROFILES in .env contains desktop.
+  desktop:
+    image: $DESKTOP_IMAGE
+    profiles: [desktop]
+    restart: unless-stopped
+    hostname: desktop
+    shm_size: 1gb
+    environment:
+      DESKTOP_TOKEN: \${DESKTOP_TOKEN:-}
+      DESKTOP_SIZE: \${DESKTOP_SIZE:-1280x800}
+YAML
+}
+
 # --- Container ---------------------------------------------------------------
 
 container_compose_file() {
@@ -224,10 +316,15 @@ services:
       LITELLM_BASE_URL: \${LITELLM_BASE_URL:-}
       LITELLM_MODEL: \${LITELLM_MODEL:-}
       LITELLM_API_KEY: \${LITELLM_API_KEY:-}
+      DESKTOP_URL: \${DESKTOP_URL:-}
+      DESKTOP_VIEW_URL: \${DESKTOP_VIEW_URL:-}
+      DESKTOP_TOKEN: \${DESKTOP_TOKEN:-}
     ports:
       - "\${CHASKI_BIND:-127.0.0.1}:\${CHASKI_PORT:-8085}:8085"
     volumes:
       - data:/data
+      - projects:/projects
+    networks: [default, desktop]
 
   # Reachable only for Chaski.
   postgres:
@@ -245,9 +342,24 @@ services:
       timeout: 3s
       retries: 20
 
+YAML
+  desktop_service
+  cat <<YAML
+    ports:
+      - "\${DESKTOP_BIND:-127.0.0.1}:\${DESKTOP_VIEW_PORT:-6080}:6080"
+    volumes:
+      - projects:/projects
+      - desktop_home:/home/user
+    networks: [desktop] # not the one of PostgreSQL
+
+networks:
+  desktop:
+
 volumes:
   data:
   pgdata:
+  projects:
+  desktop_home:
 YAML
 }
 
@@ -285,8 +397,9 @@ install_container() {
   IMAGE="${CHASKI_IMAGE:-ghcr.io/$REPO:$tag}"
   choose_project
   TOKEN=""
+  if [ -z "$INSTALLED" ]; then choose_network; fi
+  choose_desktop
   if [ -z "$INSTALLED" ]; then
-    choose_network
     TOKEN="$(new_secret)"
     mkdir -p "$DIR"
     (
@@ -304,20 +417,29 @@ ENV
   fi
   PORT="$(env_value "$DIR/.env" CHASKI_PORT)"; PORT="${PORT:-8085}"
   BIND="$(env_value "$DIR/.env" CHASKI_BIND)"; BIND="${BIND:-127.0.0.1}"
+  if [ "$ADD_DESKTOP" = yes ]; then
+    save_desktop "$DIR/.env" http://desktop:9000
+  elif [ "$TTY" = yes ] && ! grep -q '^COMPOSE_PROFILES=' "$DIR/.env"; then
+    set_env "$DIR/.env" COMPOSE_PROFILES "" # asked and declined
+  fi
   # The caller's environment would win over .env.
+  unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_VIEW_PORT DESKTOP_SIZE
   unset AUTH_TOKEN CHASKI_BIND CHASKI_PORT LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
   write_compose_file container_compose_file
 
   say "Downloading Chaski and PostgreSQL, about 500 MB the first time. This can take a few minutes..."
   quiet=--quiet
   if [ -t 1 ] && [ -t 2 ]; then quiet=""; fi # Docker shows its progress on a terminal
-  # shellcheck disable=SC2086 # no option at all when empty
-  if ! compose pull $quiet; then
+  # The desktop comes later, so that nobody waits for it.
+  services="$(compose config --services | grep -vx desktop)" || die "Docker cannot read $DIR/docker-compose.yml."
+  # shellcheck disable=SC2086 # several words, or none
+  if ! compose pull $quiet $services; then
     docker image inspect "$IMAGE" </dev/null >/dev/null 2>&1 || die "could not download $IMAGE. Run this script again to retry."
     warn "Could not download everything; using the images that are here."
   fi
   say "Starting..."
-  compose up -d --quiet-pull || die "Docker could not start Chaski. Settings such as the port are in $DIR/.env; run this script again after a change."
+  # shellcheck disable=SC2086
+  compose up -d --quiet-pull $services || die "Docker could not start Chaski. Settings such as the port are in $DIR/.env; run this script again after a change."
   host="$BIND"
   case "$host" in 0.0.0.0) host=127.0.0.1 ;; esac
   wait_for "http://$host:$PORT/api/auth/status" || {
@@ -330,6 +452,9 @@ ENV
   say "Chaski is running."
   finish "$(web_address "$BIND" "$PORT")" "$DIR/.env"
   say "Stop it with: cd $DIR && docker compose stop"
+  PLUGIN=no
+  if [ "$ADD_DESKTOP" = yes ] && compose exec -T chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
+  start_desktop
 }
 
 wait_for() {
@@ -426,11 +551,13 @@ install_pi() {
   PI_MISSING=yes
 }
 
-database_compose_file() {
+direct_compose_file() {
   cat <<YAML
-# Written by Chaski's install.sh: the database of the Chaski in this folder.
+# Written by Chaski's install.sh: what the Chaski in this folder uses.
 name: $PROJECT
 services:
+YAML
+  if [ -n "$db_port" ]; then cat <<YAML; fi
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -447,10 +574,26 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
-
-volumes:
-  pgdata:
 YAML
+  if desktop_on; then
+    desktop_service
+    cat <<YAML
+      DESKTOP_UID: "$(id -u)"
+    ports:
+      - "127.0.0.1:\${DESKTOP_PORT:-9000}:9000"
+      - "\${DESKTOP_BIND:-127.0.0.1}:\${DESKTOP_VIEW_PORT:-6080}:6080"
+    volumes:
+      - ./projects:/projects
+      - desktop_home:/home/user
+    networks: [desktop] # not the one of PostgreSQL
+
+networks:
+  desktop:
+YAML
+  fi
+  printf '\nvolumes:\n'
+  if [ -n "$db_port" ]; then echo "  pgdata:"; fi
+  if desktop_on; then echo "  desktop_home:"; fi
 }
 
 # choose_database sets DATABASE, and says whether PostgreSQL is to be started in Docker.
@@ -481,7 +624,15 @@ install_direct() {
   if [ -z "$INSTALLED" ]; then
     choose_network
     choose_database
-    if [ "$DB_IN_DOCKER" = yes ]; then choose_project; fi
+  fi
+  choose_desktop
+  if [ "$ADD_DESKTOP" = yes ] && [ -f "$DIR/docker-compose.yml" ] && ! sed -n 1p "$DIR/docker-compose.yml" | grep -q "^# Written by Chaski's install.sh"; then
+    die "$DIR/docker-compose.yml is not from this script, so the desktop cannot be added to it."
+  fi
+  if [ "$ADD_DESKTOP" = yes ] || desktop_on || { [ -z "$INSTALLED" ] && [ "$DB_IN_DOCKER" = yes ]; }; then
+    choose_project
+    unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
+    unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_PORT DESKTOP_VIEW_PORT DESKTOP_SIZE
   fi
   install_binary
   install_pi
@@ -489,10 +640,9 @@ install_direct() {
     mkdir -p "$data"
     if [ "$DB_IN_DOCKER" = yes ]; then
       db_port="$(free_port 5432)"
-      unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
-      write_compose_file database_compose_file
+      write_compose_file direct_compose_file
       say "Starting PostgreSQL on port $db_port..."
-      if ! compose up -d --wait --quiet-pull; then
+      if ! compose up -d --wait --quiet-pull postgres; then
         rm -f "$DIR/docker-compose.yml"
         rmdir "$data" "$DIR" 2>/dev/null || true
         die "Docker could not start PostgreSQL. Run this script again to retry."
@@ -523,12 +673,25 @@ ENV
   listen="${listen:-127.0.0.1:8085}"
   PORT="${listen##*:}"
   BIND="${listen%:*}"
+  if [ "$ADD_DESKTOP" = yes ]; then
+    tools_port="$(free_port 9000)"
+    save_desktop "$data/.env" "http://127.0.0.1:$tools_port"
+    set_env "$DIR/.env" DESKTOP_PORT "$tools_port"
+  fi
+  PLUGIN=no
+  if desktop_on; then
+    db_port="$(sed -n 's/.*"127\.0\.0\.1:\([0-9]*\):5432".*/\1/p' "$DIR/docker-compose.yml" 2>/dev/null || true)"
+    mkdir -p "$DIR/projects"
+    write_compose_file direct_compose_file
+    if [ "$ADD_DESKTOP" = yes ] && "$BIN" plugin install -home "$data" desktop >/dev/null 2>&1; then PLUGIN=yes; fi
+  fi
 
   if ! have agent-browser; then
     say "Optional, for the browser tool: npm install -g agent-browser && agent-browser install"
   fi
   if [ "$PI_MISSING" = yes ]; then
     finish "$(web_address "$BIND" "$PORT")" "$data/.env"
+    start_desktop
     die "Chaski is installed but cannot start yet: Pi could not be installed.
 Run: npm install -g @earendil-works/pi-coding-agent@1
 Then start Chaski with: $BIN --home $data"
@@ -540,6 +703,7 @@ Then start Chaski with: $BIN --home $data"
     say "Chaski is ready."
   fi
   finish "$(web_address "$BIND" "$PORT")" "$data/.env"
+  start_desktop
   say "Start it with: $BIN --home $data"
   # An upgraded Chaski may still be running, perhaps as a service.
   if [ -n "$INSTALLED" ] || { [ "$TTY" = no ] && [ -z "${CHASKI_START:-}" ]; }; then return 0; fi

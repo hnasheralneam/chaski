@@ -1,0 +1,13 @@
+{
+  "name": "desktop_control",
+  "description": "Takes control of the desktop for the user, or gives it back to the agent.",
+  "handler": "http",
+  "url": "${DESKTOP_URL}/control?key=${DESKTOP_TOKEN}",
+  "ui_only": true,
+  "timeout_sec": 10,
+  "parameters": {
+    "type": "object",
+    "required": ["ticket", "on"],
+    "properties": { "ticket": { "type": "string" }, "on": { "type": "boolean" } }
+  }
+}
