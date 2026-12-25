@@ -20,7 +20,7 @@ type planStretch struct {
 
 // plan reads the task list from the session's newest todo_write call.
 func (a *SessionActor) plan() planState {
-	events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID)
+	events, err := a.mgr.store.LiveEvents(context.Background(), a.sessionID)
 	if err != nil {
 		return planState{}
 	}
@@ -28,30 +28,17 @@ func (a *SessionActor) plan() planState {
 }
 
 func planOf(events []store.Event) (p planState) {
-	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].Kind != store.KindToolCall {
-			continue
+	var args struct {
+		Todos []struct {
+			Status string `json:"status"`
+		} `json:"todos"`
+	}
+	_ = json.Unmarshal([]byte(store.LatestTodos(events)), &args)
+	for _, t := range args.Todos {
+		p.total++
+		if t.Status == "completed" {
+			p.done++
 		}
-		var call struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-		}
-		if json.Unmarshal(events[i].Payload, &call) != nil || call.Name != "todo_write" {
-			continue
-		}
-		var args struct {
-			Todos []struct {
-				Status string `json:"status"`
-			} `json:"todos"`
-		}
-		_ = json.Unmarshal([]byte(call.Arguments), &args)
-		for _, t := range args.Todos {
-			p.total++
-			if t.Status == "completed" {
-				p.done++
-			}
-		}
-		return p
 	}
 	return p
 }

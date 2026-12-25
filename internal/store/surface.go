@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/google/uuid"
@@ -34,6 +35,9 @@ type SurfaceEntry struct {
 	EndSeq  int64
 	Kind    string
 	Message WireMessage
+	// Said is what a user message says without the context sent along with it. For a checkpoint it is the request the
+	// agent was still working on.
+	Said string
 }
 
 type Surface struct {
@@ -41,9 +45,14 @@ type Surface struct {
 	Messages            []WireMessage
 	HasUnmatchedCompact bool
 	LastContextHash     string
-	// LastInstructionsHash identifies the project instructions the model has already been given.
-	LastInstructionsHash string
+	// Instructions maps each project instruction file in force to its version, as the model was last told.
+	Instructions map[string]string
+	// Given holds the InstructionKey of every version whose text is still in the conversation.
+	Given map[string]bool
 }
+
+// InstructionKey names one version of a project instruction file.
+func InstructionKey(path, version string) string { return path + "@" + version }
 
 type textPayload struct {
 	Content     string         `json:"content"`
@@ -52,7 +61,8 @@ type textPayload struct {
 	ToolCalls   []WireToolCall `json:"tool_calls,omitempty"`
 	Attachments []Attachment   `json:"attachments,omitempty"`
 
-	InstructionsHash string `json:"instructions_hash,omitempty"`
+	Note         string            `json:"note,omitempty"`
+	Instructions map[string]string `json:"instructions,omitempty"`
 }
 
 type interruptedPayload struct {
@@ -72,9 +82,40 @@ type prunePayload struct {
 	Replacement string `json:"replacement"`
 }
 
-type summaryPayload struct {
-	Content   string    `json:"content"`
-	SurfaceOp SurfaceOp `json:"surfaceOp"`
+// Checkpoint is the payload of a compaction/summary event. It stands for the messages SurfaceOp names.
+type Checkpoint struct {
+	// Content is the summary people see and search; WireContent is all of what the model reads.
+	Content     string    `json:"content"`
+	WireContent string    `json:"wire_content,omitempty"`
+	SurfaceOp   SurfaceOp `json:"surfaceOp"`
+	// Request is what the user asked for, if the agent was still working on it.
+	Request string `json:"request,omitempty"`
+	// Todos holds the arguments of the newest todo_write call.
+	Todos        string            `json:"todos,omitempty"`
+	ContextHash  string            `json:"context_hash,omitempty"`
+	Instructions map[string]string `json:"instructions,omitempty"`
+}
+
+type callPayload struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// LatestTodos returns the arguments of the newest todo_write call, also when only a checkpoint still holds them.
+func LatestTodos(events []Event) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		switch ev := &events[i]; ev.Kind {
+		case KindToolCall:
+			if p := payloadOf[callPayload](ev); p.Name == "todo_write" {
+				return p.Arguments
+			}
+		case KindCompactionSum:
+			if p := payloadOf[Checkpoint](ev); p.Todos != "" {
+				return p.Todos
+			}
+		}
+	}
+	return ""
 }
 
 type SurfaceOp struct {
@@ -85,7 +126,7 @@ type SurfaceOp struct {
 
 // DeriveSurface replays session_events in seq order, applying prunes and compaction folds in memory.
 func (s *Store) DeriveSurface(ctx context.Context, sessionID uuid.UUID) (*Surface, error) {
-	events, err := s.ListEvents(ctx, sessionID)
+	events, err := s.LiveEvents(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +136,18 @@ func (s *Store) DeriveSurface(ctx context.Context, sessionID uuid.UUID) (*Surfac
 // BuildSurface projects a slice of ordered events into the active wire message surface.
 func BuildSurface(events []Event) *Surface {
 	var entries []SurfaceEntry
-	var lastContextHash, lastInstructionsHash string
+	var lastContextHash string
+	var instructions map[string]string
+	given := map[string]bool{}
+	give := func(files map[string]string) {
+		if files == nil {
+			return
+		}
+		instructions = files
+		for path, version := range files {
+			given[InstructionKey(path, version)] = true
+		}
+	}
 	openCompacts := 0
 
 	for _, ev := range ActiveEvents(events) {
@@ -105,15 +157,17 @@ func BuildSurface(events []Event) *Surface {
 			if p.ContextHash != "" {
 				lastContextHash = p.ContextHash
 			}
-			if p.InstructionsHash != "" {
-				lastInstructionsHash = p.InstructionsHash
-			}
+			give(p.Instructions)
 			content := p.WireContent
 			if content == "" {
 				content = p.Content
 			}
+			said := p.Content
+			if p.Note != "" {
+				said += "\n\n" + p.Note
+			}
 			entries = append(entries, SurfaceEntry{
-				Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind,
+				Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind, Said: said,
 				Message: WireMessage{Role: "user", Content: content, Images: imagesOf(p.Attachments)},
 			})
 
@@ -163,11 +217,12 @@ func BuildSurface(events []Event) *Surface {
 			}
 
 		case KindCompactionSum:
-			p := payloadOf[summaryPayload](&ev)
+			p := payloadOf[Checkpoint](&ev)
 			if p.SurfaceOp.Op == "replace" {
 				entries = applyReplaceFold(entries, ev.Seq, p)
-				// The context block may have been folded away, so the next user message carries a fresh one.
-				lastContextHash, lastInstructionsHash = "", ""
+				// Whatever was given before is folded away; the checkpoint brings its own copy.
+				lastContextHash, instructions, given = p.ContextHash, nil, map[string]bool{}
+				give(p.Instructions)
 			}
 
 		case KindCompactionStart:
@@ -190,27 +245,28 @@ func BuildSurface(events []Event) *Surface {
 		Messages:            msgs,
 		HasUnmatchedCompact: openCompacts > 0,
 		LastContextHash:     lastContextHash,
-
-		LastInstructionsHash: lastInstructionsHash,
+		Instructions:        instructions,
+		Given:               given,
 	}
 }
 
-func applyReplaceFold(entries []SurfaceEntry, seq int64, p summaryPayload) []SurfaceEntry {
-	out := make([]SurfaceEntry, 0, len(entries))
+// applyReplaceFold puts a checkpoint in the place of the entries it stands for, which LiveEvents leaves out.
+func applyReplaceFold(entries []SurfaceEntry, seq int64, p Checkpoint) []SurfaceEntry {
+	out := make([]SurfaceEntry, 0, len(entries)+1)
 	inserted := false
 	summaryEntry := SurfaceEntry{
-		Seq: seq, EndSeq: p.SurfaceOp.EndSeq, Kind: KindCompactionSum,
-		Message: WireMessage{Role: "user", Content: p.Content},
+		Seq: seq, EndSeq: p.SurfaceOp.EndSeq, Kind: KindCompactionSum, Said: p.Request,
+		Message: WireMessage{Role: "user", Content: cmp.Or(p.WireContent, p.Content)},
 	}
 	for _, e := range entries {
-		if max(e.Seq, e.EndSeq) >= p.SurfaceOp.StartSeq && e.EndSeq <= p.SurfaceOp.EndSeq {
-			if !inserted {
-				out = append(out, summaryEntry)
-				inserted = true
-			}
-			continue
+		covered := max(e.Seq, e.EndSeq) >= p.SurfaceOp.StartSeq && e.EndSeq <= p.SurfaceOp.EndSeq
+		if !inserted && (covered || e.EndSeq > p.SurfaceOp.EndSeq) {
+			out = append(out, summaryEntry)
+			inserted = true
 		}
-		out = append(out, e)
+		if !covered {
+			out = append(out, e)
+		}
 	}
 	if !inserted {
 		out = append(out, summaryEntry)

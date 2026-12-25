@@ -3,89 +3,64 @@ package compaction
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
 )
 
-// PruneToolResults appends durable compaction/prune events for oversized older tool outputs.
-func PruneToolResults(ctx context.Context, st *store.Store, sessionID uuid.UUID, surface *store.Surface, keepRecentTurns, minBytes int) (int, error) {
-	if keepRecentTurns <= 0 {
-		keepRecentTurns = 4
-	}
-	if minBytes <= 0 {
-		minBytes = 2048
-	}
+// prune is one tool result that keeps only its beginning and end.
+type prune struct {
+	entry       store.SurfaceEntry
+	replacement string
+	saved       int // bytes, with images at what they cost
+}
 
-	cutoffIdx := recentTurnCutoff(surface.Entries, keepRecentTurns)
-	if cutoffIdx <= 0 {
-		return 0, nil
-	}
-
-	pruned := 0
-	for i := 0; i < cutoffIdx; i++ {
-		e := surface.Entries[i]
-		if e.Kind != store.KindToolResult {
+// planPrunes shortens the tool results over minBytes. The cut says where to read the rest, which stays in the log.
+func planPrunes(entries []store.SurfaceEntry, minBytes int, readable bool) (plan []prune, saved int) {
+	for _, e := range entries {
+		if e.Kind != store.KindToolResult || len(e.Message.Content) <= minBytes && len(e.Message.Images) == 0 {
 			continue
 		}
-		if len(e.Message.Images) == 0 && len(e.Message.Content) < minBytes || strings.HasPrefix(e.Message.Content, "[Pruned ") {
-			continue
+		short := cutResult(e, minBytes, readable)
+		p := prune{entry: e, replacement: short, saved: len(e.Message.Content) - len(short) + len(e.Message.Images)*imageTokens*4}
+		if p.saved < 100 {
+			continue // already short
 		}
-		kb := float64(len(e.Message.Content)) / 1024.0
-		replacement := fmt.Sprintf("[Pruned %.1fKB output of %s — original at seq %d]", kb, e.Message.Name, e.Seq)
-		saved := len(e.Message.Content) - len(replacement) + len(e.Message.Images)*imageTokens*4
-		_, err := st.AppendEvent(ctx, sessionID, store.EventInput{
+		plan = append(plan, p)
+		saved += p.saved
+	}
+	return plan, saved
+}
+
+// cutResult keeps the start and the end of a tool result, which usually say the most.
+func cutResult(e store.SurfaceEntry, limit int, readable bool) string {
+	where := ""
+	if readable {
+		where = fmt.Sprintf("; session_read with session_id \"current\", start_seq %d and end_seq %d shows all of it", e.Seq, e.Seq)
+	}
+	out := store.CutMiddle(e.Message.Content, limit/2, limit/8,
+		fmt.Sprintf("[… shortened from %.1f KB%s …]", float64(len(e.Message.Content))/1024, where))
+	if n := len(e.Message.Images); n > 0 {
+		out += fmt.Sprintf("\n[%d image(s) removed]", n)
+	}
+	return out
+}
+
+func applyPrunes(ctx context.Context, st *store.Store, session uuid.UUID, plan []prune) error {
+	for _, p := range plan {
+		if _, err := st.AppendEvent(ctx, session, store.EventInput{
 			Kind:   store.KindCompactionPrune,
 			Source: "system",
 			Payload: map[string]any{
-				"target_seq":  e.Seq,
-				"tool_name":   e.Message.Name,
-				"replacement": replacement,
-				"saved_bytes": saved,
+				"target_seq":  p.entry.Seq,
+				"tool_name":   p.entry.Message.Name,
+				"replacement": p.replacement,
+				"saved_bytes": p.saved,
 			},
-		})
-		if err != nil {
-			return pruned, err
-		}
-		pruned++
-	}
-	return pruned, nil
-}
-
-// recentTurnCutoff returns the index of the Nth most recent user message (leaving recent turns intact).
-func recentTurnCutoff(entries []store.SurfaceEntry, keepRecent int) int {
-	userSeen := 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Kind == store.KindUserMessage {
-			userSeen++
-			if userSeen >= keepRecent {
-				return i
-			}
+		}); err != nil {
+			return err
 		}
 	}
-	return 0
-}
-
-// ToolPairingBalanced verifies every tool_call in entries has its matching tool_result in the same slice.
-func ToolPairingBalanced(entries []store.SurfaceEntry) bool {
-	pending := make(map[string]int)
-	for _, e := range entries {
-		switch e.Message.Role {
-		case "assistant":
-			for _, tc := range e.Message.ToolCalls {
-				pending[tc.ID]++
-			}
-		case "tool":
-			if pending[e.Message.ToolCallID] <= 0 {
-				return false
-			}
-			pending[e.Message.ToolCallID]--
-			if pending[e.Message.ToolCallID] == 0 {
-				delete(pending, e.Message.ToolCallID)
-			}
-		}
-	}
-	return len(pending) == 0
+	return nil
 }

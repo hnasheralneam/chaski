@@ -205,6 +205,19 @@ func TestSessionAndTodoTools(t *testing.T) {
 	if out, err := r.runSessionRead(ctx, ec, sessionReadArgs{SessionID: sess.ID.String()}); err != nil || !strings.Contains(out.Text, "the heron nests") {
 		t.Fatalf("%q %v", out.Text, err)
 	}
+	own := ec
+	own.SessionID = sess.ID
+	for _, id := range []string{"", "current"} {
+		if out, err := r.runSessionRead(ctx, own, sessionReadArgs{SessionID: id, StartSeq: 1, EndSeq: 1}); err != nil || !strings.Contains(out.Text, "the heron nests") {
+			t.Fatalf("%q: %q %v", id, out.Text, err)
+		}
+	}
+	if out, _ := r.runSessionSearch(ctx, own, sessionSearchArgs{Query: "heron"}); !strings.Contains(out.Text, `"current" searches this one`) {
+		t.Fatalf("%q", out.Text)
+	}
+	if out, err := r.runSessionSearch(ctx, own, sessionSearchArgs{Query: "heron", SessionID: "current"}); err != nil || !strings.Contains(out.Text, "heron nests") {
+		t.Fatalf("%q %v", out.Text, err)
+	}
 	if _, err := r.runSessionRead(ctx, ec, sessionReadArgs{SessionID: "nope"}); err == nil {
 		t.Fatal("a bad ID must be refused")
 	}

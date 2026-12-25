@@ -89,7 +89,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	stats := compaction.Measure(events, store.BuildSurface(events))
+	stats := compaction.Measure(events, store.BuildSurface(events), compaction.HeaderTokens(sess.RequestHeader))
 	alias, modelCfg, err := s.cfg.SessionModel(sess.ModelAlias)
 	if err == nil {
 		sess.ModelAlias = alias // the model the next message goes to

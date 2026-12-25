@@ -3,6 +3,7 @@ package compaction
 import (
 	"encoding/json"
 
+	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
 )
@@ -17,81 +18,67 @@ type TokenStats struct {
 	CacheHitPct      float64 `json:"cache_hit_pct"`
 }
 
-// Measure computes replay-aware totalTokens (anchored to latest LiteLLM usage plus signed deltas)
-// and heuristic surfaceTokens across the derived surface.
-func Measure(events []store.Event, surface *store.Surface) TokenStats {
+// Measure computes totalTokens, anchored to the usage the gateway last reported plus an estimate of what was added
+// since, and an estimate of the surface alone. header is the size of what every request carries besides the messages.
+func Measure(events []store.Event, surface *store.Surface, header int) TokenStats {
 	var stats TokenStats
 	var anchorSeq int64
 	var anchorTokens int
 
-	events = store.ActiveEvents(events)
-	for _, ev := range events {
+	saved := 0 // bytes pruned since the anchor
+	for _, ev := range store.ActiveEvents(events) {
+		switch ev.Kind {
+		case store.KindCompactionPrune:
+			var p struct {
+				SavedBytes int `json:"saved_bytes"`
+			}
+			if json.Unmarshal(ev.Payload, &p) == nil {
+				saved += max(p.SavedBytes, 0)
+			}
+		case store.KindCompactionSum:
+			// Earlier usage measured the history this one replaced, and so does its own.
+			anchorSeq, anchorTokens, saved = 0, 0, 0
+		}
 		if len(ev.Telemetry) == 0 {
 			continue
 		}
 		var tel llm.Telemetry
-		if err := json.Unmarshal(ev.Telemetry, &tel); err != nil {
+		if err := json.Unmarshal(ev.Telemetry, &tel); err != nil || tel.PromptTokens <= 0 {
 			continue
 		}
-		if tel.PromptTokens > 0 {
-			stats.CumulativePrompt += tel.PromptTokens
-			stats.CumulativeCached += tel.CachedTokens
-			stats.PromptTokens = tel.PromptTokens
-			stats.CachedTokens = tel.CachedTokens
-			if ev.Kind == store.KindCompactionSum {
-				// Its usage measures the history it replaced, not what remains.
-				anchorSeq, anchorTokens = 0, 0
-				continue
-			}
-			anchorSeq = ev.Seq
-			anchorTokens = tel.PromptTokens + tel.CompletionTokens
+		stats.CumulativePrompt += tel.PromptTokens
+		stats.CumulativeCached += tel.CachedTokens
+		stats.PromptTokens = tel.PromptTokens
+		stats.CachedTokens = tel.CachedTokens
+		if ev.Kind != store.KindCompactionSum {
+			anchorSeq, anchorTokens, saved = ev.Seq, tel.PromptTokens+tel.CompletionTokens, 0
 		}
 	}
 	if stats.CumulativePrompt > 0 {
 		stats.CacheHitPct = float64(stats.CumulativeCached) * 100.0 / float64(stats.CumulativePrompt)
 	}
 
-	surfaceTokens := 0
+	added := 0
 	for _, e := range surface.Entries {
-		surfaceTokens += estimateMessageTokens(e.Message)
-	}
-	stats.SurfaceTokens = surfaceTokens
-
-	if anchorTokens == 0 {
-		stats.TotalTokens = surfaceTokens
-		return stats
-	}
-
-	// Apply signed heuristic deltas for events appended after the last usage anchor.
-	delta := 0
-	prunedBytes := 0
-	for _, ev := range events {
-		if ev.Seq <= anchorSeq {
-			continue
-		}
-		switch ev.Kind {
-		case store.KindUserMessage, store.KindAssistantMessage, store.KindToolResult:
-			delta += len(ev.Payload) / 4
-		case store.KindCompactionPrune:
-			var p struct {
-				SavedBytes int `json:"saved_bytes"`
-			}
-			if json.Unmarshal(ev.Payload, &p) == nil && p.SavedBytes > 0 {
-				prunedBytes += p.SavedBytes
-			}
-		case store.KindCompactionSum:
-			// Fold replaces an older span; re-anchor conservatively to surfaceTokens.
-			stats.TotalTokens = surfaceTokens
-			return stats
+		n := estimateMessageTokens(e.Message)
+		stats.SurfaceTokens += n
+		if e.Seq > anchorSeq {
+			added += n
 		}
 	}
-
-	total := anchorTokens + delta - (prunedBytes / 4)
-	if total < surfaceTokens {
-		total = surfaceTokens
+	stats.TotalTokens = stats.SurfaceTokens + header
+	if anchorTokens > 0 {
+		stats.TotalTokens = max(anchorTokens+added-saved/4, stats.SurfaceTokens)
 	}
-	stats.TotalTokens = total
 	return stats
+}
+
+// HeaderTokens estimates the prompt and the tools of a session.
+func HeaderTokens(h *config.RequestHeader) int {
+	if h == nil {
+		return 0
+	}
+	return (len(h.SystemPrompt) + len(h.ToolsJSON)) / 4
 }
 
 // imageTokens is a typical cost of one image at the size Chaski sends.
@@ -103,4 +90,11 @@ func estimateMessageTokens(m store.WireMessage) int {
 		n += len(tc.Function.Name) + len(tc.Function.Arguments) + 16
 	}
 	return max(1, n/4+len(m.Images)*imageTokens)
+}
+
+func estimateEntries(entries []store.SurfaceEntry) (n int) {
+	for _, e := range entries {
+		n += estimateMessageTokens(e.Message)
+	}
+	return n
 }

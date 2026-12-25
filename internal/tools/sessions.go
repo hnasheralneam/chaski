@@ -21,8 +21,10 @@ type sessionSearchArgs struct {
 
 func (r *Registry) runSessionSearch(ctx context.Context, ec ExecContext, a sessionSearchArgs) (Output, error) {
 	opts := store.SearchOptions{Limit: a.Limit, ExcludeSession: &ec.SessionID}
+	where := "other sessions; session_id \"current\" searches this one"
 	if a.SessionID != "" {
-		id, err := uuid.Parse(a.SessionID)
+		where = "that session"
+		id, err := sessionID(ec, a.SessionID)
 		if err != nil {
 			return Output{}, err
 		}
@@ -40,7 +42,7 @@ func (r *Registry) runSessionSearch(ctx context.Context, ec ExecContext, a sessi
 		return Output{}, err
 	}
 	if len(hits) == 0 {
-		return Output{Text: "(no matches in other sessions)"}, nil
+		return Output{Text: "(no matches in " + where + ")"}, nil
 	}
 	plain := strings.NewReplacer("<b>", "", "</b>", "", "\n", " ")
 	var b strings.Builder
@@ -51,6 +53,14 @@ func (r *Registry) runSessionSearch(ctx context.Context, ec ExecContext, a sessi
 	return Output{Text: b.String()}, nil
 }
 
+// sessionID reads a session argument. A session does not know its own ID, so it can say "current" or nothing.
+func sessionID(ec ExecContext, id string) (uuid.UUID, error) {
+	if id == "" || id == "current" {
+		return ec.SessionID, nil
+	}
+	return uuid.Parse(id)
+}
+
 type sessionReadArgs struct {
 	SessionID string `json:"session_id"`
 	StartSeq  int64  `json:"start_seq"`
@@ -58,8 +68,8 @@ type sessionReadArgs struct {
 }
 
 // runSessionRead renders events as a transcript; raw JSON would spend most of its tokens on bookkeeping.
-func (r *Registry) runSessionRead(ctx context.Context, _ ExecContext, a sessionReadArgs) (Output, error) {
-	id, err := uuid.Parse(a.SessionID)
+func (r *Registry) runSessionRead(ctx context.Context, ec ExecContext, a sessionReadArgs) (Output, error) {
+	id, err := sessionID(ec, a.SessionID)
 	if err != nil {
 		return Output{}, err
 	}

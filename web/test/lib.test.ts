@@ -8,7 +8,7 @@ const settings: Settings = {
   fallbacks: [],
   models: { main: { model: 'big', context_window: 0, text_only: false } },
   default_alias: 'main', pi_model_alias: 'main', auto_title_mode: 'off', max_steps: 100, auto_continue: false, compaction_threshold: 0.75,
-  keep_recent_turns: 4, prune_min_bytes: 2048, searxng_url: '', firecrawl_url: '', approvals: [], auto_memory: true, show_thinking: false,
+  keep_recent: 0.16, prune_min_bytes: 2048, searxng_url: '', firecrawl_url: '', approvals: [], auto_memory: true, show_thinking: false,
 };
 
 test('settings survive a round trip through the form', () => {
@@ -18,10 +18,10 @@ test('settings survive a round trip through the form', () => {
 test('rebase keeps local edits and takes the rest', () => {
   const saved = toDraft(settings);
   const draft = { ...saved, maxSteps: '77' };
-  const next = toDraft({ ...settings, max_steps: 50, keep_recent_turns: 9 });
+  const next = toDraft({ ...settings, max_steps: 50, keep_recent: 0.2 });
   const got = rebase(draft, saved, next);
   assert.equal(got.maxSteps, '77');
-  assert.equal(got.keepTurns, '9');
+  assert.equal(got.keepPct, '20');
 });
 
 test('routes', () => {

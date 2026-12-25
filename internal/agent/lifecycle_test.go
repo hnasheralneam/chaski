@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"chaski/internal/compaction"
 	"chaski/internal/config"
 	"chaski/internal/store"
 )
@@ -140,9 +141,13 @@ func TestDeleteStopsATurnBeforeItStartsMore(t *testing.T) {
 // slowCompactor waits until it is canceled.
 type slowCompactor struct{ started chan struct{} }
 
-func (slowCompactor) MaybeCompact(context.Context, *store.Session) (bool, error)   { return false, nil }
-func (slowCompactor) RepairOverflow(context.Context, *store.Session) (bool, error) { return false, nil }
-func (c slowCompactor) CompactManual(ctx context.Context, _ *store.Session) (bool, error) {
+func (slowCompactor) MaybeCompact(context.Context, *store.Session, func() compaction.Context) (bool, error) {
+	return false, nil
+}
+func (slowCompactor) RepairOverflow(context.Context, *store.Session, func() compaction.Context) (bool, error) {
+	return false, nil
+}
+func (c slowCompactor) CompactManual(ctx context.Context, _ *store.Session, _ func() compaction.Context) (bool, error) {
 	close(c.started)
 	<-ctx.Done()
 	return false, ctx.Err()

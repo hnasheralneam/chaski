@@ -82,3 +82,58 @@ func TestCallersCannotSpoilEachOther(t *testing.T) {
 		t.Fatalf("%d and %d events", len(a), len(b))
 	}
 }
+
+// TestLiveEventsGiveTheSameConversation compares the part of the log that is kept in memory with the whole of it.
+func TestLiveEventsGiveTheSameConversation(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	sess, err := st.CreateSession(ctx, NewSession{WorkspacePath: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(kind string, payload any) int64 {
+		t.Helper()
+		ev, err := st.AppendEvent(ctx, sess.ID, EventInput{Kind: kind, Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev.Seq
+	}
+	check := func(what string, first int64) {
+		t.Helper()
+		whole, _ := st.ListEvents(ctx, sess.ID)
+		live, err := st.LiveEvents(ctx, sess.ID)
+		if err != nil || live[0].Seq != first {
+			t.Fatalf("%s: starts at %d, want %d (%v)", what, live[0].Seq, first, err)
+		}
+		if a, b := BuildSurface(whole), BuildSurface(live); !reflect.DeepEqual(a.Messages, b.Messages) || a.LastContextHash != b.LastContextHash {
+			t.Fatalf("%s:\n%+v\n%+v", what, a.Messages, b.Messages)
+		}
+	}
+	say := func(n int) (last int64) {
+		for i := range n {
+			last = add(KindUserMessage, map[string]string{"content": fmt.Sprint("m", i)})
+		}
+		return last
+	}
+	fold := func(end int64) int64 {
+		return add(KindCompactionSum, Checkpoint{Content: fmt.Sprint("up to ", end), WireContent: "all of it", ContextHash: "h", SurfaceOp: SurfaceOp{Op: "replace", StartSeq: 1, EndSeq: end}})
+	}
+	say(10)
+	check("plain", 1)
+	first := fold(6)
+	check("fold", 7)
+	say(4)
+	check("after the fold", 7)
+	second := fold(13)
+	check("second fold", 14)
+	say(2)
+	add(KindRewind, map[string]int64{"from_seq": second + 1})
+	check("rewind after the fold", 14)
+	add(KindRewind, map[string]int64{"from_seq": second})
+	check("rewind takes the second fold back", 7)
+	add(KindRewind, map[string]int64{"from_seq": first - 1})
+	check("and the first", 1)
+	say(3)
+	check("goes on", 1)
+}

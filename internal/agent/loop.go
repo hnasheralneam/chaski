@@ -18,7 +18,11 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 		log.Printf("session %s: load: %v", a.sessionID, err)
 		return failed(err)
 	}
-	events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID)
+	read := a.mgr.store.LiveEvents
+	if msg.resume {
+		read = a.mgr.store.ListEvents // the last turn may be behind a checkpoint
+	}
+	events, err := read(context.Background(), a.sessionID)
 	if err != nil {
 		log.Printf("session %s: load history: %v", a.sessionID, err)
 		return failed(err)
@@ -112,6 +116,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		maxSteps = 100
 	}
 
+	about := a.aboutSession(sess)
 	overflowRetried, correcting := false, false
 	limit, stretch := maxSteps, planStretch{plan: a.plan()}
 	for step := 0; ; step++ {
@@ -125,7 +130,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 			return stopped("")
 		}
 		if a.mgr.compactor != nil {
-			if _, err := a.mgr.compactor.MaybeCompact(ctx, sess); err != nil && ctx.Err() == nil {
+			if _, err := a.mgr.compactor.MaybeCompact(ctx, sess, about); err != nil && ctx.Err() == nil {
 				a.appendNotice("Compaction warning: %v", err)
 			}
 		}
@@ -166,7 +171,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 			}
 			if errors.Is(err, llm.ErrContextOverflow) && a.mgr.compactor != nil && !overflowRetried {
 				overflowRetried = true
-				if ok, cerr := a.mgr.compactor.RepairOverflow(ctx, sess); cerr == nil && ok {
+				if ok, cerr := a.mgr.compactor.RepairOverflow(ctx, sess, about); cerr == nil && ok {
 					continue
 				}
 			}

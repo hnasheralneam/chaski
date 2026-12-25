@@ -16,7 +16,8 @@ export interface Settings {
   /** Go on past max_steps while the plan has unfinished items. */
   auto_continue: boolean;
   compaction_threshold: number;
-  keep_recent_turns: number;
+  /** Share of the context the newest messages may take after compaction. */
+  keep_recent: number;
   prune_min_bytes: number;
   searxng_url: string;
   firecrawl_url: string;
@@ -66,7 +67,7 @@ export interface Draft {
   maxSteps: string;
   autoContinue: boolean;
   thresholdPct: string;
-  keepTurns: string;
+  keepPct: string;
   pruneBytes: string;
   searxng: string;
   firecrawl: string;
@@ -84,7 +85,7 @@ export const toDraft = (s: Settings): Draft => ({
   maxSteps: String(s.max_steps),
   autoContinue: s.auto_continue,
   thresholdPct: String(Math.round(s.compaction_threshold * 1000) / 10),
-  keepTurns: String(s.keep_recent_turns),
+  keepPct: String(Math.round(s.keep_recent * 1000) / 10),
   pruneBytes: String(s.prune_min_bytes),
   searxng: s.searxng_url,
   firecrawl: s.firecrawl_url,
@@ -111,8 +112,11 @@ export function toSettings(d: Draft): Settings {
     if (Object.hasOwn(models, alias)) throw new Error(`The alias “${alias}” is used twice`);
     models[alias] = { model: r.model.trim(), context_window: r.contextWindow.trim() ? whole(`Context for “${alias}”`, r.contextWindow) : 0, text_only: r.textOnly };
   }
-  const pct = Number(d.thresholdPct);
-  if (!d.thresholdPct.trim() || !Number.isFinite(pct)) throw new Error('The compaction threshold must be a number');
+  const share = (label: string, text: string) => {
+    const pct = Number(text);
+    if (!text.trim() || !Number.isFinite(pct)) throw new Error(`${label} must be a number`);
+    return pct / 100;
+  };
   return {
     models,
     default_alias: d.defaultAlias.trim(),
@@ -121,8 +125,8 @@ export function toSettings(d: Draft): Settings {
     auto_title_mode: d.titles,
     max_steps: whole('Steps per turn', d.maxSteps),
     auto_continue: d.autoContinue,
-    compaction_threshold: pct / 100,
-    keep_recent_turns: whole('Recent turns to keep', d.keepTurns),
+    compaction_threshold: share('The compaction threshold', d.thresholdPct),
+    keep_recent: share('Recent messages to keep', d.keepPct),
     prune_min_bytes: whole('Shorten tool results over', d.pruneBytes),
     searxng_url: d.searxng.trim(),
     firecrawl_url: d.firecrawl.trim(),

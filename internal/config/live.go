@@ -17,21 +17,21 @@ import (
 
 // Settings is the part of Config that can change while the server runs.
 type Settings struct {
-	DefaultAlias    string                  `json:"default_alias"`
-	Models          map[string]ModelSetting `json:"models"`
-	Fallbacks       []string                `json:"fallbacks"`
-	PiModelAlias    string                  `json:"pi_model_alias"`
-	AutoTitleMode   string                  `json:"auto_title_mode"`
-	MaxSteps        int                     `json:"max_steps"`
-	AutoContinue    bool                    `json:"auto_continue"`
-	Threshold       float64                 `json:"compaction_threshold"`
-	KeepRecentTurns int                     `json:"keep_recent_turns"`
-	PruneMinBytes   int                     `json:"prune_min_bytes"`
-	SearXNGURL      string                  `json:"searxng_url"`
-	FirecrawlURL    string                  `json:"firecrawl_url"`
-	Approvals       []ApprovalRule          `json:"approvals"`
-	AutoMemory      bool                    `json:"auto_memory"`
-	ShowThinking    bool                    `json:"show_thinking"`
+	DefaultAlias  string                  `json:"default_alias"`
+	Models        map[string]ModelSetting `json:"models"`
+	Fallbacks     []string                `json:"fallbacks"`
+	PiModelAlias  string                  `json:"pi_model_alias"`
+	AutoTitleMode string                  `json:"auto_title_mode"`
+	MaxSteps      int                     `json:"max_steps"`
+	AutoContinue  bool                    `json:"auto_continue"`
+	Threshold     float64                 `json:"compaction_threshold"`
+	KeepRecent    float64                 `json:"keep_recent"`
+	PruneMinBytes int                     `json:"prune_min_bytes"`
+	SearXNGURL    string                  `json:"searxng_url"`
+	FirecrawlURL  string                  `json:"firecrawl_url"`
+	Approvals     []ApprovalRule          `json:"approvals"`
+	AutoMemory    bool                    `json:"auto_memory"`
+	ShowThinking  bool                    `json:"show_thinking"`
 }
 
 // ModelSetting is ModelConfig with the field names the API uses.
@@ -65,21 +65,21 @@ func (c *Config) settingsLocked() Settings {
 		models[alias] = ModelSetting(m)
 	}
 	return Settings{
-		DefaultAlias:    c.LiteLLM.DefaultAlias,
-		Models:          models,
-		Fallbacks:       append([]string{}, c.LiteLLM.Fallbacks...),
-		PiModelAlias:    c.Pi.ModelAlias,
-		AutoTitleMode:   c.Sessions.AutoTitleMode,
-		MaxSteps:        c.Agent.MaxSteps,
-		AutoContinue:    c.Agent.AutoContinue,
-		Threshold:       c.Compaction.Threshold,
-		KeepRecentTurns: c.Compaction.KeepRecentTurns,
-		PruneMinBytes:   c.Compaction.PruneMinBytes,
-		SearXNGURL:      c.Search.SearXNGURL,
-		FirecrawlURL:    c.Search.FirecrawlURL,
-		Approvals:       append([]ApprovalRule{}, c.approvalsLocked()...),
-		AutoMemory:      !c.Memory.Off,
-		ShowThinking:    c.UI.ShowThinking,
+		DefaultAlias:  c.LiteLLM.DefaultAlias,
+		Models:        models,
+		Fallbacks:     append([]string{}, c.LiteLLM.Fallbacks...),
+		PiModelAlias:  c.Pi.ModelAlias,
+		AutoTitleMode: c.Sessions.AutoTitleMode,
+		MaxSteps:      c.Agent.MaxSteps,
+		AutoContinue:  c.Agent.AutoContinue,
+		Threshold:     c.Compaction.Threshold,
+		KeepRecent:    c.Compaction.KeepRecent,
+		PruneMinBytes: c.Compaction.PruneMinBytes,
+		SearXNGURL:    c.Search.SearXNGURL,
+		FirecrawlURL:  c.Search.FirecrawlURL,
+		Approvals:     append([]ApprovalRule{}, c.approvalsLocked()...),
+		AutoMemory:    !c.Memory.Off,
+		ShowThinking:  c.UI.ShowThinking,
 	}
 }
 
@@ -124,7 +124,7 @@ func (c *Config) applyLocked(old, next Settings) error {
 	c.Agent.MaxSteps = next.MaxSteps
 	c.Agent.AutoContinue = next.AutoContinue
 	c.Compaction.Threshold = next.Threshold
-	c.Compaction.KeepRecentTurns = next.KeepRecentTurns
+	c.Compaction.KeepRecent = next.KeepRecent
 	c.Compaction.PruneMinBytes = next.PruneMinBytes
 	c.Search.SearXNGURL = next.SearXNGURL
 	c.Search.FirecrawlURL = next.FirecrawlURL
@@ -174,8 +174,8 @@ func (s Settings) validate() error {
 	if !(s.Threshold >= 0.1 && s.Threshold <= 0.95) {
 		return errors.New("compaction threshold must be between 10% and 95%")
 	}
-	if s.KeepRecentTurns < 1 || s.KeepRecentTurns > 100 {
-		return errors.New("recent turns to keep must be between 1 and 100")
+	if !(s.KeepRecent >= 0.01 && s.KeepRecent <= 0.4) {
+		return errors.New("recent messages to keep must be between 1% and 40% of the context")
 	}
 	if s.PruneMinBytes < 256 {
 		return errors.New("tool results can only be shortened from 256 bytes up")
@@ -217,7 +217,7 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
 		{old.AutoContinue != next.AutoContinue, "agent", "auto_continue", next.AutoContinue},
 		{old.Threshold != next.Threshold, "compaction", "threshold", next.Threshold},
-		{old.KeepRecentTurns != next.KeepRecentTurns, "compaction", "keep_recent_turns", next.KeepRecentTurns},
+		{old.KeepRecent != next.KeepRecent, "compaction", "keep_recent", next.KeepRecent},
 		{old.PruneMinBytes != next.PruneMinBytes, "compaction", "prune_min_bytes", next.PruneMinBytes},
 		{old.SearXNGURL != next.SearXNGURL, "search", "searxng_url", next.SearXNGURL},
 		{old.FirecrawlURL != next.FirecrawlURL, "search", "firecrawl_url", next.FirecrawlURL},

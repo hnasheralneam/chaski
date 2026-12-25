@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"chaski/internal/compaction"
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
@@ -37,9 +38,9 @@ type Notice struct {
 }
 
 type Compactor interface {
-	MaybeCompact(ctx context.Context, sess *store.Session) (bool, error)
-	RepairOverflow(ctx context.Context, sess *store.Session) (bool, error)
-	CompactManual(ctx context.Context, sess *store.Session) (bool, error)
+	MaybeCompact(ctx context.Context, sess *store.Session, about func() compaction.Context) (bool, error)
+	RepairOverflow(ctx context.Context, sess *store.Session, about func() compaction.Context) (bool, error)
+	CompactManual(ctx context.Context, sess *store.Session, about func() compaction.Context) (bool, error)
 }
 
 type Manager struct {

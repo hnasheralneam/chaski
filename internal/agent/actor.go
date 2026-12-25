@@ -231,7 +231,7 @@ func (a *SessionActor) Compact(ctx context.Context) error {
 		a.setStatus("idle")
 		a.endTurn()
 	}()
-	changed, err := a.mgr.compactor.CompactManual(runCtx, sess)
+	changed, err := a.mgr.compactor.CompactManual(runCtx, sess, a.aboutSession(sess))
 	if runCtx.Err() != nil && ctx.Err() == nil {
 		a.appendNotice("Compaction stopped.")
 		return nil

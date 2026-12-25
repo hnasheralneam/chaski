@@ -1,14 +1,14 @@
 {
   "name": "session_read",
-  "description": "Read a contiguous sequence range of raw events from a session.",
+  "description": "Read a range of raw events from a session, also what a compaction checkpoint of this one replaced.",
   "parameters": {
     "type": "object",
     "properties": {
-      "session_id": { "type": "string", "description": "Session UUID" },
+      "session_id": { "type": "string", "description": "Session UUID, or \"current\" for this session" },
       "start_seq": { "type": "integer", "description": "Inclusive start seq" },
       "end_seq": { "type": "integer", "description": "Inclusive end seq" }
     },
-    "required": ["session_id", "start_seq", "end_seq"]
+    "required": ["start_seq", "end_seq"]
   },
   "handler": "builtin"
 }

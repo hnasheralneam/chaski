@@ -80,9 +80,10 @@ type ModelConfig struct {
 }
 
 type CompactionConfig struct {
-	Threshold       float64 `yaml:"threshold"`
-	KeepRecentTurns int     `yaml:"keep_recent_turns"`
-	PruneMinBytes   int     `yaml:"prune_min_bytes"`
+	Threshold float64 `yaml:"threshold"`
+	// KeepRecent is the share of the context that the newest messages may take in a checkpoint.
+	KeepRecent    float64 `yaml:"keep_recent"`
+	PruneMinBytes int     `yaml:"prune_min_bytes"`
 }
 
 type AgentConfig struct {
@@ -223,8 +224,8 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if cfg.Compaction.Threshold <= 0 {
 		cfg.Compaction.Threshold = 0.75
 	}
-	if cfg.Compaction.KeepRecentTurns <= 0 {
-		cfg.Compaction.KeepRecentTurns = 4
+	if cfg.Compaction.KeepRecent <= 0 {
+		cfg.Compaction.KeepRecent = 0.16
 	}
 	if cfg.Compaction.PruneMinBytes <= 0 {
 		cfg.Compaction.PruneMinBytes = 2048

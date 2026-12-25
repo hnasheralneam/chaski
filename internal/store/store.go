@@ -95,7 +95,7 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	s := &Store{pool: pool, dsn: dsn, logs: logCache{logs: make(map[uuid.UUID]*sessionLog)}}
+	s := &Store{pool: pool, dsn: dsn, logs: logCache{logs: make(map[logKey]*sessionLog)}}
 	if err := s.Migrate(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -264,7 +264,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	s.logs.drop(id, nil)
+	s.logs.forget(id)
 	s.notify(ctx, "session_deleted", id)
 	return nil
 }

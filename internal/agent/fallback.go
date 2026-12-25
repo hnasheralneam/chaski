@@ -30,12 +30,11 @@ func (a *SessionActor) fallBack(failed config.ModelConfig, remaining []config.Mo
 	if !known || len(remaining) == 0 {
 		return next, nil, false
 	}
-	events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID)
+	events, err := a.mgr.store.LiveEvents(context.Background(), a.sessionID)
 	if err != nil {
 		return next, nil, false
 	}
-	events = store.ActiveEvents(events)
-	tokens := compaction.Measure(events, store.BuildSurface(events)).TotalTokens
+	tokens := compaction.Measure(events, store.BuildSurface(events), 0).TotalTokens
 	for i, m := range remaining {
 		if tokens > m.ContextWindow/10*9 { // leaves room for the answer
 			continue

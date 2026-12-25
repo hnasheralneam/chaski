@@ -107,7 +107,7 @@ export function SettingsView({ version, onSaved, onError }: Props) {
     }
   };
 
-  const text = (label: string, key: 'maxSteps' | 'thresholdPct' | 'keepTurns' | 'pruneBytes' | 'searxng' | 'firecrawl', helperText: string, type = 'number') => (
+  const text = (label: string, key: 'maxSteps' | 'thresholdPct' | 'keepPct' | 'pruneBytes' | 'searxng' | 'firecrawl', helperText: string, type = 'number') => (
     <TextField fullWidth size="small" type={type} label={label} value={draft[key]} helperText={helperText} onChange={(e) => set({ [key]: e.target.value })} />
   );
 
@@ -159,8 +159,8 @@ export function SettingsView({ version, onSaved, onError }: Props) {
         <Section title="Compaction" hint="Older messages are summarized when a session nears its model's context limit.">
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             {text('Start at (% of context)', 'thresholdPct', 'Between 10 and 95.')}
-            {text('Recent turns to keep', 'keepTurns', 'These are never summarized.')}
-            {text('Shorten tool results over (bytes)', 'pruneBytes', 'Applies to older turns.')}
+            {text('Recent messages to keep (% of context)', 'keepPct', 'The newest messages stay next to the summary.')}
+            {text('Shorten tool results over (bytes)', 'pruneBytes', 'Applies to older messages.')}
           </Stack>
         </Section>
 

@@ -1,11 +1,11 @@
 {
   "name": "session_search",
-  "description": "Full-text search across raw session event history (including pre-compaction turns).",
+  "description": "Full-text search in the raw history of all other sessions, or of one, including what was compacted.",
   "parameters": {
     "type": "object",
     "properties": {
       "query": { "type": "string", "description": "Websearch-style query string" },
-      "session_id": { "type": "string", "description": "Optional UUID to restrict search to one session" },
+      "session_id": { "type": "string", "description": "Search only this session UUID, or \"current\" for this session" },
       "since": { "type": "string", "description": "Optional RFC3339 lower bound timestamp" },
       "limit": { "type": "integer", "description": "Maximum results (default 10)" }
     },
