@@ -139,6 +139,9 @@ export const api = {
   /** Adds an endpoint, or changes the one named by `id`. The server saves it only if the service answers. */
   saveEndpoint: (id: string, body: { provider: string; name: string; base_url: string; api_key: string }) =>
     req<{ id: string; endpoints: Endpoint[]; models: DiscoveredModel[] | null }>(`/api/config/endpoints${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }),
+  /** Asks a model for a short answer, before it is saved. */
+  testModel: (endpoint: string, model: string, signal?: AbortSignal) =>
+    req<{ reply: string }>('/api/config/models/test', { method: 'POST', body: JSON.stringify({ endpoint, model }), signal }),
   removeEndpoint: (id: string) => req<SettingsResponse>(`/api/config/endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   putSettings: (settings: Settings) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(settings) }),
 

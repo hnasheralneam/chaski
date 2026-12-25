@@ -14,6 +14,7 @@ import (
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/providers"
+	"chaski/internal/store"
 )
 
 // endpointInfo is an endpoint as clients see it. Keys are never sent back.
@@ -123,15 +124,7 @@ func (s *Server) handleSaveEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	models, err := s.discover(r.Context(), e)
 	if err != nil {
-		msg := fmt.Sprintf("%s cannot be reached: %v", e.Name, err)
-		var api *llm.APIError
-		if errors.As(err, &api) {
-			msg = fmt.Sprintf("%s refused with status %d: %s", e.Name, api.Status, api.Message)
-		}
-		if e.APIKey != "" {
-			msg = strings.ReplaceAll(msg, e.APIKey, "[key]")
-		}
-		writeErr(w, http.StatusBadRequest, errors.New(msg))
+		writeErr(w, http.StatusBadRequest, endpointProblem(e, err))
 		return
 	}
 	if id, err = s.cfg.SaveEndpoint(id, e); err != nil {
@@ -140,6 +133,62 @@ func (s *Server) handleSaveEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.SetContextLimits(id, llm.Limits(models))
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "models": models, "endpoints": s.endpointList()})
+}
+
+// endpointProblem words a failed request to an endpoint for the user, without its key.
+func endpointProblem(e config.Endpoint, err error) error {
+	msg := fmt.Sprintf("%s cannot be reached: %v", e.Name, err)
+	var api *llm.APIError
+	if errors.As(err, &api) {
+		msg = fmt.Sprintf("%s refused with status %d: %s", e.Name, api.Status, api.Message)
+	}
+	if e.APIKey != "" {
+		msg = strings.ReplaceAll(msg, e.APIKey, "[key]")
+	}
+	return errors.New(msg)
+}
+
+// testTool goes along with a test, because some services refuse tools for models that cannot call them.
+const testTool = `[{"type":"function","function":{"name":"noop","description":"Does nothing. Do not call it.","parameters":{"type":"object","properties":{}}}}]`
+
+// handleTestModel asks a model for a short answer the way a chat would, so that a problem shows before it is saved.
+func (s *Server) handleTestModel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Endpoint string `json:"endpoint"`
+		Model    string `json:"model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Model = strings.TrimSpace(body.Model); body.Model == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name the model to test"))
+		return
+	}
+	e, err := s.cfg.Endpoint(body.Endpoint)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute) // local models may have to load first
+	defer cancel()
+	resp, err := llm.NewEndpointClient(e).StreamChat(ctx, llm.ChatRequest{
+		Model: body.Model, ToolsJSON: json.RawMessage(testTool), HasFallback: true,
+		Messages: []store.WireMessage{{Role: "user", Content: "Say hello in one short sentence."}},
+	}, nil)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		err = fmt.Errorf("%s did not finish an answer within 3 minutes", body.Model)
+	case err != nil:
+		err = endpointProblem(e, err)
+	case resp.Content == "" && resp.Reasoning == "" && len(resp.ToolCalls) == 0:
+		err = fmt.Errorf("%s sent an empty answer", body.Model)
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"reply": store.Truncate(strings.TrimSpace(resp.Content), 300)})
 }
 
 func (s *Server) handleRemoveEndpoint(w http.ResponseWriter, r *http.Request) {

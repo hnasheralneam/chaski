@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config/tools", s.handleGetTools)
 	mux.HandleFunc("GET /api/config/models", s.handleGetModels)
 	mux.HandleFunc("GET /api/config/models/discover", s.handleDiscoverModels)
+	mux.HandleFunc("POST /api/config/models/test", s.handleTestModel)
 	mux.HandleFunc("GET /api/config/providers", s.unlessManaged(s.handleProviders))
 	mux.HandleFunc("POST /api/config/endpoints", s.unlessManaged(s.handleSaveEndpoint))
 	mux.HandleFunc("PUT /api/config/endpoints/{id}", s.unlessManaged(s.handleSaveEndpoint))

@@ -26,6 +26,7 @@ const UsageView = lazy(() => import('./components/UsageView').then((m) => ({ def
 const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
 const ConfigView = lazy(() => import('./components/ConfigView').then((m) => ({ default: m.ConfigView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ default: m.SetupPage })));
 const PluginView = lazy(() => import('./components/PluginView').then((m) => ({ default: m.PluginView })));
 const TurnInspector = lazy(() => import('./components/TurnInspector').then((m) => ({ default: m.TurnInspector })));
 const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
@@ -205,6 +206,7 @@ export function App() {
   );
   const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);
   const modelNames = useMemo(() => Object.values(config?.settings.models ?? {}).map((m) => m.model), [config]);
+  const settingUp = view === 'chat' && !sessionId && auth === 'ready' && Boolean(config?.system.model_problem);
   const focusSeq = focus && focus.id === sessionId ? focus.seq : undefined;
 
   return (
@@ -225,7 +227,8 @@ export function App() {
               Connection lost. Reconnecting…
             </Typography>
           )}
-          {view === 'chat' && (
+          {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={setConfig} /></Suspense>}
+          {view === 'chat' && !settingUp && (
             <ChatPage
               sessionId={sessionId}
               live={live}

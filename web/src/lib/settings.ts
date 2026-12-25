@@ -53,6 +53,8 @@ export interface SystemInfo {
   managed?: boolean;
   relay_url?: string;
   unavailable_tools: Record<string, string>;
+  /** Why no chat can start: there is no usable default model. */
+  model_problem?: string;
 }
 
 export interface SettingsResponse {

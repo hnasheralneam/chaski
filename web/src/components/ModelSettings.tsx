@@ -4,7 +4,7 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import { api } from '../api';
-import { aliasFor, type DiscoveredModel } from '../lib/models';
+import { aliasFor, listedContext, type DiscoveredModel } from '../lib/models';
 import type { Endpoint, Limits, ModelRow, SettingsResponse } from '../lib/settings';
 import { m3Tokens } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -69,9 +69,7 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
     onLimits(endpoint.id, Object.fromEntries(all.filter((m) => m.context_window).map((m) => [m.id, m.context_window])));
     const next = [...rows];
     picked.forEach((m, i) => {
-      // An endpoint that reports no limit gets the listed one written down, or a guess would apply.
-      const listed = !m.context_window && (m.listed_context ?? 0) >= 1024 ? String(m.listed_context) : '';
-      next.push({ key: nextKey + i, endpoint: endpoint.id, alias: freeAlias(m.id, endpoint.id, next), model: m.id, contextWindow: listed, textOnly: m.supports_vision === false });
+      next.push({ key: nextKey + i, endpoint: endpoint.id, alias: freeAlias(m.id, endpoint.id, next), model: m.id, contextWindow: String(listedContext(m) || ''), textOnly: m.supports_vision === false });
     });
     onRows(next);
     setBrowsing(null);

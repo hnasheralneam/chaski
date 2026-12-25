@@ -20,6 +20,8 @@ type systemInfo struct {
 	Managed          bool              `json:"managed,omitempty"`
 	RelayURL         string            `json:"relay_url,omitempty"`
 	UnavailableTools map[string]string `json:"unavailable_tools"`
+	// ModelProblem says why no chat can start, while there is no usable default model.
+	ModelProblem string `json:"model_problem,omitempty"`
 }
 
 type settingsResponse struct {
@@ -42,6 +44,10 @@ func (s *Server) settingsResponse() settingsResponse {
 			}
 		}
 	}
+	problem := ""
+	if err := s.cfg.CheckModel(); err != nil {
+		problem = err.Error()
+	}
 	return settingsResponse{
 		Settings:      settings,
 		Endpoints:     s.endpointList(),
@@ -59,6 +65,7 @@ func (s *Server) settingsResponse() settingsResponse {
 			Managed:          s.cfg.Server.Managed,
 			RelayURL:         s.cfg.Server.RelayURL,
 			UnavailableTools: s.cfg.UnavailableTools(),
+			ModelProblem:     problem,
 		},
 	}
 }

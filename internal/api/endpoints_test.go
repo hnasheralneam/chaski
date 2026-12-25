@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,17 @@ func TestEndpointsAPI(t *testing.T) {
 			fmt.Fprintf(w, `{"error":{"message":"bad key %s"}}`, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		case r.URL.Path == "/v1/models":
 			fmt.Fprint(w, `{"data":[{"id":"big"},{"id":"own","context_length":8000}]}`)
+		case r.URL.Path == "/v1/chat/completions":
+			body, _ := io.ReadAll(r.Body)
+			switch {
+			case strings.Contains(string(body), `"plain"`):
+				w.WriteHeader(400)
+				fmt.Fprint(w, `{"error":{"message":"plain does not support tools (secret-good)"}}`)
+			case strings.Contains(string(body), `"mute"`):
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+			default:
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello.\"},\"finish_reason\":\"stop\"}]}\n\n")
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -93,6 +105,18 @@ func TestEndpointsAPI(t *testing.T) {
 	call("GET", "/api/config/models/discover?endpoint=acme", "", 200, nil)
 	call("GET", "/api/config/models/discover?endpoint=gone", "", 404, nil)
 	call("GET", "/api/config/providers", "", 200, nil)
+	var answer struct{ Reply, Error string }
+	call("POST", "/api/config/models/test", `{"endpoint":"acme","model":"big"}`, 200, &answer)
+	if answer.Reply != "Hello." {
+		t.Fatalf("%+v", answer)
+	}
+	call("POST", "/api/config/models/test", `{"endpoint":"acme","model":"plain"}`, 502, &answer)
+	if !strings.Contains(answer.Error, "does not support tools") {
+		t.Fatalf("%+v", answer)
+	}
+	call("POST", "/api/config/models/test", `{"endpoint":"acme","model":"mute"}`, 502, nil)
+	call("POST", "/api/config/models/test", `{"endpoint":"gone","model":"big"}`, 404, nil)
+	call("POST", "/api/config/models/test", `{"endpoint":"acme","model":" "}`, 400, nil)
 	var settings settingsResponse
 	call("DELETE", "/api/config/endpoints/acme-2", "", 200, &settings)
 	if len(settings.Endpoints) != 2 || settings.ContextLimits["acme"]["own"] != 8000 {

@@ -57,6 +57,9 @@ export function aliasFor(model: string, endpoint: string, taken: (alias: string)
   for (let n = 2; ; n++) if (!taken(`${full}-${n}`)) return `${full}-${n}`;
 }
 
+/** The context size to write down for a model whose endpoint reports none, or a guess would apply; 0 when not needed. */
+export const listedContext = (m: DiscoveredModel) => (!m.context_window && (m.listed_context ?? 0) >= 1024 ? m.listed_context! : 0);
+
 /** 131072 → “131K”, 1048576 → “1M”. */
 export const contextLabel = (tokens: number) =>
   tokens >= 1e6 ? `${Math.round(tokens / 1e5) / 10}M` : tokens >= 1000 ? `${Math.round(tokens / 1000)}K` : String(tokens);
