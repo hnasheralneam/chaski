@@ -118,7 +118,7 @@ For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Releases
 
-Pushing a tag such as `v0.1.0` runs the tests, then publishes binaries for Linux and macOS and the container image.
+Pushing a tag such as `v0.1.0` runs the tests, then publishes binaries for Linux and macOS and the container image. The installer uses the latest release; every push to `main` updates only the image tagged `main`.
 
 ## License
 
