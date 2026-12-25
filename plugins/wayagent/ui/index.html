@@ -1,0 +1,321 @@
+<style>
+  .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .header-title { flex: 1; min-width: 180px; }
+  .header-title h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  .sub { font-size: 12.5px; color: var(--muted); }
+  .mono { font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
+  .pill.running { color: var(--primary); border-color: var(--primary); background: var(--primary-container); color: var(--on-primary-container); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex-shrink: 0; }
+  .dot.running { background: #2e9d5b; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+  .form-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+  .preset { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: var(--surface-high); border: 1px solid var(--border); cursor: pointer; }
+  .row { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); }
+  .row:first-child { border-top: 0; }
+  .row-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .row-info { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+  .row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; }
+  .meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button.danger { color: var(--error); border-color: var(--error); background: transparent; }
+  button.small { padding: 4px 11px; font-size: 12.5px; }
+  .logs { margin: 0; padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .error-box { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--error); color: var(--error); background: var(--surface); font-size: 13px; }
+  .empty { padding: 32px 20px; text-align: center; color: var(--muted); }
+  .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; user-select: none; }
+</style>
+
+<div class="wrap">
+  <div class="header">
+    <div class="header-title">
+      <h2>Wayagent testing containers</h2>
+      <div class="sub" id="summary">Loading containers…</div>
+    </div>
+    <button class="primary" id="btn-toggle-new">New container</button>
+    <button id="btn-stop-all" disabled>Stop all</button>
+    <button id="btn-refresh">Refresh</button>
+  </div>
+
+  <div id="error" class="error-box" hidden></div>
+
+  <form id="new-form" class="card form-card" hidden>
+    <div class="grid">
+      <div class="field">
+        <label for="f-image">Image</label>
+        <input id="f-image" type="text" value="ghcr.io/hnasheralneam/wayagent:debian" placeholder="ghcr.io/hnasheralneam/wayagent:debian">
+        <div class="presets">
+          <button type="button" class="preset" data-image="ghcr.io/hnasheralneam/wayagent:debian">debian</button>
+          <button type="button" class="preset" data-image="ghcr.io/hnasheralneam/wayagent:alpine">alpine</button>
+          <button type="button" class="preset" data-image="wayagent:debian">local wayagent:debian</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="f-name">Name (optional)</label>
+        <input id="f-name" type="text" placeholder="e.g. browser-test">
+      </div>
+      <div class="field">
+        <label for="f-note">Note (optional)</label>
+        <input id="f-note" type="text" placeholder="What are you testing?">
+      </div>
+      <div class="field">
+        <label for="f-mount">Mount host directory to /workspace (optional)</label>
+        <input id="f-mount" type="text" placeholder="/path/to/project">
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <label class="check">
+        <input id="f-takeover" type="checkbox" checked>
+        Publish human takeover viewer on a loopback port
+      </label>
+      <div class="actions">
+        <button type="button" id="btn-cancel-new">Cancel</button>
+        <button type="submit" class="primary" id="btn-create">Start container</button>
+      </div>
+    </div>
+  </form>
+
+  <div id="list" class="card">
+    <div class="empty">Loading…</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var state = { runtime: '', defaultImage: '', containers: [], logs: {}, openLogs: {}, busy: {} };
+
+  var elSummary = document.getElementById('summary');
+  var elError = document.getElementById('error');
+  var elList = document.getElementById('list');
+  var elForm = document.getElementById('new-form');
+  var elImage = document.getElementById('f-image');
+  var elName = document.getElementById('f-name');
+  var elNote = document.getElementById('f-note');
+  var elMount = document.getElementById('f-mount');
+  var elTakeover = document.getElementById('f-takeover');
+  var btnToggleNew = document.getElementById('btn-toggle-new');
+  var btnCancelNew = document.getElementById('btn-cancel-new');
+  var btnCreate = document.getElementById('btn-create');
+  var btnStopAll = document.getElementById('btn-stop-all');
+  var btnRefresh = document.getElementById('btn-refresh');
+
+  function showError(msg) {
+    if (!msg) { elError.hidden = true; elError.textContent = ''; return; }
+    elError.hidden = false;
+    elError.textContent = String(msg);
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function refresh() {
+    btnRefresh.disabled = true;
+    showError('');
+    try {
+      var res = await window.chaski.call('wayagent_list', {});
+      state.runtime = res.runtime || '';
+      if (res.default_image && !state.defaultImage) {
+        state.defaultImage = res.default_image;
+        elImage.value = res.default_image;
+      }
+      state.containers = Array.isArray(res.containers) ? res.containers : [];
+      render();
+    } catch (err) {
+      showError(err && err.message ? err.message : String(err));
+      elSummary.textContent = 'Could not reach container runtime';
+      elList.innerHTML = '<div class="empty">Make sure Docker or Podman is installed and running on the Chaski host.</div>';
+    } finally {
+      btnRefresh.disabled = false;
+    }
+  }
+
+  function render() {
+    var list = state.containers;
+    var running = list.filter(function (c) { return c.running; }).length;
+    elSummary.textContent = list.length === 0
+      ? 'No wayagent containers' + (state.runtime ? ' (' + state.runtime + ')' : '')
+      : running + ' running, ' + list.length + ' total' + (state.runtime ? ' via ' + state.runtime : '');
+    btnStopAll.disabled = running === 0;
+
+    if (list.length === 0) {
+      elList.innerHTML = '<div class="empty">No wayagent testing containers yet. Click <strong>New container</strong> or ask Chaski to spin one up.</div>';
+      return;
+    }
+
+    elList.innerHTML = list.map(function (c) {
+      var busy = Boolean(state.busy[c.name]);
+      var logsOpen = Boolean(state.openLogs[c.name]);
+      var logsText = state.logs[c.name];
+      return (
+        '<div class="row" data-name="' + esc(c.name) + '">' +
+          '<div class="row-top">' +
+            '<div class="row-info">' +
+              '<div class="row-name">' +
+                '<span class="dot ' + (c.running ? 'running' : '') + '"></span>' +
+                '<span>' + esc(c.name) + '</span>' +
+                '<span class="mono" style="color:var(--muted);font-weight:400;">' + esc(c.id) + '</span>' +
+                '<span class="pill ' + (c.running ? 'running' : '') + '">' + esc(c.running ? 'running' : c.state) + '</span>' +
+              '</div>' +
+              '<div class="meta">' +
+                '<span class="mono">' + esc(c.image) + '</span>' +
+                (c.status ? '<span>' + esc(c.status) + '</span>' : '') +
+                (c.mount ? '<span class="mono">mount: ' + esc(c.mount) + '</span>' : '') +
+              '</div>' +
+              (c.note ? '<div class="sub">' + esc(c.note) + '</div>' : '') +
+              '<div class="meta">' +
+                '<span class="mono">socket: ' + esc(c.socket) + '</span>' +
+                (c.takeover_url && c.running
+                  ? '<a href="' + esc(c.takeover_url) + '">Takeover viewer (' + esc(c.takeover_url) + ')</a>'
+                  : (c.takeover_url ? '<span>Takeover: ' + esc(c.takeover_url) + ' (stopped)</span>' : '')) +
+              '</div>' +
+            '</div>' +
+            '<div class="actions">' +
+              '<button class="small" data-act="logs" ' + (busy ? 'disabled' : '') + '>' + (logsOpen ? 'Hide logs' : 'Logs') + '</button>' +
+              (c.running
+                ? '<button class="small" data-act="chat" ' + (busy ? 'disabled' : '') + '>Test in chat</button>' +
+                  '<button class="small" data-act="stop" ' + (busy ? 'disabled' : '') + '>Stop</button>'
+                : '<button class="small" data-act="start" ' + (busy ? 'disabled' : '') + '>Start</button>') +
+              '<button class="small danger" data-act="remove" ' + (busy ? 'disabled' : '') + '>Remove</button>' +
+            '</div>' +
+          '</div>' +
+          (logsOpen
+            ? '<pre class="logs">' + esc(logsText === undefined ? 'Loading logs…' : (logsText || '(no logs yet)')) + '</pre>'
+            : '') +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  async function withContainerBusy(name, fn) {
+    state.busy[name] = true;
+    render();
+    showError('');
+    try {
+      await fn();
+    } catch (err) {
+      showError(err && err.message ? err.message : String(err));
+    } finally {
+      delete state.busy[name];
+      render();
+    }
+  }
+
+  elList.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('button[data-act]');
+    if (!btn) return;
+    var row = btn.closest('.row');
+    if (!row) return;
+    var name = row.getAttribute('data-name');
+    var act = btn.getAttribute('data-act');
+
+    if (act === 'chat') {
+      window.chaski.openChat(
+        'Use the running wayagent container "' + name + '" (via wayagent_exec / wayagent_logs) to ',
+        'Wayagent: ' + name
+      );
+      return;
+    }
+
+    if (act === 'logs') {
+      if (state.openLogs[name]) {
+        delete state.openLogs[name];
+        render();
+        return;
+      }
+      state.openLogs[name] = true;
+      delete state.logs[name];
+      render();
+      window.chaski.call('wayagent_logs', { container: name, tail: 120 })
+        .then(function (r) { state.logs[name] = r.logs || ''; render(); })
+        .catch(function (err) { state.logs[name] = 'Error: ' + (err.message || err); render(); });
+      return;
+    }
+
+    if (act === 'stop') {
+      withContainerBusy(name, async function () {
+        await window.chaski.call('wayagent_stop', { container: name });
+        window.chaski.toast('Stopped ' + name);
+        await refresh();
+      });
+    } else if (act === 'start') {
+      withContainerBusy(name, async function () {
+        await window.chaski.call('wayagent_restart', { container: name });
+        window.chaski.toast('Started ' + name);
+        await refresh();
+      });
+    } else if (act === 'remove') {
+      withContainerBusy(name, async function () {
+        await window.chaski.call('wayagent_remove', { container: name, force: true });
+        delete state.openLogs[name];
+        delete state.logs[name];
+        window.chaski.toast('Removed ' + name);
+        await refresh();
+      });
+    }
+  });
+
+  btnToggleNew.addEventListener('click', function () {
+    elForm.hidden = !elForm.hidden;
+    if (!elForm.hidden) elName.focus();
+  });
+  btnCancelNew.addEventListener('click', function () { elForm.hidden = true; });
+
+  elForm.addEventListener('click', function (e) {
+    var p = e.target.closest && e.target.closest('button[data-image]');
+    if (p) elImage.value = p.getAttribute('data-image');
+  });
+
+  elForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    btnCreate.disabled = true;
+    showError('');
+    try {
+      var args = {
+        image: elImage.value.trim(),
+        takeover: elTakeover.checked,
+      };
+      if (elName.value.trim()) args.name = elName.value.trim();
+      if (elNote.value.trim()) args.note = elNote.value.trim();
+      if (elMount.value.trim()) args.mount = elMount.value.trim();
+      var res = await window.chaski.call('wayagent_start', args);
+      elName.value = '';
+      elNote.value = '';
+      elMount.value = '';
+      elForm.hidden = true;
+      window.chaski.toast('Started ' + (res.container && res.container.name ? res.container.name : 'wayagent container'));
+      await refresh();
+    } catch (err) {
+      showError(err && err.message ? err.message : String(err));
+    } finally {
+      btnCreate.disabled = false;
+    }
+  });
+
+  btnStopAll.addEventListener('click', async function () {
+    btnStopAll.disabled = true;
+    showError('');
+    try {
+      var res = await window.chaski.call('wayagent_stop_all', { remove: false });
+      var count = Array.isArray(res.stopped) ? res.stopped.length : 0;
+      window.chaski.toast(count === 1 ? 'Stopped 1 container' : 'Stopped ' + count + ' containers');
+      await refresh();
+    } catch (err) {
+      showError(err && err.message ? err.message : String(err));
+    }
+  });
+
+  btnRefresh.addEventListener('click', function () { void refresh(); });
+
+  void refresh();
+})();
+</script>

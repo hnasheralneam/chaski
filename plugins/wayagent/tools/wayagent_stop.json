@@ -1,0 +1,20 @@
+{
+  "name": "wayagent_stop",
+  "description": "Stop a running wayagent testing container by name or ID, optionally removing it afterwards.",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "stop"],
+  "parameters": {
+    "type": "object",
+    "required": ["container"],
+    "properties": {
+      "container": {
+        "type": "string",
+        "description": "Container name or ID."
+      },
+      "remove": {
+        "type": "boolean",
+        "description": "Also remove the container after stopping it (default: false)."
+      }
+    }
+  }
+}

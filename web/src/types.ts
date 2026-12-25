@@ -248,6 +248,27 @@ export interface PluginSummary {
   error?: string;
 }
 
+export interface PluginCatalogEntry {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  nav: string;
+  has_ui: boolean;
+  has_skill: boolean;
+  tools: string[];
+  actions: string[];
+  env: string[];
+  installed: boolean;
+}
+
+export interface PluginCatalog {
+  repo: string;
+  ref: string;
+  path: string;
+  plugins: PluginCatalogEntry[];
+}
+
 export interface PluginUI {
   id: string;
   name: string;

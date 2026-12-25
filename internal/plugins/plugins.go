@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,7 +58,17 @@ type Manager struct {
 	// OnChange is called after the plugins on disk, or which of them are on, have changed.
 	OnChange func()
 
+	// Optional overrides for the official plugin catalog source.
+	CatalogRepo string
+	CatalogRef  string
+	CatalogPath string
+	CatalogURL  string
+	HTTPClient  *http.Client
+
 	scan sync.Mutex // held while reading or writing the files, so a slow scan cannot undo a newer one
+
+	catalogMu sync.Mutex
+	catalog   *catalogCache
 
 	mu       sync.RWMutex
 	plugins  map[string]*loaded

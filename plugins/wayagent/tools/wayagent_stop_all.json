@@ -1,0 +1,13 @@
+{
+  "name": "wayagent_stop_all",
+  "description": "Stop (and optionally remove) all wayagent testing containers from the UI.",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "stop-all"],
+  "ui_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "remove": { "type": "boolean" }
+    }
+  }
+}

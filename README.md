@@ -13,7 +13,7 @@ Chaski is a lightweight, single-binary AI agent platform with a Material 3 web U
 - **Goals**: Type `/goal` and what to achieve, and Chaski works round after round until it is done or needs you.
 - **Files**: Review diffs of every edit, undo them, and download files.
 - **MCP**: Connect any Model Context Protocol server.
-- **Plugins**: Folders that add tools, a page of their own, instructions, and approval rules. Ask Chaski to write one, or drop one into `data/plugins/`.
+- **Plugins**: Folders that add tools, a page of their own, instructions, and approval rules. Install official plugins from the **Tools** page or with `chaski plugin install <id>`, ask Chaski to write one, or drop one into `data/plugins/`.
 - **Command Palette & Search**: Press `Cmd/Ctrl+K` to run a command, jump to a session, or search the messages of all past sessions, including pre-compaction history.
 - **Telemetry & Turn Inspector**: View context usage, cache hit rate, TTFT, and prefill/decode stats on each answer, and totals per day and model on the Usage page.
 - **Wiki**: Built-in present-tense markdown wiki with an edit mode and Git diff history.

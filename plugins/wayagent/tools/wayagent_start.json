@@ -1,0 +1,36 @@
+{
+  "name": "wayagent_start",
+  "description": "Spin up a new isolated wayagent desktop container for testing. Returns container name, ID, socket path (/tmp/rt/wayagent.sock), and optional loopback takeover viewer URL.",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "start"],
+  "timeout_sec": 120,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Optional short name for the container (automatically prefixed with wayagent-)."
+      },
+      "image": {
+        "type": "string",
+        "description": "Container image to run (default: ghcr.io/hnasheralneam/wayagent:debian; e.g. ghcr.io/hnasheralneam/wayagent:alpine or a local wayagent:debian image)."
+      },
+      "takeover": {
+        "type": "boolean",
+        "description": "Publish the human takeover viewer on a loopback port (default: true)."
+      },
+      "takeover_port": {
+        "type": "integer",
+        "description": "Specific loopback host port for the takeover viewer (auto-selected if omitted)."
+      },
+      "mount": {
+        "type": "string",
+        "description": "Optional host directory to bind-mount at /workspace inside the container."
+      },
+      "note": {
+        "type": "string",
+        "description": "Short note describing what this test container is being used for."
+      }
+    }
+  }
+}

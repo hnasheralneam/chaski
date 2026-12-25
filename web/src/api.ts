@@ -1,6 +1,6 @@
 import type { Picture } from './theme/appearance';
 import type { Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -154,6 +154,12 @@ export const api = {
 
   /** Rescans the plugins folder. */
   plugins: () => req<{ plugins: PluginSummary[] }>('/api/plugins'),
+  pluginCatalog: (refresh = false) =>
+    req<PluginCatalog>(`/api/plugins/catalog${refresh ? '?refresh=1' : ''}`),
+  installPlugin: (id: string) =>
+    req<{ plugins: PluginSummary[] }>('/api/plugins/install', { method: 'POST', body: JSON.stringify({ id }) }),
+  removePlugin: (id: string) =>
+    req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setPluginEnabled: (id: string, enabled: boolean) =>
     req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
   pluginUI: (id: string) => req<PluginUI>(`/api/plugins/${encodeURIComponent(id)}/ui`),

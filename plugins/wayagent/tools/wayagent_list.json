@@ -1,0 +1,15 @@
+{
+  "name": "wayagent_list",
+  "description": "List wayagent testing containers managed by this plugin, including their status, image, takeover URL, socket path, and note.",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "list"],
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "running_only": {
+        "type": "boolean",
+        "description": "If true, return only currently running containers (default: false)."
+      }
+    }
+  }
+}

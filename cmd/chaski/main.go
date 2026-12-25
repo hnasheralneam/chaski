@@ -56,6 +56,9 @@ func checkPi(binary string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "plugin" {
+		os.Exit(runPluginCmd(os.Args[2:]))
+	}
 	home := flag.String("home", "", "path to CHASKI_HOME directory holding config and agent data (default: $CHASKI_HOME or ./data)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()

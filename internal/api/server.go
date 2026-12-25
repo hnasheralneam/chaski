@@ -129,7 +129,10 @@ func (s *Server) Handler() http.Handler {
 
 	if s.plugins != nil {
 		mux.HandleFunc("GET /api/plugins", s.handlePluginList)
+		mux.HandleFunc("GET /api/plugins/catalog", s.handlePluginCatalog)
+		mux.HandleFunc("POST /api/plugins/install", s.handlePluginInstall)
 		mux.HandleFunc("PUT /api/plugins/{id}", s.handlePluginSetEnabled)
+		mux.HandleFunc("DELETE /api/plugins/{id}", s.handlePluginUninstall)
 		mux.HandleFunc("GET /api/plugins/{id}/ui", s.handlePluginUI)
 		mux.HandleFunc("POST /api/plugins/{id}/call/{action}", s.handlePluginCall)
 	}

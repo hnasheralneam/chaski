@@ -1,7 +1,9 @@
 package api
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -135,5 +137,100 @@ func TestPluginEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "http://localhost/api/plugins/hello/ui", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for disabled plugin UI, got %d", rec.Code)
+	}
+}
+
+func TestPluginCatalogAndInstallEndpoints(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range map[string]string{
+		"chaski-main/plugins/demo/plugin.json":   `{"name":"Demo","description":"Official demo plugin"}`,
+		"chaski-main/plugins/demo/ui/index.html": `<p>demo</p>`,
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	archiveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer archiveSrv.Close()
+
+	home := t.TempDir()
+	ws := filepath.Join(home, "workspace")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pm, err := plugins.New(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm.CatalogURL = archiveSrv.URL
+	srv := &Server{
+		cfg:     &config.Config{Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: home}},
+		plugins: pm,
+		ws:      NewWSHub(),
+	}
+	h := srv.Handler()
+
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://localhost"+path, bytes.NewBufferString(body))
+		req.Header.Set("Origin", "http://localhost")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Fetch catalog.
+	rec := do("GET", "/api/plugins/catalog", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/plugins/catalog: %d %s", rec.Code, rec.Body)
+	}
+	var cat plugins.CatalogResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil || len(cat.Plugins) != 1 || cat.Plugins[0].ID != "demo" || cat.Plugins[0].Installed {
+		t.Fatalf("unexpected catalog: %s", rec.Body)
+	}
+
+	// 2. Install invalid and missing IDs.
+	if rec := do("POST", "/api/plugins/install", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty id, got %d", rec.Code)
+	}
+	if rec := do("POST", "/api/plugins/install", `{"id":"../bad"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid id, got %d", rec.Code)
+	}
+	if rec := do("POST", "/api/plugins/install", `{"id":"missing"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing id, got %d", rec.Code)
+	}
+
+	// 3. Install demo.
+	rec = do("POST", "/api/plugins/install", `{"id":"demo"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/plugins/install: %d %s", rec.Code, rec.Body)
+	}
+	var listResp struct {
+		Plugins []plugins.Summary `json:"plugins"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil || len(listResp.Plugins) != 1 || listResp.Plugins[0].ID != "demo" {
+		t.Fatalf("unexpected install response: %s", rec.Body)
+	}
+
+	// 4. Uninstall demo.
+	rec = do("DELETE", "/api/plugins/demo", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/plugins/demo: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil || len(listResp.Plugins) != 0 {
+		t.Fatalf("expected empty plugin list after uninstall: %s", rec.Body)
 	}
 }

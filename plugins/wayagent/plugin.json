@@ -1,0 +1,7 @@
+{
+  "name": "Wayagent",
+  "description": "Spin up, inspect, and manage isolated wayagent desktop containers for testing.",
+  "icon": "dashboard",
+  "nav": "Wayagent",
+  "ui": "ui/index.html"
+}

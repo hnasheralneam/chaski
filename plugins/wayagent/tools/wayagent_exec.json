@@ -1,0 +1,22 @@
+{
+  "name": "wayagent_exec",
+  "description": "Run a command inside a running wayagent container with WAYAGENT_SOCKET=/tmp/rt/wayagent.sock pre-configured (for example, ['wayagent', 'ctl', 'state', '--bboxes']).",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "exec"],
+  "timeout_sec": 60,
+  "parameters": {
+    "type": "object",
+    "required": ["container", "command"],
+    "properties": {
+      "container": {
+        "type": "string",
+        "description": "Container name or ID."
+      },
+      "command": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Command and arguments to execute inside the container."
+      }
+    }
+  }
+}

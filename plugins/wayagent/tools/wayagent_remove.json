@@ -1,0 +1,20 @@
+{
+  "name": "wayagent_remove",
+  "description": "Remove a wayagent testing container by name or ID (stops it first when force is true).",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "remove"],
+  "parameters": {
+    "type": "object",
+    "required": ["container"],
+    "properties": {
+      "container": {
+        "type": "string",
+        "description": "Container name or ID."
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Force-remove even if still running (default: true)."
+      }
+    }
+  }
+}

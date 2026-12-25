@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"chaski/internal/plugins"
 	"chaski/internal/tools"
@@ -36,11 +37,55 @@ func (s *Server) handlePluginSetEnabled(w http.ResponseWriter, r *http.Request) 
 }
 
 func writePluginErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, plugins.ErrNotFound) {
+	switch {
+	case errors.Is(err, plugins.ErrInvalidID):
+		writeErr(w, http.StatusBadRequest, err)
+	case errors.Is(err, plugins.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+}
+
+func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("refresh")))
+	refresh := q == "1" || q == "true"
+	res, err := s.plugins.Catalog(r.Context(), refresh)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeErr(w, http.StatusInternalServerError, err)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New(`expected {"id": "<plugin-id>"}`))
+		return
+	}
+	if err := s.plugins.InstallOfficial(r.Context(), strings.TrimSpace(body.ID)); err != nil {
+		switch {
+		case errors.Is(err, plugins.ErrInvalidID):
+			writeErr(w, http.StatusBadRequest, err)
+		case errors.Is(err, plugins.ErrNotFound):
+			writeErr(w, http.StatusNotFound, err)
+		default:
+			writeErr(w, http.StatusBadGateway, err)
+		}
+		return
+	}
+	s.handlePluginList(w, r)
+}
+
+func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
+	if err := s.plugins.Uninstall(r.PathValue("id")); err != nil {
+		writePluginErr(w, err)
+		return
+	}
+	s.handlePluginList(w, r)
 }
 
 func (s *Server) handlePluginUI(w http.ResponseWriter, r *http.Request) {

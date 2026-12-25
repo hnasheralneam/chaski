@@ -1,0 +1,14 @@
+{
+  "name": "wayagent_restart",
+  "description": "Start or restart a wayagent container from the UI.",
+  "handler": "exec",
+  "command": ["./bin/wayagent-ctl.mjs", "restart"],
+  "ui_only": true,
+  "parameters": {
+    "type": "object",
+    "required": ["container"],
+    "properties": {
+      "container": { "type": "string" }
+    }
+  }
+}
