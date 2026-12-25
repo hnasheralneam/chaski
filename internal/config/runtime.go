@@ -36,8 +36,8 @@ func (c *Config) Redact(text string) string {
 // UnavailableTools maps each built-in tool that cannot work on this machine to the reason.
 func (c *Config) UnavailableTools() map[string]string {
 	out := map[string]string{}
-	if _, err := exec.LookPath(c.Pi.Binary); err != nil {
-		out["pi_agent"] = "Pi is not installed (npm install -g @earendil-works/pi-coding-agent)"
+	if len(c.InstalledHarnesses()) == 0 {
+		out["coding_agent"] = "Install Pi, Claude Code, Codex, Mistral Vibe or OpenCode"
 	}
 	if _, err := exec.LookPath(c.Browser.Binary); err != nil {
 		out["browser"] = "agent-browser is not installed (npm install -g agent-browser && agent-browser install)"
@@ -76,4 +76,36 @@ func (c *Config) IsLoopback() bool {
 	}
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// HarnessBinary returns an empty string for unknown harnesses.
+func (c *Config) HarnessBinary(name string) string {
+	switch name {
+	case "pi":
+		return c.Pi.Binary
+	case "claude_code":
+		return c.ClaudeCode.Binary
+	case "codex":
+		return c.Codex.Binary
+	case "vibe":
+		return c.Vibe.Binary
+	case "opencode":
+		return c.OpenCode.Binary
+	}
+	return ""
+}
+
+// InstalledHarnesses lists CLIs visible on the server PATH.
+func (c *Config) InstalledHarnesses() []string {
+	names := []string{}
+	for _, name := range []string{"pi", "claude_code", "codex", "vibe", "opencode"} {
+		if _, err := exec.LookPath(c.HarnessBinary(name)); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func (s Settings) GatewayEnabled(name string) bool {
+	return name == "claude_code" && s.ClaudeCodeGateway || name == "codex" && s.CodexGateway
 }

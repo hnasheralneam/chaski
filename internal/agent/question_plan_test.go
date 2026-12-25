@@ -47,7 +47,7 @@ func TestQuestionFormattingAndPlanRules(t *testing.T) {
 		{Name: "write", Handler: "builtin"},
 		{Name: "edit", Handler: "builtin"},
 		{Name: "execute", Handler: "builtin"},
-		{Name: "pi_agent", Handler: "builtin"},
+		{Name: "coding_agent", Handler: "builtin"},
 		{Name: "wiki_write", Handler: "builtin"},
 		{Name: "mcp_write", Handler: "mcp", ReadOnly: false},
 		{Name: "custom_exec", Handler: "exec"},

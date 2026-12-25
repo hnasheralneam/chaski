@@ -35,7 +35,7 @@ func TestDefaultApprovals(t *testing.T) {
 		{"read", "path", "src/env.go", ActionAllow},
 		{"write", "path", "/home/me/data/config.yaml", ActionAsk},
 		{"write", "path", "app/config.yaml", ActionAllow},
-		{"pi_agent", "prompt", "fix it", ActionAsk},
+		{"coding_agent", "prompt", "fix it", ActionAsk},
 	}
 	for _, tc := range cases {
 		args, _ := json.Marshal(map[string]string{tc.key: tc.value})

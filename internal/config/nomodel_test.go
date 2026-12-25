@@ -52,8 +52,8 @@ func TestFirstModelBecomesTheDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := again.Settings(); s.DefaultAlias != "qwen" || s.PiModelAlias != "qwen" || again.CheckModel() != nil {
-		t.Fatalf("after a restart: default %q, Pi %q, %v", s.DefaultAlias, s.PiModelAlias, again.CheckModel())
+	if s := again.Settings(); s.DefaultAlias != "qwen" || s.CodingAgentModelAlias != "qwen" || again.CheckModel() != nil {
+		t.Fatalf("after a restart: default %q, coding agent %q, %v", s.DefaultAlias, s.CodingAgentModelAlias, again.CheckModel())
 	}
 	next = again.Settings()
 	next.Models = map[string]ModelSetting{}

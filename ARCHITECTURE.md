@@ -20,7 +20,7 @@ Every file in this repository must adhere to these rules:
 | Database & Search | PostgreSQL 17 (`pgx/v5`, native `tsvector` GIN, `LISTEN/NOTIFY`) |
 | LLM Gateway | LiteLLM and any number of other endpoints (OpenAI-compatible `/v1/chat/completions` SSE, `stream_options: {"include_usage": true}`) |
 | Discord Adapter | `discordgo` (dedicated guild text channel only; DMs ignored; 1-to-1 auto-threads) |
-| Coding Sub-Agents | Pi CLI (`pi --mode rpc --no-session`) JSONL stdin/stdout RPC |
+| Coding Sub-Agents | Pi, Claude Code, Codex, Mistral Vibe and OpenCode |
 | Web Search / Fetch | SearXNG (`/search?format=json`) + Firecrawl (`/v2/scrape`) |
 | Browser | `agent-browser` CLI, one browser session per Chaski session |
 | External tools | Model Context Protocol servers (`modelcontextprotocol/go-sdk`, stdio and streamable HTTP) |
@@ -109,7 +109,8 @@ Large tool outputs (> 12 KB or > 300 lines) are truncated with head+tail preserv
 - `wiki_list`, `wiki_read`, `wiki_write`, `wiki_edit`, `wiki_delete`: Present-tense markdown strictly inside `workspace/wiki/` with automatic Git commits (`wiki: <op> <slug>`). `wiki_write` refuses to replace a page the session has not read in its present form, and shows the text (up to 8 KB) so the agent can merge. In managed mode, names like `space/page` are shared pages on the enterprise relay (`internal/team`): `wiki_write` is based on the version the session last read and fails if the page changed since, and `wiki_edit` retries on a conflict. `wiki_list` takes a `query`.
 - `session_search` / `session_read`: Search across the other sessions (or one given session) + a readable transcript of a `seq` range. `session_id` "current" is the session itself, which is how the agent gets back what compaction removed.
 - `subagent`: A hidden child session with its own context, compaction, transcript, and stop button, the parent's model unless `model_alias` is given, and without `subagent`, `schedule`, and `goal`. Returns its final message, or with `run_in_background` delivers it later as a message. `agent.max_subagents` (default 4) limits how many subagents and Pi runs work at once in the whole app; the others wait in order.
-- `pi_agent`: Spawns `pi --mode rpc --no-session` in any `cwd` with a generated `workspace/.chaski/pi/models.json` describing the gateway, records tool activity as `pi/event`, waits for `agent_settled`, returns Pi's last message + git status/diff; `-pgid` kill on interrupt. With `run_in_background` it is a background job like those of `execute`, and the report arrives as a message.
+- `coding_agent` delegates to Pi (default, RPC with generated endpoint configuration), Claude Code, Codex, Mistral Vibe or OpenCode. Each invocation shares the helper limit, cancellation, background reports and Git summary. Pi keeps `pi/event`. The other CLIs emit `coding_agent/event` with a harness and redacted activity.
+- Local CLIs inherit login and model defaults. An explicit alias selects a model. Pi and gateway attempts default to `coding_agent_model_alias` (formerly `pi.model_alias`). The default approval covers the selected harness and one optional retry. Only Claude Code and Codex can retry, with their respective gateway option enabled and a recognized login failure before work begins. Claude uses the gateway’s Messages API and Codex uses Responses with a temporary provider configuration. Interruptions, timeouts and errors after work starts end the task.
 
 Neighboring calls in one response run in parallel when they are all lookups (`read`, `glob`, `grep`, `wiki_list`, `wiki_read`, `session_*`, `web_*`, and MCP tools marked read-only; at most 8 at a time, results recorded in call order) or all delegated agents. Every other call, and a lookup that needs approval, runs alone and in order.
 
@@ -117,7 +118,7 @@ Tools that cannot work on this machine (no `pi` or `agent-browser` binary, no se
 
 ### Approvals
 
-Before a tool runs, the `approvals` rules in `config.yaml` are checked in order. A rule has an `action` (`allow | ask | deny`), a `tool` glob, a `pattern` (regular expression over the command, the path, or else the raw arguments), and a `reason`. The first match decides. Without a match, calls run, except changes to `config.yaml`, `mcp.json`, or the settings and MCP tools not marked read-only, which ask. Changing the approval rules asks separately from other settings, even after those were allowed for the session. The defaults ask for Git history changes, deletions, administrator rights, stopping programs, publishing, secrets, and `pi_agent`.
+Before a tool runs, the `approvals` rules in `config.yaml` are checked in order. A rule has an `action` (`allow | ask | deny`), a `tool` glob, a `pattern` (regular expression over the command, the path, or else the raw arguments), and a `reason`. The first match decides. Without a match, calls run, except changes to `config.yaml`, `mcp.json`, or the settings and MCP tools not marked read-only, which ask. Changing the approval rules asks separately from other settings, even after those were allowed for the session. The defaults ask for Git history changes, deletions, administrator rights, stopping programs, publishing, secrets, and `coding_agent`.
 
 - `ask` pauses the turn (`waiting`) until the user allows it once, allows that tool and reason for the rest of the session, or declines with an optional note. Requests show in the web UI and as Discord buttons; a subagent's requests show in its parent session.
 - Sessions with `approval = full` skip `ask` but still obey `deny`.

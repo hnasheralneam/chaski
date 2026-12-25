@@ -76,7 +76,7 @@ func TestBatchKind(t *testing.T) {
 	}
 }
 
-func TestPiAgentInBackground(t *testing.T) {
+func TestCodingAgentPiInBackground(t *testing.T) {
 	pi := filepath.Join(t.TempDir(), "pi.sh")
 	script := `#!/usr/bin/env bash
 read -r line
@@ -93,7 +93,7 @@ echo '{"type":"agent_settled"}'
 	h := newHarness(t, c, func(n int, r wireReq) string {
 		switch {
 		case n == 1:
-			return call("pi_agent", `{"prompt":"Fix it","model_alias":"main","run_in_background":true}`)
+			return call("coding_agent", `{"prompt":"Fix it","model_alias":"main","run_in_background":true}`)
 		case strings.Contains(r.last().Content, "Implemented fix."):
 			return text("saw the report")
 		}
@@ -107,7 +107,7 @@ echo '{"type":"agent_settled"}'
 
 	// A stopped run ends its process and does not wake the session.
 	ec := tools.ExecContext{SessionID: h.sess.ID, CallID: "x", Workspace: h.sess.WorkspacePath}
-	if _, err := h.mgr.RunPiAgent(context.Background(), ec, piArgs{Prompt: "HANG", ModelAlias: "main", RunInBackground: true}); err != nil {
+	if _, err := h.mgr.RunCodingAgent(context.Background(), ec, codingArgs{Prompt: "HANG", ModelAlias: "main", RunInBackground: true}); err != nil {
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(h.sess.WorkspacePath, "pid")

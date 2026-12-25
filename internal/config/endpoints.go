@@ -122,7 +122,7 @@ func (c *Config) RemoveEndpoint(id string) error {
 		if _, ok := models[s.DefaultAlias]; !ok {
 			return s, errors.New("the default model uses this endpoint; choose and save another one first")
 		}
-		if _, ok := models[s.PiModelAlias]; !ok {
+		if _, ok := models[s.CodingAgentModelAlias]; !ok {
 			return s, errors.New("the coding agent's model uses this endpoint; choose and save another one first")
 		}
 		s.Models = models

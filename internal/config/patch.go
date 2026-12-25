@@ -21,8 +21,10 @@ type SettingsCall struct {
 // settingsPatch is a partial Settings. Models are merged by alias; the other lists are replaced.
 type settingsPatch struct {
 	*Settings
-	Models    map[string]json.RawMessage `json:"models"`
-	Approvals *[]ApprovalRule            `json:"approvals"`
+	LegacyAlias *string                    `json:"pi_model_alias"`
+	CodingAlias *string                    `json:"coding_agent_model_alias"`
+	Models      map[string]json.RawMessage `json:"models"`
+	Approvals   *[]ApprovalRule            `json:"approvals"`
 }
 
 // ParseSettingsCall rejects unknown fields, so that a call cannot carry a misleading "command" or "path", which
@@ -48,6 +50,11 @@ func (s Settings) patched(set json.RawMessage) (Settings, error) {
 	p := settingsPatch{Settings: &s}
 	if err := decodeStrict(set, &p); err != nil {
 		return s, err
+	}
+	if p.CodingAlias != nil {
+		s.CodingAgentModelAlias = *p.CodingAlias
+	} else if p.LegacyAlias != nil {
+		s.CodingAgentModelAlias = *p.LegacyAlias
 	}
 	for alias, raw := range p.Models {
 		if string(raw) == "null" {

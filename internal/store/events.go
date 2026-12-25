@@ -20,6 +20,7 @@ const (
 	KindCompactionSum    = "compaction/summary"
 	KindCompactionEnd    = "compaction/end"
 	KindSubagentEvent    = "subagent/event"
+	KindCodingAgentEvent = "coding_agent/event"
 	KindPiEvent          = "pi/event"
 	KindSystemNotice     = "system/notice"
 	KindRunInterrupted   = "run/interrupted"

@@ -108,16 +108,24 @@ echo '{"type":"agent_settled"}'
 		t.Fatalf("subagent tool must be stripped from child tool catalog")
 	}
 
-	// Test pi_agent normal completion
-	piOut, err := mgr.RunPiAgent(ctx, ec, piArgs{Prompt: "Fix bug"})
+	for _, name := range []string{"unknown", "codex"} {
+		if _, err := mgr.RunCodingAgent(ctx, ec, codingArgs{Harness: name, Prompt: "test"}); err == nil {
+			t.Fatal(name)
+		}
+	}
+	if _, err := mgr.RunCodingAgent(ctx, ec, codingArgs{Harness: "pi", Prompt: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	// Test coding_agent normal completion
+	piOut, err := mgr.RunCodingAgent(ctx, ec, codingArgs{Prompt: "Fix bug"})
 	if err != nil || !strings.Contains(piOut.Text, "Implemented fix.") {
-		t.Fatalf("unexpected pi_agent result: %+v (%v)", piOut, err)
+		t.Fatalf("unexpected coding_agent result: %+v (%v)", piOut, err)
 	}
 
-	// Test pi_agent interrupt kill
+	// Test coding_agent interrupt kill
 	ic, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	if _, err := mgr.RunPiAgent(ic, ec, piArgs{Prompt: "HANG"}); err == nil {
-		t.Fatalf("expected pi_agent interrupt error")
+	if _, err := mgr.RunCodingAgent(ic, ec, codingArgs{Prompt: "HANG"}); err == nil {
+		t.Fatalf("expected coding_agent interrupt error")
 	}
 }

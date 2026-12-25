@@ -103,6 +103,16 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	}
 
 	description, subject := reviewText(spec, args)
+	if spec.Name == "coding_agent" {
+		var task codingArgs
+		_ = json.Unmarshal(args, &task)
+		name := cmp.Or(task.Harness, "pi")
+		fallback := "disabled"
+		if a.mgr.cfg.Settings().GatewayEnabled(name) {
+			fallback = "enabled"
+		}
+		description = fmt.Sprintf("Harness %s · gateway fallback %s", name, fallback)
+	}
 	req := &Approval{
 		ID: uuid.New(), SessionID: a.sessionID, RootID: rootID, CallID: callID, Tool: spec.Name,
 		Description: a.mgr.cfg.Redact(description), Subject: a.mgr.cfg.Redact(store.Truncate(subject, 4000)), Reason: reason, CreatedAt: time.Now(),

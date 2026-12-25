@@ -74,6 +74,14 @@ func TestEndpointInUseStays(t *testing.T) {
 	}
 	next := cfg.Settings()
 	next.Models["local"] = ModelSetting{Endpoint: id, Model: "l"}
+	next.CodingAgentModelAlias = "local"
+	if err := cfg.UpdateSettings(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RemoveEndpoint(id); !errors.Is(err, ErrInvalidSettings) {
+		t.Fatalf("removed coding endpoint: %v", err)
+	}
+	next.CodingAgentModelAlias = "main"
 	next.DefaultAlias = "local"
 	if err := cfg.UpdateSettings(next); err != nil {
 		t.Fatal(err)

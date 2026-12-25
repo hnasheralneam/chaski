@@ -18,22 +18,24 @@ import (
 
 // Settings is the part of Config that can change while the server runs.
 type Settings struct {
-	DefaultAlias  string                  `json:"default_alias"`
-	Models        map[string]ModelSetting `json:"models"`
-	Fallbacks     []string                `json:"fallbacks"`
-	PiModelAlias  string                  `json:"pi_model_alias"`
-	AutoTitleMode string                  `json:"auto_title_mode"`
-	MaxSteps      int                     `json:"max_steps"`
-	AutoContinue  bool                    `json:"auto_continue"`
-	MaxSubagents  int                     `json:"max_subagents"`
-	Threshold     float64                 `json:"compaction_threshold"`
-	KeepRecent    float64                 `json:"keep_recent"`
-	PruneMinBytes int                     `json:"prune_min_bytes"`
-	SearXNGURL    string                  `json:"searxng_url"`
-	FirecrawlURL  string                  `json:"firecrawl_url"`
-	Approvals     []ApprovalRule          `json:"approvals"`
-	AutoMemory    bool                    `json:"auto_memory"`
-	ShowThinking  bool                    `json:"show_thinking"`
+	DefaultAlias          string                  `json:"default_alias"`
+	Models                map[string]ModelSetting `json:"models"`
+	Fallbacks             []string                `json:"fallbacks"`
+	ClaudeCodeGateway     bool                    `json:"claude_code_gateway"`
+	CodexGateway          bool                    `json:"codex_gateway"`
+	CodingAgentModelAlias string                  `json:"coding_agent_model_alias"`
+	AutoTitleMode         string                  `json:"auto_title_mode"`
+	MaxSteps              int                     `json:"max_steps"`
+	AutoContinue          bool                    `json:"auto_continue"`
+	MaxSubagents          int                     `json:"max_subagents"`
+	Threshold             float64                 `json:"compaction_threshold"`
+	KeepRecent            float64                 `json:"keep_recent"`
+	PruneMinBytes         int                     `json:"prune_min_bytes"`
+	SearXNGURL            string                  `json:"searxng_url"`
+	FirecrawlURL          string                  `json:"firecrawl_url"`
+	Approvals             []ApprovalRule          `json:"approvals"`
+	AutoMemory            bool                    `json:"auto_memory"`
+	ShowThinking          bool                    `json:"show_thinking"`
 }
 
 // ModelSetting is ModelConfig with the field names the API uses.
@@ -172,22 +174,24 @@ func (c *Config) settingsLocked() Settings {
 		models[alias] = ModelSetting(m)
 	}
 	return Settings{
-		DefaultAlias:  c.LiteLLM.DefaultAlias,
-		Models:        models,
-		Fallbacks:     append([]string{}, c.LiteLLM.Fallbacks...),
-		PiModelAlias:  c.Pi.ModelAlias,
-		AutoTitleMode: c.Sessions.AutoTitleMode,
-		MaxSteps:      c.Agent.MaxSteps,
-		AutoContinue:  c.Agent.AutoContinue,
-		MaxSubagents:  cmp.Or(c.Agent.MaxSubagents, DefaultMaxSubagents),
-		Threshold:     c.Compaction.Threshold,
-		KeepRecent:    c.Compaction.KeepRecent,
-		PruneMinBytes: c.Compaction.PruneMinBytes,
-		SearXNGURL:    c.Search.SearXNGURL,
-		FirecrawlURL:  c.Search.FirecrawlURL,
-		Approvals:     append([]ApprovalRule{}, c.approvalsLocked()...),
-		AutoMemory:    !c.Memory.Off,
-		ShowThinking:  c.UI.ShowThinking,
+		DefaultAlias:          c.LiteLLM.DefaultAlias,
+		Models:                models,
+		Fallbacks:             append([]string{}, c.LiteLLM.Fallbacks...),
+		CodingAgentModelAlias: c.CodingAgentModelAlias,
+		ClaudeCodeGateway:     c.ClaudeCode.Gateway,
+		CodexGateway:          c.Codex.Gateway,
+		AutoTitleMode:         c.Sessions.AutoTitleMode,
+		MaxSteps:              c.Agent.MaxSteps,
+		AutoContinue:          c.Agent.AutoContinue,
+		MaxSubagents:          cmp.Or(c.Agent.MaxSubagents, DefaultMaxSubagents),
+		Threshold:             c.Compaction.Threshold,
+		KeepRecent:            c.Compaction.KeepRecent,
+		PruneMinBytes:         c.Compaction.PruneMinBytes,
+		SearXNGURL:            c.Search.SearXNGURL,
+		FirecrawlURL:          c.Search.FirecrawlURL,
+		Approvals:             append([]ApprovalRule{}, c.approvalsLocked()...),
+		AutoMemory:            !c.Memory.Off,
+		ShowThinking:          c.UI.ShowThinking,
 	}
 }
 
@@ -202,6 +206,11 @@ func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, n
 	c.sessionsMu.Lock()
 	old = c.settingsLocked()
 	if next, err = change(old); err == nil {
+		for i, rule := range next.Approvals {
+			if rule.Tool == "pi_agent" {
+				next.Approvals[i].Tool = "coding_agent"
+			}
+		}
 		next.adoptModels(old)
 		if len(next.Models) == 0 && len(old.Models) > 0 {
 			err = errors.New("at least one model must stay")
@@ -246,7 +255,9 @@ func (c *Config) applyLocked(old, next Settings) error {
 	c.LiteLLM.DefaultAlias = next.DefaultAlias
 	c.LiteLLM.Models = models
 	c.LiteLLM.Fallbacks = next.Fallbacks
-	c.Pi.ModelAlias = next.PiModelAlias
+	c.ClaudeCode.Gateway = next.ClaudeCodeGateway
+	c.Codex.Gateway = next.CodexGateway
+	c.CodingAgentModelAlias = next.CodingAgentModelAlias
 	c.Sessions.AutoTitleMode = next.AutoTitleMode
 	c.Agent.MaxSteps = next.MaxSteps
 	c.Agent.AutoContinue = next.AutoContinue
@@ -278,8 +289,8 @@ func (s *Settings) adoptModels(old Settings) {
 	if unset(old.DefaultAlias, s.DefaultAlias) {
 		s.DefaultAlias = slices.Min(slices.Collect(maps.Keys(s.Models)))
 	}
-	if unset(old.PiModelAlias, s.PiModelAlias) {
-		s.PiModelAlias = s.DefaultAlias
+	if unset(old.CodingAgentModelAlias, s.CodingAgentModelAlias) {
+		s.CodingAgentModelAlias = s.DefaultAlias
 	}
 }
 
@@ -308,8 +319,8 @@ func (s Settings) validate() error {
 			return fmt.Errorf("fallback model %q is listed twice", alias)
 		}
 	}
-	if _, ok := s.Models[s.PiModelAlias]; !ok && len(s.Models) > 0 {
-		return fmt.Errorf("coding agent model %q is not a configured alias", s.PiModelAlias)
+	if _, ok := s.Models[s.CodingAgentModelAlias]; !ok && len(s.Models) > 0 {
+		return fmt.Errorf("coding agent model %q is not a configured alias", s.CodingAgentModelAlias)
 	}
 	switch s.AutoTitleMode {
 	case "start", "completion", "off":
@@ -363,7 +374,9 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.DefaultAlias != next.DefaultAlias, "litellm", "default_alias", next.DefaultAlias},
 		{!maps.Equal(old.Models, next.Models), "litellm", "models", models},
 		{!slices.Equal(old.Fallbacks, next.Fallbacks), "litellm", "fallbacks", next.Fallbacks},
-		{old.PiModelAlias != next.PiModelAlias, "pi", "model_alias", next.PiModelAlias},
+		{old.CodingAgentModelAlias != next.CodingAgentModelAlias, "", "coding_agent_model_alias", next.CodingAgentModelAlias},
+		{old.ClaudeCodeGateway != next.ClaudeCodeGateway, "claude_code", "gateway", next.ClaudeCodeGateway},
+		{old.CodexGateway != next.CodexGateway, "codex", "gateway", next.CodexGateway},
 		{old.AutoTitleMode != next.AutoTitleMode, "sessions", "auto_title_mode", next.AutoTitleMode},
 		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
 		{old.AutoContinue != next.AutoContinue, "agent", "auto_continue", next.AutoContinue},
@@ -391,7 +404,26 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return errors.New("the file is not a YAML mapping")
 	}
+	root := doc.Content[0]
 	changed := false
+	for i := 0; i < len(root.Content); i += 2 {
+		if root.Content[i].Value != "pi" {
+			continue
+		}
+		pi := root.Content[i+1]
+		for j := 0; j < len(pi.Content); j += 2 {
+			if pi.Content[j].Value == "model_alias" {
+				target := child(root, "coding_agent_model_alias", yaml.ScalarNode)
+				if target.Tag == "" {
+					*target = *pi.Content[j+1]
+				}
+				pi.Content = slices.Delete(pi.Content, j, j+2)
+				changed = true
+				break
+			}
+		}
+		break
+	}
 	for _, e := range edits {
 		if !e.changed {
 			continue

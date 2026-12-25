@@ -54,7 +54,8 @@ func (ev piEvent) text() string {
 	return strings.TrimSpace(b.String())
 }
 
-type piArgs struct {
+type codingArgs struct {
+	Harness    string `json:"harness"`
 	Prompt     string `json:"prompt"`
 	Cwd        string `json:"cwd"`
 	ModelAlias string `json:"model_alias"`
@@ -62,11 +63,11 @@ type piArgs struct {
 	RunInBackground bool `json:"run_in_background"`
 }
 
-// RunPiAgent runs one prompt through Pi's JSONL RPC mode and returns its final message plus the git state. In the
+// RunCodingAgent runs one prompt through the selected CLI and returns its final message plus the git state. In the
 // background it is a job, whose report carries them.
-func (m *Manager) RunPiAgent(ctx context.Context, ec tools.ExecContext, a piArgs) (tools.Output, error) {
+func (m *Manager) RunCodingAgent(ctx context.Context, ec tools.ExecContext, a codingArgs) (tools.Output, error) {
 	if strings.TrimSpace(a.Prompt) == "" {
-		return tools.Output{}, errors.New("pi_agent prompt is required")
+		return tools.Output{}, errors.New("coding_agent prompt is required")
 	}
 	sess, err := m.store.GetSession(ctx, ec.SessionID)
 	if err != nil {
@@ -78,53 +79,79 @@ func (m *Manager) RunPiAgent(ctx context.Context, ec tools.ExecContext, a piArgs
 	} else if a.Cwd != "" {
 		cwd = filepath.Join(cwd, a.Cwd)
 	}
-	if a.ModelAlias == "" {
-		a.ModelAlias = m.cfg.Settings().PiModelAlias
+	a.Harness = cmp.Or(a.Harness, "pi")
+	binary := m.cfg.HarnessBinary(a.Harness)
+	if binary == "" {
+		return tools.Output{}, fmt.Errorf("unknown coding harness %q", a.Harness)
 	}
-	_, model, err := m.cfg.ResolveModel(a.ModelAlias)
-	if err != nil {
-		return tools.Output{}, err
+	if _, err := exec.LookPath(binary); err != nil {
+		return tools.Output{}, fmt.Errorf("install %s and ensure %q is on PATH", a.Harness, binary)
 	}
-	limited := sess.ParentID == nil // a subagent already has a slot, and waiting for another could block them all
-	if a.RunInBackground {
-		job, err := m.tools.Jobs.StartTask(ec.SessionID, "pi_agent: "+a.Prompt, func(ctx context.Context, output io.Writer) (string, error) {
-			return m.runPiTask(ctx, ec, cwd, model, a.Prompt, limited, output)
-		})
+	settings := m.cfg.Settings()
+	fallback := settings.GatewayEnabled(a.Harness)
+	var model config.ModelConfig
+	if a.Harness == "pi" || a.ModelAlias != "" {
+		_, model, err = m.cfg.ResolveModel(cmp.Or(a.ModelAlias, settings.CodingAgentModelAlias))
 		if err != nil {
 			return tools.Output{}, err
 		}
-		return tools.Output{Text: fmt.Sprintf("Pi started in the background as job_id=%s. Its report arrives as a message when it is done; do not wait for it, and do not change the files it works on.", job.ID)}, nil
 	}
-	text, err := m.runPiTask(ctx, ec, cwd, model, a.Prompt, limited, io.Discard)
+	run := func(ctx context.Context, output io.Writer) (string, error) {
+		return m.runCodingTask(ctx, ec, cwd, model, a, sess.ParentID == nil, fallback, settings.CodingAgentModelAlias, output)
+	}
+	if a.RunInBackground {
+		job, err := m.tools.Jobs.StartTask(ec.SessionID, "coding_agent: "+a.Prompt, run)
+		if err != nil {
+			return tools.Output{}, err
+		}
+		return tools.Output{Text: fmt.Sprintf("%s started in the background as job_id=%s. Its report arrives as a message when it is done; do not wait for it, and do not change the files it works on.", a.Harness, job.ID)}, nil
+	}
+	text, err := run(ctx, io.Discard)
 	return tools.Output{Text: text}, err
 }
 
-// runPiTask runs Pi to its end, once there is room for it if limited is set. Progress is stored under the tool call and written to output.
-func (m *Manager) runPiTask(ctx context.Context, ec tools.ExecContext, cwd string, model config.ModelConfig, prompt string, limited bool, output io.Writer) (string, error) {
-	cmd, err := m.piCommand(ctx, cwd, model)
-	if err != nil {
-		return "", err
-	}
+func (m *Manager) runCodingTask(ctx context.Context, ec tools.ExecContext, cwd string, model config.ModelConfig, task codingArgs, limited, fallback bool, defaultAlias string, output io.Writer) (string, error) {
+	prompt := task.Prompt + "\n\nOnly commit changes if explicitly asked to do so."
 	report := func(status, detail string) {
 		detail = m.cfg.Redact(detail)
 		if status != "completed" { // the result itself follows
 			fmt.Fprintf(output, "%s: %s\n", status, detail)
 		}
-		m.recordActivity(store.KindPiEvent, ec.SessionID, map[string]any{
+		kind := store.KindPiEvent
+		payload := map[string]any{
 			"tool_call_id": ec.CallID, "status": status, "detail": detail,
-		})
+		}
+		if task.Harness != "pi" {
+			kind = store.KindCodingAgentEvent
+			payload["harness"] = task.Harness
+		}
+		m.recordActivity(kind, ec.SessionID, payload)
 	}
 	if limited {
 		free, ok := m.helpers.take(ctx, m.maxHelpers)
 		if !ok {
-			return "", errors.New("pi_agent was stopped before it started")
+			return "", errors.New("coding_agent was stopped before it started")
 		}
 		defer free()
 	}
-	report("started", store.Truncate(prompt, 160))
-	answer, err := runPi(cmd, prompt, report)
+	report("started", store.Truncate(task.Prompt, 160))
+	var answer string
+	var err error
+	if task.Harness == "pi" {
+		cmd, e := m.piCommand(ctx, cwd, model)
+		if e != nil {
+			return "", e
+		}
+		answer, err = runPi(cmd, prompt, report)
+	} else {
+		result := m.runLocalCLI(ctx, cwd, task, model.Model, prompt, fallback, defaultAlias, report)
+		answer, err = m.cfg.Redact(result.answer), result.err
+		if err != nil {
+			err = errors.New(m.cfg.Redact(err.Error()))
+		}
+	}
 	if ctx.Err() != nil {
-		return answer, fmt.Errorf("pi_agent interrupted: %w", ctx.Err())
+		return answer, fmt.Errorf("coding_agent interrupted: %w", ctx.Err())
 	}
 	if err != nil {
 		return answer, err
@@ -155,10 +182,14 @@ func (m *Manager) piCommand(ctx context.Context, cwd string, model config.ModelC
 	cmd := exec.CommandContext(ctx, m.cfg.Pi.Binary, args...)
 	cmd.Dir = cwd
 	cmd.Env = env
+	processGroup(cmd)
+	return cmd, nil
+}
+
+func processGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	return cmd, nil
 }
 
 // piProvider names an endpoint for Pi, apart from the services Pi knows by itself.
@@ -240,7 +271,7 @@ func runPi(cmd *exec.Cmd, prompt string, progress func(status, detail string)) (
 
 	// Closing stdin asks Pi to exit; kill the group if it lingers.
 	_ = stdin.Close()
-	kill := time.AfterFunc(3*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	kill := killAfterGrace(cmd)
 	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	kill.Stop()

@@ -1,0 +1,16 @@
+{
+  "name": "coding_agent",
+  "description": "Delegate a coding task to a coding CLI in a directory and return its summary and git status. Tell it not to commit unless the user asked for a commit.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "harness": {"type":"string","enum":["pi","claude_code","codex","vibe","opencode"],"description":"Defaults to pi. vibe runs Mistral Vibe."},
+      "prompt": { "type": "string", "description": "Coding task instruction for the agent" },
+      "cwd": { "type": "string", "description": "Working directory for the agent (defaults to workspace)" },
+      "model_alias": { "type": "string", "description": "Optional model alias; omit for CLI defaults or the coding model on Pi and gateway runs" },
+      "run_in_background": { "type": "boolean", "description": "Return at once; the report arrives later as a message" }
+    },
+    "required": ["prompt"]
+  },
+  "handler": "builtin"
+}

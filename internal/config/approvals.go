@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -44,7 +45,7 @@ func DefaultApprovals() []ApprovalRule {
 		{ActionAsk, "edit", secretFiles, "Changes secrets"},
 		{ActionAsk, "grep", secretFiles, "Reads secrets"},
 		{ActionAsk, "browser", secretFiles, "Reads secrets"},
-		{ActionAsk, "pi_agent", "", "Pi runs its own commands without asking"},
+		{ActionAsk, "coding_agent", "", "The coding agent runs its own commands without asking"},
 	}
 }
 
@@ -146,5 +147,11 @@ func (c *Config) approvalsLocked() []ApprovalRule {
 	if c.Approvals == nil {
 		return DefaultApprovals()
 	}
-	return *c.Approvals
+	rules := slices.Clone(*c.Approvals)
+	for i, r := range rules {
+		if r.Tool == "pi_agent" {
+			rules[i].Tool = "coding_agent"
+		}
+	}
+	return rules
 }

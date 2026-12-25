@@ -15,19 +15,24 @@ import (
 )
 
 type Config struct {
-	Server     ServerConfig     `yaml:"server"`
-	Database   DatabaseConfig   `yaml:"database"`
-	Workspace  WorkspaceConfig  `yaml:"workspace"`
-	LiteLLM    LiteLLMConfig    `yaml:"litellm"`
-	Compaction CompactionConfig `yaml:"compaction"`
-	Agent      AgentConfig      `yaml:"agent"`
-	Sessions   SessionsConfig   `yaml:"sessions"`
-	Search     SearchConfig     `yaml:"search"`
-	Pi         PiConfig         `yaml:"pi"`
-	Discord    DiscordConfig    `yaml:"discord"`
-	Browser    BrowserConfig    `yaml:"browser"`
-	Memory     MemoryConfig     `yaml:"memory"`
-	UI         UIConfig         `yaml:"ui"`
+	Server                ServerConfig     `yaml:"server"`
+	Database              DatabaseConfig   `yaml:"database"`
+	Workspace             WorkspaceConfig  `yaml:"workspace"`
+	LiteLLM               LiteLLMConfig    `yaml:"litellm"`
+	Compaction            CompactionConfig `yaml:"compaction"`
+	Agent                 AgentConfig      `yaml:"agent"`
+	Sessions              SessionsConfig   `yaml:"sessions"`
+	Search                SearchConfig     `yaml:"search"`
+	CodingAgentModelAlias string           `yaml:"coding_agent_model_alias"`
+	ClaudeCode            CLIConfig        `yaml:"claude_code"`
+	Codex                 CLIConfig        `yaml:"codex"`
+	Vibe                  BinaryConfig     `yaml:"vibe"`
+	OpenCode              BinaryConfig     `yaml:"opencode"`
+	Pi                    PiConfig         `yaml:"pi"`
+	Discord               DiscordConfig    `yaml:"discord"`
+	Browser               BrowserConfig    `yaml:"browser"`
+	Memory                MemoryConfig     `yaml:"memory"`
+	UI                    UIConfig         `yaml:"ui"`
 	// Approvals replaces DefaultApprovals when the key is present, even if the list is empty.
 	Approvals *[]ApprovalRule `yaml:"approvals"`
 
@@ -112,6 +117,11 @@ type SearchConfig struct {
 	FirecrawlAPIKey string `yaml:"firecrawl_api_key"`
 }
 
+type CLIConfig struct {
+	Binary  string `yaml:"binary"`
+	Gateway bool   `yaml:"gateway"`
+}
+
 type PiConfig struct {
 	Binary     string `yaml:"binary"`
 	Provider   string `yaml:"provider"`
@@ -124,6 +134,10 @@ type DiscordConfig struct {
 }
 
 type BrowserConfig struct {
+	Binary string `yaml:"binary"`
+}
+
+type BinaryConfig struct {
 	Binary string `yaml:"binary"`
 }
 
@@ -263,8 +277,20 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if cfg.Pi.Provider == "" {
 		cfg.Pi.Provider = "litellm"
 	}
-	if cfg.Pi.ModelAlias == "" {
-		cfg.Pi.ModelAlias = "code"
+	cfg.ClaudeCode.Binary = cmp.Or(cfg.ClaudeCode.Binary, "claude")
+	cfg.Codex.Binary = cmp.Or(cfg.Codex.Binary, "codex")
+	cfg.Vibe.Binary = cmp.Or(cfg.Vibe.Binary, "vibe")
+	cfg.OpenCode.Binary = cmp.Or(cfg.OpenCode.Binary, "opencode")
+	if cfg.CodingAgentModelAlias == "" {
+		var keys map[string]yaml.Node
+		if err := doc.Decode(&keys); err != nil {
+			return nil, err
+		}
+		if _, present := keys["coding_agent_model_alias"]; !present {
+			cfg.CodingAgentModelAlias = cfg.Pi.ModelAlias
+		}
+
+		cfg.CodingAgentModelAlias = cmp.Or(cfg.CodingAgentModelAlias, "code")
 	}
 
 	if cfg.Browser.Binary == "" {

@@ -10,21 +10,22 @@ import (
 
 // systemInfo describes startup configuration. Secrets are reported only as set or not set.
 type systemInfo struct {
-	ListenAddr       string            `json:"listen_addr"`
-	Loopback         bool              `json:"loopback"`
-	AuthRequired     bool              `json:"auth_required"`
-	GatewayURL       string            `json:"gateway_url"`
-	GatewayKeySet    bool              `json:"gateway_key_set"`
-	WorkspacePath    string            `json:"workspace_path"`
-	ConfigDir        string            `json:"config_dir"`
-	DiscordEnabled   bool              `json:"discord_enabled"`
-	DiscordTokenSet  bool              `json:"discord_token_set"`
-	DiscordChannelID string            `json:"discord_channel_id,omitempty"`
-	Managed          bool              `json:"managed,omitempty"`
-	EnterpriseURL    string            `json:"enterprise_url,omitempty"`
-	RelayURL         string            `json:"relay_url,omitempty"`
-	Team             *team.Info        `json:"team,omitempty"`
-	UnavailableTools map[string]string `json:"unavailable_tools"`
+	ListenAddr         string            `json:"listen_addr"`
+	Loopback           bool              `json:"loopback"`
+	AuthRequired       bool              `json:"auth_required"`
+	GatewayURL         string            `json:"gateway_url"`
+	GatewayKeySet      bool              `json:"gateway_key_set"`
+	WorkspacePath      string            `json:"workspace_path"`
+	ConfigDir          string            `json:"config_dir"`
+	DiscordEnabled     bool              `json:"discord_enabled"`
+	DiscordTokenSet    bool              `json:"discord_token_set"`
+	DiscordChannelID   string            `json:"discord_channel_id,omitempty"`
+	Managed            bool              `json:"managed,omitempty"`
+	EnterpriseURL      string            `json:"enterprise_url,omitempty"`
+	RelayURL           string            `json:"relay_url,omitempty"`
+	Team               *team.Info        `json:"team,omitempty"`
+	InstalledHarnesses []string          `json:"installed_harnesses"`
+	UnavailableTools   map[string]string `json:"unavailable_tools"`
 	// ModelProblem says why no chat can start, while there is no usable default model.
 	ModelProblem string `json:"model_problem,omitempty"`
 }
@@ -71,22 +72,23 @@ func (s *Server) settingsResponse() settingsResponse {
 		ContextLimits: s.cfg.ContextLimits(),
 		EffortLevels:  levels,
 		System: systemInfo{
-			ListenAddr:       s.cfg.Server.ListenAddr,
-			Loopback:         s.cfg.IsLoopback(),
-			AuthRequired:     s.cfg.AuthToken() != "",
-			GatewayURL:       s.cfg.LiteLLM.BaseURL,
-			GatewayKeySet:    s.cfg.LiteLLM.APIKey != "",
-			WorkspacePath:    s.cfg.Workspace.Path,
-			ConfigDir:        s.cfg.Workspace.ConfigDir,
-			DiscordEnabled:   discordToken != "" && discordChannel != "",
-			DiscordTokenSet:  discordToken != "",
-			DiscordChannelID: discordChannel,
-			Managed:          s.cfg.Server.Managed,
-			EnterpriseURL:    enterpriseURL,
-			RelayURL:         enterpriseURL,
-			Team:             teamInfo,
-			UnavailableTools: s.cfg.UnavailableTools(),
-			ModelProblem:     problem,
+			ListenAddr:         s.cfg.Server.ListenAddr,
+			Loopback:           s.cfg.IsLoopback(),
+			AuthRequired:       s.cfg.AuthToken() != "",
+			GatewayURL:         s.cfg.LiteLLM.BaseURL,
+			GatewayKeySet:      s.cfg.LiteLLM.APIKey != "",
+			WorkspacePath:      s.cfg.Workspace.Path,
+			ConfigDir:          s.cfg.Workspace.ConfigDir,
+			DiscordEnabled:     discordToken != "" && discordChannel != "",
+			DiscordTokenSet:    discordToken != "",
+			DiscordChannelID:   discordChannel,
+			Managed:            s.cfg.Server.Managed,
+			EnterpriseURL:      enterpriseURL,
+			RelayURL:           enterpriseURL,
+			Team:               teamInfo,
+			InstalledHarnesses: s.cfg.InstalledHarnesses(),
+			UnavailableTools:   s.cfg.UnavailableTools(),
+			ModelProblem:       problem,
 		},
 	}
 }
@@ -126,12 +128,22 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	models := next.Models
 	// Decoding merges into an existing map, which would make removed aliases reappear.
 	next.Models = nil
-	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+	patch := struct {
+		*config.Settings
+		Legacy *string `json:"pi_model_alias"`
+		Alias  *string `json:"coding_agent_model_alias"`
+	}{Settings: &next}
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if next.Models == nil {
 		next.Models = models
+	}
+	if patch.Alias != nil {
+		next.CodingAgentModelAlias = *patch.Alias
+	} else if patch.Legacy != nil {
+		next.CodingAgentModelAlias = *patch.Legacy
 	}
 	if err := s.cfg.UpdateSettings(next); err != nil {
 		writeSettingsErr(w, err)

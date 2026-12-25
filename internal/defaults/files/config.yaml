@@ -23,7 +23,17 @@ search:
 pi:
   binary: "pi"
   provider: "litellm"
-  model_alias: "main"
+coding_agent_model_alias: "main"
+claude_code:
+  binary: claude
+  gateway: false
+codex:
+  binary: codex
+  gateway: false
+vibe:
+  binary: vibe
+opencode:
+  binary: opencode
 discord:
   bot_token: "${DISCORD_BOT_TOKEN}"
   channel_id: "${DISCORD_CHANNEL_ID}"

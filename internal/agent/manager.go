@@ -81,7 +81,7 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 		grants:    make(map[string]bool),
 	}
 	reg.Register("subagent", tools.Typed(m.RunSubagent))
-	reg.Register("pi_agent", tools.Typed(m.RunPiAgent))
+	reg.Register("coding_agent", tools.Typed(m.RunCodingAgent))
 	reg.Register(goalTool, tools.Typed(m.runGoalTool))
 	reg.Register(questionTool, tools.Typed(m.runQuestionTool))
 	reg.Jobs.OnChange = m.jobChanged
@@ -252,7 +252,7 @@ func (m *Manager) UndoChange(ctx context.Context, sessionID uuid.UUID, seq int64
 	return err
 }
 
-// Jobs lists a session's background commands and Pi runs.
+// Jobs lists a session's background commands and coding agent runs.
 func (m *Manager) Jobs(sessionID uuid.UUID) []tools.JobInfo { return m.tools.Jobs.List(sessionID) }
 
 func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {

@@ -77,7 +77,7 @@ func TestUpdateSettingsPersists(t *testing.T) {
 func TestUpdateSettingsRejectsInvalid(t *testing.T) {
 	cases := map[string]func(*Settings){
 		"default alias missing": func(s *Settings) { s.DefaultAlias = "gone" },
-		"pi alias missing":      func(s *Settings) { s.PiModelAlias = "gone" },
+		"coding alias missing":  func(s *Settings) { s.CodingAgentModelAlias = "gone" },
 		"invalid key":           func(s *Settings) { s.Models["bad key!"] = ModelSetting{Model: "x"} },
 		"env reference":         func(s *Settings) { s.SearXNGURL = "http://$HOME" },
 		"not http":              func(s *Settings) { s.FirecrawlURL = "file:///etc/passwd" },
@@ -152,5 +152,48 @@ func TestFallbacks(t *testing.T) {
 	}
 	if alias, _, err := cfg.SessionModel("gone"); err != nil || alias != cfg.Settings().DefaultAlias {
 		t.Errorf("a removed model resolved to %q: %v", alias, err)
+	}
+}
+
+func TestCodingSettingsMigration(t *testing.T) {
+	cfg, path := loadLive(t)
+	if cfg.Settings().CodingAgentModelAlias != "main" {
+		t.Fatal("legacy alias")
+	}
+	_, next, err := cfg.PatchSettings([]byte(`{"pi_model_alias":"main","coding_agent_model_alias":"fast","claude_code_gateway":true,"codex_gateway":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Settings(); got.CodingAgentModelAlias != "fast" || !got.ClaudeCodeGateway || !got.CodexGateway || got.CodingAgentModelAlias != next.CodingAgentModelAlias {
+		t.Fatalf("%+v", got)
+	}
+	rules := []ApprovalRule{{ActionDeny, "pi_agent", "block", "first"}, {ActionAsk, "pi_agent", "", "second"}, {ActionAllow, "*", "", "third"}}
+	cfg.Approvals = &rules
+	for prompt, want := range map[string]string{"block": ActionDeny, "try": ActionAsk} {
+		got, _ := cfg.CheckApproval(ToolSpec{Name: "coding_agent"}, []byte(`{"prompt":"`+prompt+`"}`))
+		if got != want {
+			t.Fatalf("%s: %s", prompt, got)
+		}
+	}
+}
+
+func TestHarnessDiscovery(t *testing.T) {
+	cfg, _ := loadLive(t)
+	t.Setenv("PATH", t.TempDir())
+	for _, binary := range []string{"claude", "codex"} {
+		path := filepath.Join(os.Getenv("PATH"), binary)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UnavailableTools()["coding_agent"] != "" || len(cfg.InstalledHarnesses()) != 1 {
+			t.Fatal(binary)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

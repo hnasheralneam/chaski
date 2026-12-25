@@ -78,7 +78,7 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 }
 
 func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
-	if tc.Function.Name == "subagent" || tc.Function.Name == "pi_agent" {
+	if tc.Function.Name == "subagent" || tc.Function.Name == "pi_agent" || tc.Function.Name == "coding_agent" {
 		return delegated
 	}
 	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
