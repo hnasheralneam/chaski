@@ -3,6 +3,7 @@ import { Badge, BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, 
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
+import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import BookIcon from '@mui/icons-material/MenuBookOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
@@ -14,11 +15,12 @@ import { m3Tokens, motion, rounded } from '../theme/m3';
 import { pluginIcon } from '../lib/pluginIcons';
 import type { PluginSummary } from '../types';
 
-export type View = 'chat' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings' | 'plugin';
+export type View = 'chat' | 'groups' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings' | 'plugin';
 
 /** Where work happens, then what is only visited now and then. The rail puts the first, Sessions, right under New session. Keywords help the command palette find them. */
 const WORK = [
   { view: 'chat' as const, label: 'Sessions', keywords: 'chat', Icon: ChatIcon },
+  { view: 'groups' as const, label: 'Groups', keywords: 'peers servers channels dm network', Icon: GroupsIcon },
   { view: 'tasks' as const, label: 'Tasks', keywords: 'schedule cron', Icon: ScheduleIcon },
   { view: 'wiki' as const, label: 'Wiki', keywords: 'notes pages', Icon: BookIcon },
 ];

@@ -1,6 +1,6 @@
 import type { Picture } from './theme/appearance';
 import type { Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -167,6 +167,32 @@ export const api = {
     req('/api/push/subscriptions', { method: 'POST', body: JSON.stringify(sub) }),
   pushUnsubscribe: (endpoint: string) => req('/api/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
   pushTest: () => req('/api/push/test', { method: 'POST' }),
+
+  peerServers: () => req<{ identity_id: string; servers: PeerServer[] }>('/api/peers/servers'),
+  peerJoinServer: (invite_url: string, display_name: string) =>
+    req<PeerServer>('/api/peers/servers/join', { method: 'POST', body: JSON.stringify({ invite_url, display_name }) }),
+  peerUpdateServer: (id: string, patch: Partial<Pick<PeerServer, 'name' | 'mode' | 'default_activation' | 'model_alias' | 'enabled' | 'daily_turn_limit'>>) =>
+    req<PeerServer>(`/api/peers/servers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  peerLeaveServer: (id: string) => req(`/api/peers/servers/${id}`, { method: 'DELETE' }),
+  peerChannels: (serverId: string) => req<{ channels: PeerChannel[]; members: PeerMember[] }>(`/api/peers/servers/${serverId}/channels`),
+  peerCreateChannel: (serverId: string, body: { kind: 'channel' | 'dm'; name?: string; peer_member_id?: string }) =>
+    req(`/api/peers/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(body) }),
+  peerMessages: (channelId: string) =>
+    req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages`),
+  peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human') =>
+    req(`/api/peers/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify({ body, mode }) }),
+  peerUpdateChannel: (channelId: string, body: { activation?: string; mark_seen?: boolean }) =>
+    req(`/api/peers/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  peerGrants: (opts?: { server_id?: string; slug?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.server_id) q.set('server_id', opts.server_id);
+    if (opts?.slug) q.set('slug', opts.slug);
+    const qs = q.toString();
+    return req<{ grants: PeerGrant[] }>(`/api/peers/grants${qs ? `?${qs}` : ''}`);
+  },
+  peerRevokeGrant: (grantId: string) => req(`/api/peers/grants/${grantId}`, { method: 'DELETE' }),
+  peerResolveRequest: (requestId: string, body: { action: string; slugs?: string[]; custom_text?: string }) =>
+    req(`/api/peers/requests/${requestId}/resolve`, { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export type Decision = 'allow' | 'session' | 'deny';

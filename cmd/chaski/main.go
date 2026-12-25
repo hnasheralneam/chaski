@@ -29,6 +29,7 @@ import (
 	"chaski/internal/mcp"
 	"chaski/internal/memory"
 	"chaski/internal/notify"
+	"chaski/internal/peer"
 	"chaski/internal/plugins"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
@@ -160,6 +161,13 @@ func main() {
 		log.Fatalf("start schedules: %v", err)
 	}
 	memory.New(cfg, st, llmClient, w).Start(ctx)
+	peerMgr, err := peer.NewManager(ctx, cfg, st, llmClient, w, mgr.Broadcast, push.Send)
+	if err != nil {
+		log.Fatalf("init peer manager: %v", err)
+	}
+	if err := peerMgr.Start(); err != nil {
+		log.Printf("start peer manager: %v", err)
+	}
 	for name, reason := range cfg.UnavailableTools() {
 		logs.Info("tool %s is off: %s", name, reason)
 	}
@@ -180,7 +188,7 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	srv := api.NewServer(ctx, api.Deps{
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Logs: serverLog, Web: webFS,
+		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
@@ -191,6 +199,7 @@ func main() {
 		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shCtx)
+		peerMgr.Shutdown()
 		mgr.Shutdown()
 	}()
 

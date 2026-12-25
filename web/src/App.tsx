@@ -20,6 +20,7 @@ import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 
 const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
+const PeersView = lazy(() => import('./components/PeersView').then((m) => ({ default: m.PeersView })));
 const UsageView = lazy(() => import('./components/UsageView').then((m) => ({ default: m.UsageView })));
 const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
 const ConfigView = lazy(() => import('./components/ConfigView').then((m) => ({ default: m.ConfigView })));
@@ -230,7 +231,7 @@ export function App() {
           </Drawer>
         )}
 
-        <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...(view === 'wiki' && { bgcolor: 'transparent' }) }) }}>
+        <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
           {!connected && (
             <Typography role="status" variant="caption" sx={{ py: 0.75, textAlign: 'center', bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
               Connection lost. Reconnecting…
@@ -259,6 +260,7 @@ export function App() {
           )}
           {view !== 'chat' && auth === 'ready' && (
             <Suspense fallback={<ViewFallback />}>
+              {view === 'groups' && <PeersView isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} onToast={setToast} onError={onError} />}
               {view === 'tasks' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}

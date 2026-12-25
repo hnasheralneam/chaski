@@ -6,7 +6,7 @@ export interface Route {
   pluginId: string | null;
 }
 
-const VIEWS: View[] = ['tasks', 'wiki', 'tools', 'usage', 'settings'];
+const VIEWS: View[] = ['groups', 'tasks', 'wiki', 'tools', 'usage', 'settings'];
 
 /** Hash routes: #/chat, #/chat/<session id>, #/plugin/<id>, and #/<view> for the other views. */
 export function parseRoute(hash: string): Route {
