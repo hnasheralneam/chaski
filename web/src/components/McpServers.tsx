@@ -117,9 +117,11 @@ export function McpServers({ onChanged, onError }: { onChanged: () => void; onEr
               <Typography variant="caption" color={s.state === 'failed' ? 'error' : 'text.secondary'} sx={{ display: 'block', overflowWrap: 'anywhere' }}>{describe(s)}</Typography>
             </Box>
             {!s.server.disabled && <Tooltip title="Reconnect"><IconButton size="small" aria-label={`Reconnect ${s.name}`} loading={busy === s.name} onClick={() => act(s.name, () => api.saveMcp(s.name, s.server))}><RefreshIcon fontSize="small" /></IconButton></Tooltip>}
+            {s.managed ? <Typography variant="caption" color="text.secondary" sx={{ px: 1, whiteSpace: 'nowrap' }}>Shared by your organization</Typography> : <>
             <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
             <Tooltip title="Remove"><IconButton size="small" aria-label={`Remove ${s.name}`} onClick={() => act(s.name, () => api.removeMcp(s.name))}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
             <Switch checked={!s.server.disabled} disabled={busy === s.name} slotProps={{ input: { 'aria-label': `${s.name} is on` } }} onChange={(e) => act(s.name, () => api.saveMcp(s.name, { ...s.server, disabled: !e.target.checked }))} />
+            </>}
           </Stack>
         ))}
       </Box>

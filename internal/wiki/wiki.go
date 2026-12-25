@@ -143,6 +143,26 @@ func (m *Manager) Diff(hash string) (string, error) {
 	return m.git("show", "--format=", hash)
 }
 
+// DiffText returns the unified diff between two texts, in the format of Diff.
+func DiffText(before, after string) (string, error) {
+	dir, err := os.MkdirTemp("", "chaski-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if err := errors.Join(os.WriteFile(filepath.Join(dir, "before"), []byte(before), 0o600), os.WriteFile(filepath.Join(dir, "after"), []byte(after), 0o600)); err != nil {
+		return "", err
+	}
+	cmd := exec.Command("git", "diff", "--no-index", "--no-ext-diff", "--no-color", "before", "after")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 { // the texts differ
+		err = nil
+	}
+	return string(out), err
+}
+
 func (m *Manager) pagePath(slug string) (string, error) {
 	slug = strings.TrimSpace(strings.TrimSuffix(slug, ".md"))
 	if slug == "" || strings.Contains(slug, "/") || strings.Contains(slug, "\\") || strings.Contains(slug, "..") {

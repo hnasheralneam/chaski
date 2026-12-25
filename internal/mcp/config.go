@@ -22,7 +22,8 @@ type Server struct {
 	Headers  map[string]string `json:"headers,omitempty"`
 	Disabled bool              `json:"disabled,omitempty"`
 
-	plugin bool // asked for by a plugin, with final values
+	plugin  bool // asked for by a plugin, with final values
+	managed bool // shared by the organization, so not in mcp.json
 }
 
 // expand fills in ${NAME} with get. A plugin's values are left alone, or they could name variables it did not declare.

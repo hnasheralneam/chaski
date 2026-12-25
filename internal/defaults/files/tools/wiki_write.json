@@ -1,6 +1,6 @@
 {
   "name": "wiki_write",
-  "description": "Create or rewrite a present-tense wiki page in workspace/wiki. Read an existing page first; to change a part of it, use wiki_edit. Never write dated logs or historical narratives.",
+  "description": "Create or rewrite a present-tense wiki page in workspace/wiki. Read an existing page first; to change a part of it, use wiki_edit. A name like space/page writes a page shared with other people: put nothing private there. Never write dated logs or historical narratives.",
   "parameters": {
     "type": "object",
     "properties": {

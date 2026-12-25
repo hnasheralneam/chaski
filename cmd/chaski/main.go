@@ -37,6 +37,7 @@ import (
 	"chaski/internal/plugins"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
+	"chaski/internal/team"
 	"chaski/internal/tools"
 	"chaski/internal/wiki"
 	"chaski/web"
@@ -134,6 +135,8 @@ func main() {
 	watchContextLimits(ctx, cfg)
 	reg := tools.NewRegistry(cfg, st, w, bl)
 	mgr := agent.NewManager(cfg, st, llmClient, reg, w)
+	shared := team.New(cfg)
+	reg.Team, cfg.TeamContext = shared, shared.ContextLine
 	mgr.SetCompactor(compaction.New(cfg, st, llmClient))
 
 	mcpServers := mcp.New(ctx, filepath.Join(cfg.Workspace.ConfigDir, "mcp.json"), cfg.Workspace.Path, bl)
@@ -184,6 +187,23 @@ func main() {
 	if err := peerMgr.Start(); err != nil {
 		log.Printf("start peer manager: %v", err)
 	}
+	chatFailed := false
+	shared.Start(ctx, func(info team.Info) {
+		servers := map[string]mcp.Server{}
+		for _, name := range info.MCPServers {
+			address, headers := shared.MCPServer(name)
+			servers["team-"+name] = mcp.Server{URL: address, Headers: headers}
+		}
+		mcpServers.SetManaged(servers)
+		if info.ChatURL == "" {
+			return
+		}
+		err := peerMgr.JoinManaged(ctx, info.ChatURL, info.Username, shared.ChatInvite)
+		if err != nil && !chatFailed {
+			log.Printf("join the organization's chat server: %v", err)
+		}
+		chatFailed = err != nil
+	})
 	for name, reason := range cfg.UnavailableTools() {
 		logs.Info("tool %s is off: %s", name, reason)
 	}
@@ -204,7 +224,7 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	srv := api.NewServer(ctx, api.Deps{
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Logs: serverLog, Web: webFS,
+		Config: cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 

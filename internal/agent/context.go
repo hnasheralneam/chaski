@@ -85,6 +85,11 @@ func (a *SessionActor) volatileContext(workspace string) string {
 	}
 	line := fmt.Sprintf("[Context: date=%s | workspace=%s | wiki_pages=%s]",
 		time.Now().Format("2006-01-02 (Monday)"), workspace, strings.Join(pages, ","))
+	if a.mgr.cfg.TeamContext != nil {
+		if t := a.mgr.cfg.TeamContext(); t != "" {
+			line += "\n" + t
+		}
+	}
 	if a.mgr.cfg.PluginContext != nil {
 		if p := a.mgr.cfg.PluginContext(); p != "" {
 			line += "\n" + p

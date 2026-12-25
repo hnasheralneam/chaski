@@ -10,6 +10,7 @@ import (
 	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/store"
+	"chaski/internal/team"
 	"chaski/internal/wiki"
 
 	"github.com/google/uuid"
@@ -66,7 +67,10 @@ type Registry struct {
 	Jobs   *JobManager
 
 	browsers sync.Map // session IDs with an open browser
-	builtins map[string]Handler
+	// Team holds the wiki pages shared with others. Nil outside Chaski Enterprise.
+	Team      *team.Client
+	seenPages sync.Map // seenPage -> version of the shared page the session last read or wrote
+	builtins  map[string]Handler
 	// MCP runs tools whose handler is "mcp".
 	MCP func(ctx context.Context, name string, args json.RawMessage) (Output, error)
 	// ResolveMCP turns a call to an MCP server's gateway into the call it stands for.

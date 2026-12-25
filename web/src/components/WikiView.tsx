@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, Chip, IconButton, InputBase, List, ListItemButton, ListItemText, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, InputBase, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Select, Stack, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import HistoryIcon from '@mui/icons-material/History';
+import ShareIcon from '@mui/icons-material/GroupAddOutlined';
 import { api } from '../api';
-import type { PeerGrant } from '../types';
+import type { PeerGrant, SharedPageInfo, SharedSpace } from '../types';
 import { m3Tokens, mono } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Markdown } from './Markdown';
@@ -20,6 +21,12 @@ const toSlug = (s: string) => s.trim().toLowerCase().replace(/\.md$/, '').replac
 
 export function WikiView({ isMobile, onError }: Props) {
   const [pages, setPages] = useState<string[] | null>(null);
+  const [shared, setShared] = useState<SharedSpace[]>([]);
+  /** Where a new page goes: a space, or '' for a personal page. */
+  const [newSpace, setNewSpace] = useState('');
+  /** Of the open shared page; null for a personal or unsaved one. */
+  const [info, setInfo] = useState<SharedPageInfo | null>(null);
+  const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
   const [slug, setSlug] = useState('');
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<string | null>(null);
@@ -29,10 +36,18 @@ export function WikiView({ isMobile, onError }: Props) {
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const [grants, setGrants] = useState<PeerGrant[]>([]);
   const dirty = draft !== null && draft !== saved;
+  const isShared = slug.includes('/');
+  const exists = (ref: string) => {
+    const [space, page] = ref.split('/');
+    return page === undefined ? !!pages?.includes(ref) : !!shared.find((s) => s.slug === space)?.pages.includes(page);
+  };
 
   const loadList = useCallback(async () => {
     try {
-      setPages((await api.wikiList()).pages || []);
+      const r = await api.wikiList();
+      setPages(r.pages || []);
+      setShared(r.shared || []);
+      if (r.shared_error) onError(new Error(r.shared_error));
     } catch (e) {
       onError(e);
     }
@@ -53,42 +68,57 @@ export function WikiView({ isMobile, onError }: Props) {
       if (opening.current !== target) return; // another page was picked meanwhile
       setSlug(target);
       setSaved(r.content);
+      setInfo(r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null);
       setDraft(null);
-      api.peerGrants({ slug: target }).then((g) => setGrants(g.grants || [])).catch(() => setGrants([]));
+      setGrants([]);
+      if (!target.includes('/')) api.peerGrants({ slug: target }).then((g) => { if (opening.current === target) setGrants(g.grants || []); }).catch(() => {});
     } catch (e) {
       onError(e);
     }
   };
   const requestOpen = (target: string) => (dirty ? setLeaveTo(target) : open(target));
 
+  // A new page is written on first save, so abandoning it leaves nothing behind.
+  const start = (ref: string, text: string) => {
+    opening.current = ref;
+    setSlug(ref);
+    setSaved('');
+    setInfo(null);
+    setGrants([]);
+    setDraft(text);
+  };
+
   const create = () => {
-    const next = toSlug(newName);
+    const page = toSlug(newName);
+    const next = page && newSpace ? `${newSpace}/${page}` : page;
     if (!next || dirty) {
       if (next) setLeaveTo(next);
       return;
     }
     setNewName('');
-    if (pages?.includes(next)) {
-      open(next);
-      return;
-    }
-    // The page is written on first save, so abandoning it leaves nothing behind.
-    opening.current = next;
-    setSlug(next);
-    setSaved('');
-    setDraft(`# ${newName.trim()}\n\n`);
+    if (exists(next)) open(next);
+    else start(next, `# ${newName.trim()}\n\n`);
   };
 
   const save = async () => {
     if (draft === null) return;
     try {
-      await api.wikiWrite(slug, draft);
+      const r = await api.wikiWrite(slug, draft, info?.version);
+      setInfo(r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null);
       setSaved(draft);
       setDraft((now) => (now === draft ? null : now)); // keep what was typed meanwhile
       loadList();
     } catch (e) {
       onError(e);
     }
+  };
+
+  // The copy opens as a draft, so it can be checked before others see it.
+  const share = (space: string) => {
+    setShareAnchor(null);
+    const ref = `${space}/${toSlug(slug)}`;
+    if (exists(ref)) onError(new Error(`${ref} already exists. Open it to add to it.`));
+    else start(ref, saved);
   };
 
   const remove = async () => {
@@ -111,7 +141,14 @@ export function WikiView({ isMobile, onError }: Props) {
         <InputBase fullWidth placeholder="New page name" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} inputProps={{ 'aria-label': 'New page name' }} sx={{ fontSize: 14 }} />
         <IconButton size="small" aria-label="Create page" disabled={!toSlug(newName)} onClick={create}><AddIcon fontSize="small" /></IconButton>
       </Stack>
+      {shared.length > 0 && (
+        <Select size="small" value={newSpace} displayEmpty onChange={(e) => setNewSpace(e.target.value)} inputProps={{ 'aria-label': 'Where to create the page' }} sx={{ mx: 1.5, mb: 1, fontSize: 13 }}>
+          <MenuItem value="">New pages: only me</MenuItem>
+          {shared.map((s) => <MenuItem key={s.slug} value={s.slug}>New pages: {s.name}</MenuItem>)}
+        </Select>
+      )}
       <List dense sx={{ flex: 1, overflow: 'auto', px: 1.25 }}>
+        {shared.length > 0 && <ListSubheader disableSticky sx={{ bgcolor: 'transparent', lineHeight: 2.6 }}>Personal</ListSubheader>}
         {pages?.map((p) => (
           <ListItemButton key={p} selected={p === slug} onClick={() => requestOpen(p)} sx={{ minHeight: 42, px: 1.75 }}>
             <ListItemText primary={p} slotProps={{ primary: { noWrap: true, variant: 'body2' } }} />
@@ -122,6 +159,17 @@ export function WikiView({ isMobile, onError }: Props) {
             No pages yet. Chaski lists page names in every new session, so facts you keep here carry over.
           </Typography>
         )}
+        {shared.map((s) => (
+          <Box key={s.slug} component="li" sx={{ listStyle: 'none' }}>
+            <ListSubheader component="div" disableSticky sx={{ bgcolor: 'transparent', lineHeight: 2.6, mt: 1 }}>{s.name} · shared</ListSubheader>
+            {s.pages.map((p) => (
+              <ListItemButton key={p} selected={`${s.slug}/${p}` === slug} onClick={() => requestOpen(`${s.slug}/${p}`)} sx={{ minHeight: 42, px: 1.75 }}>
+                <ListItemText primary={p} slotProps={{ primary: { noWrap: true, variant: 'body2' } }} />
+              </ListItemButton>
+            ))}
+            {s.pages.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 1.75, pb: 1 }}>No pages yet.</Typography>}
+          </Box>
+        ))}
       </List>
     </Stack>
   );
@@ -133,16 +181,24 @@ export function WikiView({ isMobile, onError }: Props) {
         <Stack sx={{ flex: 1, minWidth: 0, ...pane }}>
           <Stack direction="row" alignItems="center" spacing={1} sx={{ height: { xs: 64, md: 76 }, flexShrink: 0, px: { xs: 1, md: 3 } }}>
             {isMobile && <IconButton aria-label="Back to pages" onClick={() => requestOpen('')}><BackIcon /></IconButton>}
-            <Typography variant="h6" noWrap sx={{ flex: 1, minWidth: 0 }}>{slug}</Typography>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="h6" noWrap>{slug}</Typography>
+              {isShared && (
+                <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                  {info ? `Shared · last saved by ${info.updated_by}, ${new Date(info.updated_at).toLocaleString()}` : 'Shared · visible to others once you save'}
+                </Typography>
+              )}
+            </Box>
             {draft === null ? (
               <>
+                {!isShared && shared.length > 0 && <Tooltip title="Copy to a shared space"><IconButton aria-label="Copy to a shared space" onClick={(e) => setShareAnchor(e.currentTarget)}><ShareIcon fontSize="small" /></IconButton></Tooltip>}
                 <Tooltip title="History"><IconButton aria-label="Page history" onClick={() => setHistoryOpen(true)}><HistoryIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title="Delete page"><IconButton aria-label="Delete page" onClick={() => setConfirmDelete(true)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                 <Button variant="contained" onClick={() => setDraft(saved)}>Edit</Button>
               </>
             ) : (
               <>
-                <Button onClick={() => (pages?.includes(slug) ? setDraft(null) : open(''))}>Discard</Button>
+                <Button onClick={() => (exists(slug) ? setDraft(null) : open(''))}>Discard</Button>
                 <Button variant="contained" disabled={!dirty} onClick={save}>Save</Button>
               </>
             )}
@@ -180,9 +236,12 @@ export function WikiView({ isMobile, onError }: Props) {
           <Typography color="text.secondary">Pick a page, or name a new one to start writing.</Typography>
         </Box>
       )}
+      <Menu anchorEl={shareAnchor} open={!!shareAnchor} onClose={() => setShareAnchor(null)}>
+        {shared.map((s) => <MenuItem key={s.slug} onClick={() => share(s.slug)}>Copy to {s.name}</MenuItem>)}
+      </Menu>
       <WikiHistory slug={slug} open={historyOpen} onClose={() => setHistoryOpen(false)} onError={onError} />
-      <ConfirmDialog open={confirmDelete} title="Delete this page?" body={`“${slug}” is removed from the wiki. Its past versions stay in the wiki's git history.`} confirmLabel="Delete" onConfirm={remove} onClose={() => setConfirmDelete(false)} />
-      <ConfirmDialog open={leaveTo !== null} title="Discard your changes?" body={`Your edits to “${slug}” are not saved.`} confirmLabel="Discard" onConfirm={() => { const t = leaveTo!; setLeaveTo(null); setDraft(null); if (!t || pages?.includes(t)) open(t); else { setNewName(''); setSlug(t); setSaved(''); setDraft(`# ${t}\n\n`); } }} onClose={() => setLeaveTo(null)} />
+      <ConfirmDialog open={confirmDelete} title="Delete this page?" body={isShared ? `“${slug}” is removed for everyone. An admin can restore it.` : `“${slug}” is removed from the wiki. Its past versions stay in the wiki's git history.`} confirmLabel="Delete" onConfirm={remove} onClose={() => setConfirmDelete(false)} />
+      <ConfirmDialog open={leaveTo !== null} title="Discard your changes?" body={`Your edits to “${slug}” are not saved.`} confirmLabel="Discard" onConfirm={() => { const t = leaveTo!; setLeaveTo(null); setDraft(null); if (!t || exists(t)) open(t); else { setNewName(''); start(t, `# ${t.split('/').pop()}\n\n`); } }} onClose={() => setLeaveTo(null)} />
     </Stack>
   );
 }

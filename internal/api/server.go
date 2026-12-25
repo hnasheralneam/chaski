@@ -21,6 +21,7 @@ import (
 	"chaski/internal/providers"
 	"chaski/internal/schedule"
 	"chaski/internal/store"
+	"chaski/internal/team"
 	"chaski/internal/wiki"
 
 	"github.com/google/uuid"
@@ -33,6 +34,7 @@ type Deps struct {
 	Store     *store.Store
 	Agent     *agent.Manager
 	Wiki      *wiki.Manager
+	Team      *team.Client
 	Blobs     *blobs.Store
 	Push      *notify.Service
 	Schedules *schedule.Service
@@ -48,6 +50,7 @@ type Server struct {
 	store     *store.Store
 	agent     *agent.Manager
 	wiki      *wiki.Manager
+	team      *team.Client
 	blobs     *blobs.Store
 	push      *notify.Service
 	schedules *schedule.Service
@@ -63,7 +66,7 @@ type Server struct {
 
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
-		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, blobs: d.Blobs,
+		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(), providers: &providers.List{},
 	}
