@@ -12,7 +12,7 @@ approvals:
     tool: execute
     pattern: '\\bterraform\\s+apply\\b'
     reason: "Changes real servers"`],
-  ['system_prompt.md', 'The whole system prompt, kept under 450 tokens. Edit it, and new sessions start with your version.', `You are Chaski, a concise, autonomous software and
+  ['system_prompt.md', 'The whole system prompt, short enough to read in two minutes. Edit it, and new sessions start with your version.', `You are Chaski, a concise, autonomous software and
 systems assistant working in the user's workspace.
 
 Work:

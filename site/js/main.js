@@ -3,6 +3,7 @@ import { quipu } from './quipu.js';
 import { thread } from './thread.js';
 import { run } from './run.js';
 import { night } from './night.js';
+import { relay } from './relay.js';
 import { files } from './files.js';
 import { palette } from './palette.js';
 
@@ -10,7 +11,7 @@ const $ = (q) => document.querySelector(q);
 
 document.querySelectorAll('[data-cookie]').forEach((el) => { el.innerHTML = emblem('var(--cookie)'); });
 
-document.querySelectorAll('.steps pre').forEach((pre) => {
+document.querySelectorAll('pre[data-copy]').forEach((pre) => {
   const box = document.createElement('div'), button = document.createElement('button');
   box.className = 'box'; button.className = 'copy'; button.type = 'button'; button.textContent = 'Copy';
   pre.replaceWith(box); box.append(pre, button);
@@ -24,6 +25,7 @@ document.querySelectorAll('.steps pre').forEach((pre) => {
 quipu($('.quipu'));
 run($('.run'));
 night($('.night'));
+relay($('.relay'));
 files($('.files'));
 palette($('.more'));
 thread($('main'));

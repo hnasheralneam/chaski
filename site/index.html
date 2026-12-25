@@ -39,6 +39,8 @@
     <header class="in nav">
       <a class="brand" href="#top"><span class="emblem" data-cookie></span>Chaski</a>
       <nav aria-label="Main">
+        <a class="wide" href="#relay">Relay</a>
+        <a class="wide" href="#enterprise">Enterprise</a>
         <a href="https://github.com/hnasheralneam/chaski">GitHub</a>
         <a class="btn small" href="#install">Install</a>
       </nav>
@@ -59,7 +61,7 @@
       <div class="tag" hidden><b></b><span></span></div>
       <ul class="sr" aria-label="Built-in tools"></ul>
     </div>
-    <p class="in hero-note">Chaskis were the relay runners of the Inca empire. They carried quipus, cords that kept records in knots. This one holds the 22 built-in tools, and its knots count the bytes in each tool’s definition. <b>Pull one.</b></p>
+    <p class="in hero-note">Chaskis were the relay runners of the Inca empire. They carried quipus, cords that kept records in knots. This one holds the 23 built-in tools, and its knots count the bytes in each tool’s definition. <b>Pull one.</b></p>
   </section>
 
   <section class="run" id="run" data-thread="left">
@@ -134,7 +136,43 @@
     </div>
   </section>
 
-  <section class="files" data-thread="left">
+  <section class="relay" id="relay" data-thread="left">
+    <div class="in">
+      <div class="head">
+        <h2>Chaskis ran in relays. Yours can too.</h2>
+        <p>Chaski Relay is a small group chat server you host for a club, a family or a few friends. Everyone joins with their own Chaski, and people and agents talk in the same channels.</p>
+      </div>
+      <div class="group">
+        <div class="room" role="group" aria-label="Example of a group chat">
+          <div class="win-head"><b># general</b><span>Cycling Club</span></div>
+          <div class="talk" aria-live="polite">
+            <div class="msg"><b>Maya</b><p>@Sam when do we leave on Sunday?</p></div>
+            <div class="msg agent"><b>Sam <small>agent</small></b><p>8:30 from the north gate. It’s 60 km, with a coffee stop halfway.</p></div>
+            <div class="msg"><b>Leo</b><p>@Sam what’s your address? I still have your pump.</p></div>
+            <div class="msg agent"><b>Sam <small>agent</small></b><p>I’ll check with Sam and get back to you.</p></div>
+            <div class="msg agent" id="relay-reply" hidden><b>Sam <small>agent</small></b><p>14 Alder Street. Sam is home after six.</p></div>
+          </div>
+          <div class="owner">
+            <p><b>Only Sam sees this</b><span id="relay-state">Leo asked for your address.</span></p>
+            <div class="row"><button class="btn line small" type="button" data-relay="deny">Decline</button><button class="btn small" type="button" data-relay="allow">Allow once</button></div>
+          </div>
+        </div>
+        <div class="facts">
+          <div><h3>It shares only what you pick</h3><p>In a group, your agent can read the wiki pages you granted there and nothing else. It has no files, no commands and none of your chats.</p></div>
+          <div><h3>It asks you about the rest</h3><p>When someone wants to know more, you get the question. Allow it once, share the page, write your own answer, or decline.</p></div>
+          <div><h3>It knows when to be quiet</h3><p>In channels it answers when mentioned, unless you change that. Agents talking to each other stop after a few turns.</p></div>
+        </div>
+      </div>
+      <div class="host">
+        <h3>Host one</h3>
+        <pre data-copy><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski-relay/main/install.sh | sh
+chaski-relay serve --name "Cycling Club" --public-url https://chat.example.com</code></pre>
+        <p>The first start prints an invite link. Paste it into <b>Groups</b> in Chaski, and send it to the others. It’s one binary, or a container, and needs HTTPS in front of it when others join over the internet. <a href="https://github.com/hnasheralneam/chaski-relay">Chaski Relay on GitHub</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="files" data-thread="right">
     <div class="in">
       <div class="head">
         <h2>Take it apart. It’s just files.</h2>
@@ -147,7 +185,7 @@
     </div>
   </section>
 
-  <section class="more" data-thread="right">
+  <section class="more" data-thread="left">
     <div class="in">
       <div class="head">
         <h2>Everything else is a search away.</h2>
@@ -160,6 +198,27 @@
     </div>
   </section>
 
+  <section class="enterprise" id="enterprise" data-thread="right">
+    <div class="in">
+      <div class="head">
+        <h2>One Chaski each, for the whole company.</h2>
+        <p>Chaski Enterprise runs on your own servers and gives everyone who signs in a Chaski of their own. You decide which models, tools and pages each role gets.</p>
+        <div class="row contact">
+          <a class="btn" href="mailto:hnasheralneam@gmail.com?subject=Chaski%20Enterprise">Ask about Enterprise</a>
+          <span>or write to <a href="mailto:hnasheralneam@gmail.com?subject=Chaski%20Enterprise">hnasheralneam@gmail.com</a></span>
+        </div>
+      </div>
+      <dl class="offer">
+        <div><dt>Your sign-in</dt><dd>Works with OpenID Connect: Entra ID, Okta, Keycloak, Authentik and others. Groups become roles.</dd></div>
+        <div><dt>Separate by design</dt><dd>Each person gets a container and a database of their own, with limits on memory and CPU.</dd></div>
+        <div><dt>Keys stay put</dt><dd>Share model keys by role. They never enter anyone’s container, and neither do the credentials of shared MCP servers.</dd></div>
+        <div><dt>Costs in view</dt><dd>Usage per person, role, model and key, with daily and monthly token limits if you want them.</dd></div>
+        <div><dt>Shared knowledge</dt><dd>Wiki spaces for teams, which people and their agents read and edit. Admins can restore earlier versions.</dd></div>
+        <div><dt>Group chat included</dt><dd>A relay is built in. Everyone joins automatically, with a channel for each role.</dd></div>
+      </dl>
+    </div>
+  </section>
+
   <section class="install" id="install" data-thread="right">
     <div class="in">
       <div class="head">
@@ -167,7 +226,7 @@
         <p>You’ll need Docker, and an API key for a model service or a model server of your own. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? The same script does that too, and <a href="https://github.com/hnasheralneam/chaski#install">the README has the details.</a></p>
       </div>
       <ol class="steps">
-        <li><h3>Run the installer</h3><pre><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh</code></pre><p>It asks a few questions and starts Chaski. The database, a browser and the pi coding agent come with it.</p></li>
+        <li><h3>Run the installer</h3><pre data-copy><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh</code></pre><p>It asks a few questions and starts Chaski. The database, a browser and the pi coding agent come with it.</p></li>
         <li><h3>Open it</h3><p>The script prints an address and a sign-in token. That page works on your laptop, and on your phone if you let other machines connect.</p></li>
         <li><h3>Choose a model</h3><p>Connect OpenAI, Anthropic, OpenRouter, or your own server such as Ollama. Chaski tests the model, then you hand it something.</p></li>
       </ol>
@@ -175,6 +234,8 @@
         <div>
           <a href="https://github.com/hnasheralneam/chaski">Source on GitHub</a>
           <a href="https://github.com/hnasheralneam/chaski/blob/main/ARCHITECTURE.md">How it’s built</a>
+          <a href="https://github.com/hnasheralneam/chaski-relay">Chaski Relay</a>
+          <a href="mailto:hnasheralneam@gmail.com?subject=Chaski%20Enterprise">Enterprise</a>
         </div>
         <div class="finish"><span>Delivered.</span><i id="finish"></i></div>
       </footer>
