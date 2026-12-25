@@ -265,7 +265,7 @@ export function App() {
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
               {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-              {view === 'settings' && <SettingsView version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
+              {view === 'settings' && <SettingsView plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
               {view === 'plugin' && pluginId && (
                 <PluginView
                   key={pluginId}

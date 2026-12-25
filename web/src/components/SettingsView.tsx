@@ -3,6 +3,7 @@ import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField
 import { api, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
 import { rebase, toDraft, toSettings, type Draft, type SettingsResponse, type SystemInfo } from '../lib/settings';
+import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { ApprovalRules } from './ApprovalRules';
 import { ModelSettings } from './ModelSettings';
@@ -12,6 +13,7 @@ import { SectionedPage, sectionProps } from './SectionedPage';
 import { Loader } from './Shapes';
 
 interface Props {
+  plugins: PluginSummary[];
   /** Changes when the settings were changed anywhere. */
   version: number;
   onSaved: () => void;
@@ -59,7 +61,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ version, onSaved, onError }: Props) {
+export function SettingsView({ plugins, version, onSaved, onError }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -128,7 +130,7 @@ export function SettingsView({ version, onSaved, onError }: Props) {
   return (
     <SectionedPage title="Settings" sections={SECTIONS} actions={actions} error={error}>
       <Box component="fieldset" disabled={saving} sx={{ minWidth: 0, m: 0, p: 0, border: 0 }}>
-        <Section title="Appearance"><AppearanceSetting /></Section>
+        <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>
 
         <Section title="Models" hint="Add the model names exposed by your gateway, or click Query endpoint to pull their real context limits and vision support. Leave context empty to always use the limit the gateway reports.">
           <ModelSettings limits={limits} rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onLimits={(next) => setLimits((prev) => ({ ...prev, ...next }))} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })} onFallbacks={(fallbacks) => set({ fallbacks })} />

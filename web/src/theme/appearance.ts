@@ -15,13 +15,15 @@ export interface Appearance {
   daily: boolean;
   /** The last picture's main color, so its theme is there before the picture is. */
   pictureColor: string;
+  /** Navigation items left out of the sidebar: view names, and 'plugin:<id>' for plugin pages. */
+  hidden: string[];
 }
 
 const KEY = 'chaski-appearance';
 const HEX = /^#[0-9a-f]{6}$/i;
 /** The built-in marigold: what a style starts from until a color is chosen. */
 export const BASE_COLOR = '#F0BF5A';
-const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR };
+const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR, hidden: [] };
 
 function read(): Appearance {
   try {
@@ -30,6 +32,7 @@ function read(): Appearance {
     if (!STYLES.some((s) => s.id === a.style)) a.style = DEFAULTS.style;
     if (!['off', 'bing', 'nasa', 'any'].includes(a.backdrop)) a.backdrop = DEFAULTS.backdrop;
     if (!HEX.test(a.pictureColor)) a.pictureColor = DEFAULTS.pictureColor;
+    a.hidden = Array.isArray(a.hidden) ? a.hidden.filter((h) => typeof h === 'string') : DEFAULTS.hidden;
     return a;
   } catch {
     return DEFAULTS;

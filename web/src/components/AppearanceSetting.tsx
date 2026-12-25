@@ -9,6 +9,8 @@ import DiceIcon from '@mui/icons-material/CasinoOutlined';
 import PictureIcon from '@mui/icons-material/WallpaperOutlined';
 import DeviceIcon from '@mui/icons-material/ComputerOutlined';
 import CustomIcon from '@mui/icons-material/ColorizeOutlined';
+import type { PluginSummary } from '../types';
+import { hideable } from './NavRail';
 import { BASE_COLOR, setAppearance, sourceColor, useAppearance, useSystemColor, type BackdropSource } from '../theme/appearance';
 import { chaski, m3Tokens, motion, useScheme } from '../theme/m3';
 import { generate, randomColor, STYLES } from '../theme/palettes';
@@ -60,7 +62,7 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
 }
 
 /** Applies at once and only to this browser, unlike the settings around it. */
-export function AppearanceSetting() {
+export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
   const { mode, setMode } = useColorScheme();
   const scheme = useScheme();
   const a = useAppearance();
@@ -130,6 +132,14 @@ export function AppearanceSetting() {
             {BACKDROPS.map((b) => <ToggleButton key={b.value} value={b.value}>{b.label}</ToggleButton>)}
           </ToggleButtonGroup>
           {a.backdrop !== 'off' && <FormControlLabel control={<Switch checked={a.daily} onChange={(e) => setAppearance({ daily: e.target.checked })} />} label="Keep one for the day" />}
+        </Stack>
+      </Row>
+
+      <Row title="Sidebar" hint="Items you turn off can still be opened from Search.">
+        <Stack direction="row" flexWrap="wrap" columnGap={2}>
+          {hideable(plugins).map(({ key, label }) => (
+            <FormControlLabel key={key} label={label} control={<Switch checked={!a.hidden.includes(key)} onChange={(e) => setAppearance({ hidden: e.target.checked ? a.hidden.filter((h) => h !== key) : [...a.hidden, key] })} />} />
+          ))}
         </Stack>
       </Row>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2.5 }}>Applies right away, in this browser only.</Typography>

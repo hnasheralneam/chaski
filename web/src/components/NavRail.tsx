@@ -11,6 +11,7 @@ import UsageIcon from '@mui/icons-material/BarChart';
 import BellIcon from '@mui/icons-material/NotificationsOutlined';
 import MoreIcon from '@mui/icons-material/MoreHoriz';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
+import { useAppearance } from '../theme/appearance';
 import { m3Tokens, motion, rounded } from '../theme/m3';
 import { pluginIcon } from '../lib/pluginIcons';
 import type { PluginSummary } from '../types';
@@ -30,6 +31,24 @@ const MANAGE = [
   { view: 'settings' as const, label: 'Settings', keywords: 'config preferences models appearance', Icon: SettingsIcon },
 ];
 export const DESTINATIONS = [...WORK, ...MANAGE];
+
+const pluginKey = (id: string) => `plugin:${id}`;
+const withPage = (plugins: PluginSummary[]) => plugins.filter((p) => p.enabled && p.has_ui);
+
+/** What Settings offers to hide. Sessions is home, and Settings is the way to bring items back. */
+export const hideable = (plugins: PluginSummary[]) => [
+  ...DESTINATIONS.filter((d) => d.view !== 'chat' && d.view !== 'settings').map((d) => ({ key: d.view as string, label: d.label })),
+  ...withPage(plugins).map((p) => ({ key: pluginKey(p.id), label: p.nav || p.name })),
+];
+
+/** The items to show. A hidden page that is open, say from the command palette, shows until it is left. */
+function useShown(view: View, pluginId: string | null, plugins: PluginSummary[]) {
+  const { hidden } = useAppearance();
+  return {
+    shows: (v: View) => v === 'chat' || v === 'settings' || v === view || !hidden.includes(v),
+    uiPlugins: withPage(plugins).filter((p) => (view === 'plugin' && pluginId === p.id) || !hidden.includes(pluginKey(p.id))),
+  };
+}
 
 const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
 
@@ -66,10 +85,10 @@ function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string
 }
 
 export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices }: RailProps) {
-  const items = (group: typeof DESTINATIONS) => group.map((d) => (
+  const { shows, uiPlugins } = useShown(view, pluginId, plugins);
+  const items = (group: typeof DESTINATIONS) => group.filter((d) => shows(d.view)).map((d) => (
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
   ));
-  const uiPlugins = plugins.filter((p) => p.enabled && p.has_ui);
   return (
     <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
       <Tooltip title="New session" placement="right">
@@ -109,13 +128,13 @@ interface BarProps extends RailProps {
 
 export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const uiPlugins = plugins.filter((p) => p.enabled && p.has_ui);
+  const { shows, uiPlugins } = useShown(view, pluginId, plugins);
   const inMore = view === 'plugin' || MORE.some((d) => d.view === view);
   return (
     <>
       <BottomNavigation value={inMore ? 'more' : view} showLabels sx={{ flexShrink: 0, height: 68, bgcolor: m3Tokens.canvas, '& .MuiBottomNavigationAction-root': { color: 'text.secondary', gap: 0.25, minWidth: 0, px: 0.5 }, '& .MuiBottomNavigationAction-root svg': { width: 56, height: 32, p: 0.5, borderRadius: '16px', transition: `background-color ${motion.effects}` }, '& .Mui-selected': { color: 'text.primary' }, '& .Mui-selected svg': { bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }, '& .MuiBottomNavigationAction-root.new svg': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }, '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 12, fontWeight: 600, ...rounded } }}>
         <BottomNavigationAction value="chat" label="Sessions" icon={<ChatIcon />} onClick={() => (view === 'chat' ? onOpenSessions() : onNavigate('chat'))} />
-        <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />
+        {shows('tasks') && <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />}
         <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
         <BottomNavigationAction value="search" label="Search" icon={<SearchIcon />} onClick={onSearch} />
         <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
@@ -132,7 +151,7 @@ export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch
             </MenuItem>
           );
         })}
-        {MORE.map(({ view: v, label, Icon }) => (
+        {MORE.filter((d) => shows(d.view)).map(({ view: v, label, Icon }) => (
           <MenuItem key={v} selected={v === view} onClick={() => { setAnchor(null); onNavigate(v); }}>
             <ListItemIcon><Icon fontSize="small" /></ListItemIcon>{label}
           </MenuItem>
