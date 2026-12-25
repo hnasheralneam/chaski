@@ -107,8 +107,10 @@ Large tool outputs (> 12 KB or > 300 lines) are truncated with head+tail preserv
 - `web_search` / `web_read`: SearXNG JSON search + Firecrawl `/v2/scrape` markdown.
 - `wiki_list`, `wiki_read`, `wiki_write`, `wiki_edit`, `wiki_delete`: Present-tense markdown strictly inside `workspace/wiki/` with automatic Git commits (`wiki: <op> <slug>`).
 - `session_search` / `session_read`: Search across the other sessions (or one given session) + a readable transcript of a `seq` range.
-- `subagent`: A hidden child session with its own context, compaction, transcript, and stop button, the parent's model unless `model_alias` is given, and without `subagent`, `schedule`, and `goal`. Returns its final message, or with `run_in_background` delivers it later as a message. Several delegated calls in one response run in parallel.
-- `pi_agent`: Spawns `pi --mode rpc --no-session` in any `cwd` with a generated `workspace/.chaski/pi/models.json` describing the gateway, records tool activity as `pi/event`, waits for `agent_settled`, returns Pi's last message + git status/diff; `-pgid` kill on interrupt.
+- `subagent`: A hidden child session with its own context, compaction, transcript, and stop button, the parent's model unless `model_alias` is given, and without `subagent`, `schedule`, and `goal`. Returns its final message, or with `run_in_background` delivers it later as a message.
+- `pi_agent`: Spawns `pi --mode rpc --no-session` in any `cwd` with a generated `workspace/.chaski/pi/models.json` describing the gateway, records tool activity as `pi/event`, waits for `agent_settled`, returns Pi's last message + git status/diff; `-pgid` kill on interrupt. With `run_in_background` it is a background job like those of `execute`, and the report arrives as a message.
+
+Neighboring calls in one response run in parallel when they are all lookups (`read`, `glob`, `grep`, `wiki_list`, `wiki_read`, `session_*`, `web_*`, and MCP tools marked read-only; at most 8 at a time, results recorded in call order) or all delegated agents. Every other call, and a lookup that needs approval, runs alone and in order.
 
 Tools that cannot work on this machine (no `pi` or `agent-browser` binary, no search URL) are left out of new session headers. Configured secrets are removed from the process environment at startup and redacted from tool output.
 

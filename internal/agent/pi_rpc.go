@@ -57,9 +57,12 @@ type piArgs struct {
 	Prompt     string `json:"prompt"`
 	Cwd        string `json:"cwd"`
 	ModelAlias string `json:"model_alias"`
+
+	RunInBackground bool `json:"run_in_background"`
 }
 
-// RunPiAgent runs one prompt through Pi's JSONL RPC mode and returns its final message plus the git state.
+// RunPiAgent runs one prompt through Pi's JSONL RPC mode and returns its final message plus the git state. In the
+// background it is a job, whose report carries them.
 func (m *Manager) RunPiAgent(ctx context.Context, ec tools.ExecContext, a piArgs) (tools.Output, error) {
 	if strings.TrimSpace(a.Prompt) == "" {
 		return tools.Output{}, errors.New("pi_agent prompt is required")
@@ -81,25 +84,43 @@ func (m *Manager) RunPiAgent(ctx context.Context, ec tools.ExecContext, a piArgs
 	if err != nil {
 		return tools.Output{}, err
 	}
+	if a.RunInBackground {
+		job, err := m.tools.Jobs.StartTask(ec.SessionID, "pi_agent: "+a.Prompt, func(ctx context.Context, output io.Writer) (string, error) {
+			return m.runPiTask(ctx, ec, cwd, model, a.Prompt, output)
+		})
+		if err != nil {
+			return tools.Output{}, err
+		}
+		return tools.Output{Text: fmt.Sprintf("Pi started in the background as job_id=%s. Its report arrives as a message when it is done; do not wait for it, and do not change the files it works on.", job.ID)}, nil
+	}
+	text, err := m.runPiTask(ctx, ec, cwd, model, a.Prompt, io.Discard)
+	return tools.Output{Text: text}, err
+}
+
+// runPiTask runs Pi to its end. Progress is stored under the tool call and written to output.
+func (m *Manager) runPiTask(ctx context.Context, ec tools.ExecContext, cwd string, model config.ModelConfig, prompt string, output io.Writer) (string, error) {
 	cmd, err := m.piCommand(ctx, cwd, model)
 	if err != nil {
-		return tools.Output{}, err
+		return "", err
 	}
-
 	report := func(status, detail string) {
+		detail = m.cfg.Redact(detail)
+		if status != "completed" { // the result itself follows
+			fmt.Fprintf(output, "%s: %s\n", status, detail)
+		}
 		m.recordActivity(store.KindPiEvent, ec.SessionID, map[string]any{
-			"tool_call_id": ec.CallID, "status": status, "detail": m.cfg.Redact(detail),
+			"tool_call_id": ec.CallID, "status": status, "detail": detail,
 		})
 	}
-	report("started", store.Truncate(a.Prompt, 160))
-	answer, err := runPi(cmd, a.Prompt, report)
+	report("started", store.Truncate(prompt, 160))
+	answer, err := runPi(cmd, prompt, report)
 	if ctx.Err() != nil {
-		return tools.Output{Text: answer}, fmt.Errorf("pi_agent interrupted: %w", ctx.Err())
+		return answer, fmt.Errorf("pi_agent interrupted: %w", ctx.Err())
 	}
 	if err != nil {
-		return tools.Output{Text: answer}, err
+		return answer, err
 	}
-	return tools.Output{Text: strings.TrimSpace(answer + "\n\n" + collectGitSummary(ctx, cwd))}, nil
+	return strings.TrimSpace(answer + "\n\n" + collectGitSummary(ctx, cwd)), nil
 }
 
 // piCommand builds the Pi process. The "litellm" provider is described to Pi from Chaski's own gateway settings;

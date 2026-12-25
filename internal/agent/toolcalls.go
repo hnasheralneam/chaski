@@ -8,41 +8,91 @@ import (
 	"strings"
 	"sync"
 
+	"chaski/internal/config"
 	"chaski/internal/store"
 	"chaski/internal/tools"
 )
 
+// maxParallelReads bounds how many lookups of one response run at the same time.
+const maxParallelReads = 8
+
+// parallelReads are the built-in tools that only look things up, so their order among themselves does not matter.
+var parallelReads = map[string]bool{
+	"read": true, "glob": true, "grep": true, "wiki_list": true, "wiki_read": true,
+	"session_search": true, "session_read": true, "web_search": true, "web_read": true,
+}
+
+// batchKind says which neighboring calls a call may run together with.
+type batchKind int
+
+const (
+	runsAlone batchKind = iota
+	readsOnly
+	delegated // works in its own context
+)
+
 // runToolCalls executes one response's tool calls and records each result. It returns false if the turn was canceled.
-// Delegated agents work in their own context, so a batch made only of them runs in parallel.
+// Neighboring calls of the same kind run in parallel. Any other call runs alone, after everything before it, so a read
+// that follows an edit sees the edit.
 func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, calls []store.WireToolCall) bool {
-	if len(calls) > 1 && allDelegated(calls) {
-		var wg sync.WaitGroup
-		for _, tc := range calls {
-			a.recordCall(tc)
-		}
-		for _, tc := range calls {
-			wg.Go(func() { a.runToolCall(ctx, sess, tc) })
-		}
-		wg.Wait()
-		return ctx.Err() == nil
-	}
-	for _, tc := range calls {
+	for len(calls) > 0 {
 		if ctx.Err() != nil {
 			return false
 		}
-		a.recordCall(tc)
-		a.runToolCall(ctx, sess, tc)
+		kind, n := a.batchKind(sess, calls[0]), 1
+		for kind != runsAlone && n < len(calls) && a.batchKind(sess, calls[n]) == kind {
+			n++
+		}
+		a.runBatch(ctx, sess, calls[:n], kind)
+		calls = calls[n:]
 	}
 	return ctx.Err() == nil
 }
 
-func allDelegated(calls []store.WireToolCall) bool {
+func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls []store.WireToolCall, kind batchKind) {
 	for _, tc := range calls {
-		if tc.Function.Name != "subagent" && tc.Function.Name != "pi_agent" {
-			return false
-		}
+		a.recordCall(tc)
 	}
-	return true
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	if kind != readsOnly {
+		for _, tc := range calls {
+			wg.Go(func() { a.record(a.runToolCall(ctx, sess, tc)) })
+		}
+		return
+	}
+	// Results are recorded in the order of the calls: some chat templates match them by position.
+	slots := make(chan struct{}, maxParallelReads)
+	results := make([]chan store.EventInput, len(calls))
+	for i, tc := range calls {
+		results[i] = make(chan store.EventInput, 1)
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			results[i] <- a.runToolCall(ctx, sess, tc)
+		})
+	}
+	for _, res := range results {
+		a.record(<-res)
+	}
+}
+
+func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
+	if tc.Function.Name == "subagent" || tc.Function.Name == "pi_agent" {
+		return delegated
+	}
+	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+	if err != nil {
+		return runsAlone
+	}
+	if reads := spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly; !reads {
+		return runsAlone
+	}
+	// Questions to the user come one at a time, so that "allow for this session" covers the calls after it.
+	if action, _ := a.mgr.cfg.CheckApproval(spec, args); action != config.ActionAllow {
+		return runsAlone
+	}
+	return readsOnly
 }
 
 func (a *SessionActor) recordCall(tc store.WireToolCall) {
@@ -58,7 +108,8 @@ func (a *SessionActor) recordCall(tc store.WireToolCall) {
 	})
 }
 
-func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc store.WireToolCall) {
+// runToolCall executes one call and returns its result for the log.
+func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc store.WireToolCall) store.EventInput {
 	ec := tools.ExecContext{
 		SessionID: a.sessionID,
 		CallID:    tc.ID,
@@ -113,7 +164,7 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	if res.Change != nil {
 		payload["change"] = res.Change
 	}
-	a.record(store.EventInput{Kind: store.KindToolResult, Source: "system", Payload: payload, SearchText: text})
+	return store.EventInput{Kind: store.KindToolResult, Source: "system", Payload: payload, SearchText: text}
 }
 
 // record appends an event outside the turn's context, so cancellation never loses history.

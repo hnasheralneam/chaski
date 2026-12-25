@@ -98,7 +98,7 @@ func (m *Manager) jobChanged(sessionID uuid.UUID, ended *tools.Job) {
 	if ended == nil || m.tools.Jobs.Reported(ended.ID) {
 		return
 	}
-	msg := newMessage(m.cfg.Redact(jobReport(ended.ID, ended.Command, ended.Status(), ended.Tail(2000))), SourceJob, nil)
+	msg := newMessage(m.cfg.Redact(jobReport(ended.ID, ended.Command, ended.Status(), ended.Report())), SourceJob, nil)
 	msg.jobID = ended.ID
 	m.wake(sessionID, msg)
 }
@@ -248,7 +248,7 @@ func (m *Manager) UndoChange(ctx context.Context, sessionID uuid.UUID, seq int64
 	return err
 }
 
-// Jobs lists a session's background commands.
+// Jobs lists a session's background commands and Pi runs.
 func (m *Manager) Jobs(sessionID uuid.UUID) []tools.JobInfo { return m.tools.Jobs.List(sessionID) }
 
 func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {

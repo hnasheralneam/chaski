@@ -139,7 +139,8 @@ function toTurn({ user, events }: Draft): Turn {
       }
       case 'subagent/event':
       case 'pi/event': {
-        const open = steps.get(p.tool_call_id) ?? [...steps.values()].reverse().find((s) => !s.result);
+        // A background run can report after its turn; that belongs to none of this turn's steps.
+        const open = p.tool_call_id ? steps.get(p.tool_call_id) : [...steps.values()].reverse().find((s) => !s.result);
         if (open) open.activity.push(ev);
         break;
       }

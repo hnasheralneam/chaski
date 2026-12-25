@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strings"
@@ -17,6 +19,10 @@ import (
 const (
 	maxCommandOutput = 8 << 20
 	maxJobOutput     = 256 << 10
+	maxTaskReport    = 12 << 10
+
+	// taskStopWait bounds how long a shutdown waits for tasks to end their processes.
+	taskStopWait = 5 * time.Second
 )
 
 // tailBuffer keeps the last limit bytes written to it, so a runaway command cannot exhaust memory.
@@ -66,14 +72,16 @@ func (b *tailBuffer) String() string {
 	return string(b.data)
 }
 
-// Job is one shell command. The agent waits for it in the foreground until it is moved to the background.
+// Job is one shell command, or a task that runs inside the server. The agent waits for a command in the foreground until
+// it is moved to the background; a task starts there.
 type Job struct {
 	ID        string
 	SessionID uuid.UUID
 	Command   string
 	Started   time.Time
 
-	pid        int
+	pid        int                // of a command
+	cancel     context.CancelFunc // of a task
 	output     *tailBuffer
 	background atomic.Bool
 	// reported is set once the agent has seen the result, so it is not told again.
@@ -83,6 +91,7 @@ type Job struct {
 	done     chan struct{}
 	finished time.Time
 	err      error
+	result   string // of a task
 }
 
 // JobInfo describes a background job to people.
@@ -130,8 +139,20 @@ func (j *Job) text() string {
 // Tail returns the last n bytes of output.
 func (j *Job) Tail(n int) string { return tail(j.output.String(), n) }
 
+// Report returns what the agent is told when the job ends: a task's result, or else the end of the output.
+func (j *Job) Report() string {
+	if !j.running() && j.result != "" {
+		return tail(j.result, maxTaskReport)
+	}
+	return j.Tail(2000)
+}
+
 func (j *Job) kill() {
-	if j.running() {
+	switch {
+	case !j.running():
+	case j.cancel != nil:
+		j.cancel()
+	default:
 		_ = syscall.Kill(-j.pid, syscall.SIGKILL)
 	}
 }
@@ -192,6 +213,41 @@ func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, onOutput f
 			if !closed {
 				jm.changed(job.SessionID, job)
 			}
+		}
+	}()
+	return job, nil
+}
+
+// StartTask runs fn as a background job. Its context ends when the job is killed. What fn writes is the job's output,
+// and what it returns is reported to the agent.
+func (jm *JobManager) StartTask(sessionID uuid.UUID, label string, fn func(ctx context.Context, output io.Writer) (string, error)) (*Job, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &Job{ID: uuid.NewString()[:8], SessionID: sessionID, Command: label, Started: time.Now(), done: make(chan struct{}),
+		cancel: cancel, output: &tailBuffer{limit: maxJobOutput}}
+	job.background.Store(true)
+	jm.mu.Lock()
+	if jm.closed {
+		jm.mu.Unlock()
+		cancel()
+		return nil, errors.New("the server is shutting down")
+	}
+	jm.jobs[job.ID] = job
+	jm.mu.Unlock()
+	jm.changed(sessionID, nil)
+
+	go func() {
+		defer cancel()
+		job.result, job.err = fn(ctx, job.output)
+		if job.result != "" {
+			_, _ = io.WriteString(job.output, job.result+"\n")
+		}
+		job.finished = time.Now()
+		close(job.done)
+		jm.mu.Lock()
+		closed := jm.closed
+		jm.mu.Unlock()
+		if !closed {
+			jm.changed(sessionID, job)
 		}
 	}()
 	return job, nil
@@ -291,10 +347,23 @@ func (jm *JobManager) KillSession(sessionID uuid.UUID) {
 // KillAll stops every job that is still running, as the server shuts down.
 func (jm *JobManager) KillAll() {
 	jm.mu.Lock()
-	defer jm.mu.Unlock()
 	jm.closed = true
+	var tasks []*Job
 	for _, job := range jm.jobs {
 		job.kill()
+		if job.cancel != nil {
+			tasks = append(tasks, job)
+		}
+	}
+	jm.mu.Unlock()
+	// A task needs a moment to end its processes, which would otherwise outlive the server.
+	deadline := time.After(taskStopWait)
+	for _, job := range tasks {
+		select {
+		case <-job.done:
+		case <-deadline:
+			return
+		}
 	}
 }
 
