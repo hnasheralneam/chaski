@@ -71,6 +71,23 @@ else
   wget -qO "$TMP_BIN" "$URL"
 fi
 
+echo "Checking the download..."
+if [ "$DOWNLOADER" = "curl" ]; then
+  curl -fsSL "${URL%/*}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS"
+else
+  wget -qO "${TMP_DIR}/SHA256SUMS" "${URL%/*}/SHA256SUMS"
+fi
+WANT="$(awk -v f="$ASSET" '$2 == f { print $1 }' "${TMP_DIR}/SHA256SUMS")"
+if command -v sha256sum >/dev/null 2>&1; then
+  GOT="$(sha256sum "$TMP_BIN" | cut -d ' ' -f 1)"
+else
+  GOT="$(shasum -a 256 "$TMP_BIN" | cut -d ' ' -f 1)"
+fi
+if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
+  echo "error: the download does not match its published checksum" >&2
+  exit 1
+fi
+
 chmod +x "$TMP_BIN"
 
 if [ ! -d "$INSTALL_DIR" ]; then
@@ -95,17 +112,19 @@ echo "Installed chaski to ${INSTALL_DIR}/chaski"
 if command -v pi >/dev/null 2>&1; then
   echo "Found pi: $(command -v pi)"
 elif command -v npm >/dev/null 2>&1; then
-  echo "Installing core component pi (@earendil-works/pi-coding-agent)..."
-  if ! npm install -g @earendil-works/pi-coding-agent; then
-    echo "warning: failed to install @earendil-works/pi-coding-agent automatically. Install it with: npm install -g @earendil-works/pi-coding-agent" >&2
+  echo "Installing core component pi (@earendil-works/pi-coding-agent@1)..."
+  if ! npm install -g @earendil-works/pi-coding-agent@1; then
+    echo "warning: failed to install @earendil-works/pi-coding-agent@1 automatically. Install it with: npm install -g @earendil-works/pi-coding-agent@1" >&2
   fi
 else
   echo "warning: pi is a core component of Chaski, but neither 'pi' nor 'npm' was found." >&2
-  echo "Install Node.js and run: npm install -g @earendil-works/pi-coding-agent" >&2
+  echo "Install Node.js and run: npm install -g @earendil-works/pi-coding-agent@1" >&2
 fi
 
 if ! command -v agent-browser >/dev/null 2>&1; then
   echo "Optional: for the browser tool, run: npm install -g agent-browser && agent-browser install"
 fi
 
-echo "Run: chaski --home ./data"
+echo "Chaski runs commands on the machine it is on. Run it in a VM, or in a container if you have none."
+echo "Start PostgreSQL, then run: chaski --home ./data"
+echo "The first start creates ./data/.env and tells you what to fill in."

@@ -80,6 +80,9 @@ func subagentReport(r TurnResult) string {
 	case TurnStopped:
 		return "The user stopped this subagent before it finished. Its last message: " + last
 	case TurnPaused:
+		if r.Looped {
+			return "The subagent was stopped because it kept repeating the same calls. Its last message: " + last
+		}
 		return "The subagent reached its step limit without a final report. Its last message: " + last
 	case TurnFailed:
 		return "The subagent failed: " + r.Problem + "\nIts last message: " + last

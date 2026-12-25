@@ -74,10 +74,13 @@ func TestGoalRunsRoundsUntilComplete(t *testing.T) {
 
 func TestGoalPauseStopAndMessages(t *testing.T) {
 	h := newHarness(t, &config.Config{}, func(n int, r wireReq) string {
-		if strings.Contains(r.last().Content, "a question") {
+		// Keyed on the message, because a round can be stopped before its request arrives.
+		switch c := r.last().Content; {
+		case r.last().Role == "tool":
+			return text("I need a key")
+		case strings.Contains(c, "a question"):
 			return text("an answer")
-		}
-		if n >= 5 {
+		case strings.Contains(c, "[Goal round 4"):
 			return call("goal", `{"status":"blocked","note":"needs a key"}`)
 		}
 		return "HANG"

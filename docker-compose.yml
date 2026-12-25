@@ -1,4 +1,25 @@
 services:
+  # Chaski itself, for a machine without a VM to run it in: docker compose --profile app up -d
+  chaski:
+    profiles: [app]
+    image: ghcr.io/hnasheralneam/chaski:latest
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Taken from an .env file next to this one.
+    environment:
+      DATABASE_URL: postgres://chaski:chaski@postgres:5432/chaski?sslmode=disable
+      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
+      LITELLM_MODEL: ${LITELLM_MODEL:-}
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+      AUTH_TOKEN: ${AUTH_TOKEN:-}
+    ports:
+      - "127.0.0.1:8085:8085"
+    volumes:
+      - chaski_data:/data
+
   postgres:
     image: postgres:17-alpine
     environment:
@@ -16,4 +37,5 @@ services:
       retries: 10
 
 volumes:
+  chaski_data:
   chaski_pgdata:

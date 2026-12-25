@@ -253,7 +253,7 @@ func (a *SessionActor) settleGoal(r TurnResult) bool {
 		switch {
 		case g == nil || g.Status != store.GoalActive:
 			return nil, errGoalKept
-		case r.Status == TurnFailed:
+		case r.Status == TurnFailed || r.Looped:
 			g.Note = r.Problem
 		case g.Rounds >= g.MaxRounds:
 			limit = true

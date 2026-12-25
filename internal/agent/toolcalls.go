@@ -75,9 +75,12 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 		},
 	}
 	var res tools.Result
-	err := a.authorize(ctx, sess, tc)
+	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
 	if err == nil {
-		res, err = a.mgr.tools.Execute(ctx, ec, sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+		err = a.authorize(ctx, sess, tc.ID, spec, args)
+	}
+	if err == nil {
+		res, err = a.mgr.tools.Execute(ctx, ec, spec, args)
 	}
 	text := res.Text
 	interrupted := err != nil && ctx.Err() != nil
@@ -91,7 +94,7 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	case err != nil:
 		text = strings.TrimSpace(text + "\nError: " + a.mgr.cfg.Redact(err.Error()))
 	}
-	text += a.repeats.note(tc)
+	text += a.repeats.note(tc, text, res)
 	payload := map[string]any{
 		"tool_call_id": tc.ID,
 		"name":         tc.Function.Name,
@@ -161,32 +164,4 @@ func (a *SessionActor) appendInterrupted(partial, reason string) {
 		Payload:    map[string]any{"partial_content": partial, "reason": reason},
 		SearchText: partial,
 	})
-}
-
-// repeatGuard spots a model that keeps making the same call. It only advises; the call still runs.
-type repeatGuard struct {
-	mu    sync.Mutex
-	last  string
-	count int
-}
-
-func (g *repeatGuard) reset() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.last, g.count = "", 0
-}
-
-func (g *repeatGuard) note(tc store.WireToolCall) string {
-	key := tc.Function.Name + "\x00" + tc.Function.Arguments
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if key != g.last {
-		g.last, g.count = key, 0
-	}
-	g.count++
-	switch g.count {
-	case 3, 5, 8:
-		return fmt.Sprintf("\n[This is the same call %d times in a row. Repeating it will not help: use the result above, change your approach, or tell the user what is blocking you.]", g.count)
-	}
-	return ""
 }

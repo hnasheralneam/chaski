@@ -2,6 +2,7 @@ package config
 
 import (
 	"net"
+	"net/url"
 	"os/exec"
 	"strings"
 )
@@ -9,16 +10,21 @@ import (
 // Redact replaces configured secrets in tool output, so reading a config file does not copy them into the
 // session log or a model request. It guards against accidents, not against a determined agent.
 func (c *Config) Redact(text string) string {
-	for _, secret := range []string{c.Database.DSN, c.LiteLLM.APIKey, c.Server.AuthToken, c.Discord.BotToken, c.Search.FirecrawlAPIKey} {
-		if len(secret) >= 8 {
-			text = strings.ReplaceAll(text, secret, "[redacted]")
+	redact := func(secret string) {
+		if len(secret) < 8 {
+			return
+		}
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		if escaped := url.QueryEscape(secret); escaped != secret {
+			text = strings.ReplaceAll(text, escaped, "[redacted]")
 		}
 	}
-	if c.PluginSecrets != nil {
-		for _, secret := range c.PluginSecrets() {
-			if len(secret) >= 8 {
-				text = strings.ReplaceAll(text, secret, "[redacted]")
-			}
+	for _, secret := range []string{c.Database.DSN, c.LiteLLM.APIKey, c.Server.AuthToken, c.Discord.BotToken, c.Search.FirecrawlAPIKey} {
+		redact(secret)
+	}
+	if c.ExtraSecrets != nil {
+		for _, secret := range c.ExtraSecrets() {
+			redact(secret)
 		}
 	}
 	return text

@@ -69,7 +69,7 @@ func (p *loaded) loadEnv(dotEnv map[string]string) {
 		}
 		p.env[name] = v
 		// Variables that others need, such as PATH or SSH_AUTH_SOCK, stay.
-		if _, ok := dotEnv[name]; ok || secretNamePat.MatchString(name) && !filepath.IsAbs(v) {
+		if _, ok := dotEnv[name]; ok || config.IsSecretName(name) && !filepath.IsAbs(v) {
 			config.HideEnv(name)
 		}
 	}

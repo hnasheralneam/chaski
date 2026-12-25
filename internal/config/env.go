@@ -5,9 +5,27 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 )
+
+var secretNamePat = regexp.MustCompile(`(?i)(secret|token|pass|key|auth|credential|dsn)`)
+
+// IsSecretName reports whether an environment variable or header name looks like a credential.
+func IsSecretName(name string) bool {
+	return secretNamePat.MatchString(name)
+}
+
+// CheckFilePermissions reports when an existing file is readable or writable by group or others.
+func CheckFilePermissions(path string) (os.FileMode, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	perm := info.Mode().Perm()
+	return perm, perm&0o077 != 0
+}
 
 // env tracks variables that need care beyond the process environment.
 var env = struct {

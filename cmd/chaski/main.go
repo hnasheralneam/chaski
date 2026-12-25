@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"chaski/internal/blobs"
 	"chaski/internal/compaction"
 	"chaski/internal/config"
+	"chaski/internal/defaults"
 	"chaski/internal/discord"
 	"chaski/internal/llm"
 	"chaski/internal/logs"
@@ -32,16 +37,55 @@ import (
 	"chaski/web"
 )
 
+// version is set by release builds.
+var version = "dev"
+
+// checkPi makes sure the coding agent runs. It is a part of Chaski, not an extra, so there is no start without it.
+func checkPi(binary string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, binary, "--version").CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		return errors.New("it is not installed. Install Node.js 22 or newer, then run: npm install -g @earendil-works/pi-coding-agent@1")
+	}
+	if err != nil {
+		return fmt.Errorf("%s --version: %w: %s", binary, err, store.Truncate(strings.TrimSpace(string(out)), 500))
+	}
+	return nil
+}
+
 func main() {
 	home := flag.String("home", "", "path to CHASKI_HOME directory holding config and agent data (default: $CHASKI_HOME or ./data)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("chaski", version)
+		return
+	}
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50) // a little more CPU while busy, for a third less memory
 	}
 
-	cfg, err := config.LoadFromHome(*home)
+	homeDir, err := config.ResolveHome(*home)
+	if err != nil {
+		log.Fatalf("find home: %v", err)
+	}
+	created, err := defaults.Install(homeDir)
+	if err != nil {
+		log.Fatalf("write default files: %v", err)
+	}
+	if created {
+		log.Printf("created %s with the default settings", homeDir)
+	}
+	cfg, err := config.LoadFromHome(homeDir)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
+	}
+	if missing := cfg.Missing(); len(missing) > 0 {
+		log.Fatalf("Chaski still needs %s. Fill in %s and start it again.", strings.Join(missing, " and "), filepath.Join(homeDir, ".env"))
+	}
+	if err := checkPi(cfg.Pi.Binary); err != nil {
+		log.Fatalf("Chaski needs the Pi coding agent, but %v", err)
 	}
 
 	serverLog, err := logs.Open(filepath.Join(cfg.Workspace.ConfigDir, "logs"), cfg.Redact)
@@ -49,6 +93,12 @@ func main() {
 		log.Printf("server log: %v", err)
 	}
 	log.SetOutput(serverLog)
+	for _, name := range []string{".env", "mcp.json"} {
+		p := filepath.Join(cfg.Workspace.ConfigDir, name)
+		if mode, warn := config.CheckFilePermissions(p); warn {
+			logs.Info("WARNING: %s is readable by others (mode %04o); run chmod 600 %s", p, mode, p)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -84,12 +134,14 @@ func main() {
 		log.Printf("plugins: %v", err)
 	}
 	pluginMgr.OnChange = func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
-	reg.MCP, reg.PluginEnv = mcpServers.Call, pluginMgr.EnvFor
+	reg.MCP, reg.ResolveMCP, reg.PluginEnv = mcpServers.Call, mcpServers.Resolve, pluginMgr.EnvFor
 	cfg.ExtraTools = func() []config.ToolSpec {
 		return append(pluginMgr.Tools(), mcpServers.Tools()...)
 	}
 	cfg.PluginApprovals = pluginMgr.Approvals
-	cfg.PluginSecrets = pluginMgr.Secrets
+	cfg.ExtraSecrets = func() []string {
+		return append(pluginMgr.Secrets(), mcpServers.Secrets()...)
+	}
 	cfg.PluginContext = pluginMgr.ContextLine
 	if err := mcpServers.Start(); err != nil {
 		log.Fatalf("mcp servers: %v", err)

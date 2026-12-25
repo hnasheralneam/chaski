@@ -35,7 +35,7 @@ func TestFeatureEndpoints(t *testing.T) {
 	}
 	bl := blobs.New(filepath.Join(ws, ".chaski", "blobs"), st)
 	cfg := &config.Config{
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM:   config.LiteLLMConfig{DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m"}}},
 	}
 	mgr := agent.NewManager(cfg, st, llm.NewClient("http://127.0.0.1:1", ""), tools.NewRegistry(cfg, st, w, bl), w)

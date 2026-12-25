@@ -34,7 +34,7 @@ func newService(t *testing.T) (*Service, *store.Store) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM:   config.LiteLLMConfig{DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m"}}},
 	}
 	mgr := agent.NewManager(cfg, st, llm.NewClient(srv.URL, ""), tools.NewRegistry(cfg, st, w, blobs.New(t.TempDir(), st)), w)

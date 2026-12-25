@@ -8,7 +8,7 @@ Chaski is a lightweight, single-binary AI agent platform with a Material 3 web U
 - **Images & Files**: Paste, drop, or pick them; the agent can also open images and take browser screenshots.
 - **Approvals**: Commits, pushes, deletions, secrets, and more wait for your OK in the browser or Discord. Rules are yours to change.
 - **Scheduled Tasks**: Reminders and repeating tasks, created in chat or on the Tasks page, with run history.
-- **Notifications**: Browser push when Chaski finishes or needs you.
+- **Notifications**: Browser push when Chaski finishes or needs you, and a bell that lists what you missed.
 - **Subagents & Background Jobs**: Work continues while you talk, and results come back on their own.
 - **Goals**: Type `/goal` and what to achieve, and Chaski works round after round until it is done or needs you.
 - **Files**: Review diffs of every edit, undo them, and download files.
@@ -20,74 +20,54 @@ Chaski is a lightweight, single-binary AI agent platform with a Material 3 web U
 - **Custom Tools & System Prompt**: Edit `system_prompt.md` and JSON tool definitions directly in the **Tools** view or inside your data directory.
 - **Discord Bridge (Optional)**: Syncs a dedicated guild text channel with 1-to-1 auto-threads (supports `!interrupt`, `/interrupt`, `/stop`, `/continue`, `/goal`, and `/compact`).
 
+## Where to run it
+
+Chaski runs commands with the rights of its own user, and with `/goal` and scheduled tasks it does so while nobody watches. **Run all of it in a virtual machine**, or in a container if you have no VM. Approval rules catch mistakes; they are not a sandbox.
+
 ## Install
+
+### In a VM
+
+You need PostgreSQL, Git, Bash, [ripgrep](https://github.com/BurntSushi/ripgrep), and Node.js 22 or newer. With Docker in the VM, `docker compose up -d` in this repository starts a matching PostgreSQL.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
+chaski --home ./data
 ```
 
-You can override `CHASKI_VERSION` (default: `latest`) and `CHASKI_INSTALL_DIR` (default: `/usr/local/bin`).
+The first start creates `data/` with a prompt, tools, `config.yaml`, and `.env`, and says what is missing. Fill in `data/.env` and start Chaski again:
 
-Chaski requires **`pi`** (`@earendil-works/pi-coding-agent`) as a core component. It is included in the Docker image, and `install.sh` installs it automatically via `npm` if it is not already on your `PATH`. To install it manually:
+- `DATABASE_URL`: PostgreSQL address. The default matches `docker-compose.yml`.
+- `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY`: Any OpenAI-compatible gateway, and a model on it. Add more models on the Settings page.
+- `AUTH_TOKEN`: Optional; protects the web UI and API. Set it before you listen on more than this machine, as with `CHASKI_LISTEN_ADDR=0.0.0.0:8085`.
+- `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID`: Optional; the Discord thread bridge.
+- `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY`: Optional; the `web_search` and `web_read` tools.
+
+Then open **http://localhost:8085**. `install.sh` takes `CHASKI_VERSION` (default: `latest`) and `CHASKI_INSTALL_DIR` (default: `/usr/local/bin`).
+
+[Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) is Chaski's built-in coding agent, and Chaski does not start without it. `install.sh` and the container image include it. The `browser` tool is optional outside the container: `npm install -g agent-browser && agent-browser install`.
+
+### In a container
+
+Put `LITELLM_BASE_URL`, `LITELLM_MODEL`, and `LITELLM_API_KEY` in an `.env` file next to `docker-compose.yml`, then:
 
 ```bash
-npm install -g @earendil-works/pi-coding-agent
+docker compose --profile app up -d
 ```
 
-The `browser` tool is optional and needs [`agent-browser`](https://github.com/vercel-labs/agent-browser), which the Docker image includes:
+### From source
+
+Requires Go 1.27+ and Node.js:
 
 ```bash
-npm install -g agent-browser && agent-browser install
-```
-
-## Quick Start
-
-### 1. Start PostgreSQL
-
-```bash
-docker compose up -d
-```
-
-### 2. Configure
-
-Copy the example environment file and fill in your credentials:
-
-```bash
-cp data/.env.example data/.env
-```
-
-Key environment variables:
-- `DATABASE_URL` — PostgreSQL connection string (default in `.env.example` matches `docker-compose.yml`).
-- `LITELLM_API_KEY` — API key for your LiteLLM (OpenAI-compatible) gateway.
-- `AUTH_TOKEN` — Optional; if set, protects the web UI and API with a bearer token / login dialog.
-- `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID` — Optional; enables the Discord thread bridge.
-- `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY` — Optional; enables `web_search` and `web_read` tools.
-
-Model aliases and server settings are configured in `data/config.yaml` (default listen address: `127.0.0.1:8085`; override with `CHASKI_LISTEN_ADDR`). To reach Chaski from another device, set `AUTH_TOKEN` first, then listen on `0.0.0.0:8085`.
-
-### 3. Run
-
-Using the prebuilt binary:
-
-```bash
-./chaski
-```
-
-Or build from source (requires Go 1.27+ and Node.js for the web UI):
-
-```bash
-cd web && npm install && npm run build && cd ..
+cd web && npm ci && npm run build && cd ..
 go build -o chaski ./cmd/chaski
 ./chaski
 ```
 
-Then open **http://localhost:8085** in your browser.
+### Upgrades
 
-To store configuration and agent data in a different directory, pass `--home` or set `CHASKI_HOME`:
-
-```bash
-./chaski --home /path/to/chaski-data
-```
+A new version updates the prompt and tool files you have not changed and adds new ones. Files you edited or deleted stay that way.
 
 ## Using the Web UI
 
@@ -103,6 +83,7 @@ To store configuration and agent data in a different directory, pass `--home` or
 ```text
 data/
 ├── .env              # Local secrets
+├── .defaults.json    # Which prompt and tool files are still the shipped ones
 ├── config.yaml       # Server, database, model, search, and Discord settings
 ├── mcp.json          # MCP servers (optional)
 ├── system_prompt.md  # Static system prompt
@@ -129,3 +110,11 @@ TEST_DATABASE_URL='...' go run ./cmd/chaski-eval -home data -models main,fast
 ```
 
 For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Releases
+
+Pushing a tag such as `v0.1.0` runs the tests, then publishes binaries for Linux and macOS and the container image.
+
+## License
+
+[Business Source License 1.1](LICENSE). You may use Chaski, also in production, but not to offer a competing paid product. Each version becomes available under MPL 2.0 four years after it is published. This is source-available, not open source.

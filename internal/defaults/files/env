@@ -1,0 +1,16 @@
+# Required. The database address matches docker-compose.yml.
+DATABASE_URL=postgres://chaski:chaski@localhost:5432/chaski?sslmode=disable
+# Any OpenAI-compatible gateway, such as LiteLLM, and the name of a model on it.
+LITELLM_BASE_URL=
+LITELLM_MODEL=
+LITELLM_API_KEY=
+
+# Set this before you open Chaski to other machines.
+AUTH_TOKEN=
+
+# Optional: Discord bridge, web search, and web reading.
+DISCORD_BOT_TOKEN=
+DISCORD_CHANNEL_ID=
+SEARXNG_URL=
+FIRECRAWL_URL=
+FIRECRAWL_API_KEY=

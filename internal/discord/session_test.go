@@ -94,7 +94,7 @@ func newBridgeTest(t *testing.T, cfg *config.Config, reply func(body string) str
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"}
+	cfg.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"}
 	cfg.LiteLLM = config.LiteLLMConfig{DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m"}}}
 	cfg.Discord = config.DiscordConfig{BotToken: "none", ChannelID: "home"}
 	bl := blobs.New(t.TempDir(), st)

@@ -14,7 +14,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Page } from './Page';
 import { TaskDialog } from './TaskDialog';
 
-const RESULTS: Record<string, string> = { running: 'Running', ok: 'Finished', failed: 'Failed', stopped: 'Stopped', paused: 'Hit the step limit', skipped: 'Skipped' };
+const RESULTS: Record<string, string> = { running: 'Running', ok: 'Finished', failed: 'Failed', stopped: 'Stopped', paused: 'Paused early', skipped: 'Skipped' };
 
 function Runs({ task, version, onOpen }: { task: Schedule; version: number; onOpen: (id: string) => void }) {
   const [runs, setRuns] = useState<ScheduleRun[] | null>(null);

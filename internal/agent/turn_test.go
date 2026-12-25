@@ -67,9 +67,9 @@ func newHarness(t *testing.T, c *config.Config, reply func(n int, r wireReq) str
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"}
+	c.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"}
 	c.LiteLLM = config.LiteLLMConfig{DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m"}, "fast": {Model: "f"}}}
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatal(err)
 	}

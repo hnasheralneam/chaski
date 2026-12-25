@@ -6,7 +6,7 @@
     "properties": {
       "prompt": { "type": "string", "description": "Coding task instruction for Pi" },
       "cwd": { "type": "string", "description": "Working directory for Pi (defaults to workspace)" },
-      "model_alias": { "type": "string", "description": "Optional model alias (defaults to code)" }
+      "model_alias": { "type": "string", "description": "Optional model alias; leave it out for the default coding model" }
     },
     "required": ["prompt"]
   },

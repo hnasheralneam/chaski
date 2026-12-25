@@ -1,6 +1,6 @@
 import type { Picture } from './theme/appearance';
 import type { Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PendingApproval, PluginCallResult, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -160,6 +160,8 @@ export const api = {
   callPlugin: (id: string, action: string, args: unknown = {}) =>
     req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
 
+  notices: () => req<{ notices: Notice[] }>('/api/notices'),
+  readNotices: (ids: number[]) => req('/api/notices/read', { method: 'POST', body: JSON.stringify({ ids }) }),
   pushKey: () => req<{ key: string }>('/api/push/key'),
   pushSubscribe: (sub: { endpoint: string; p256dh: string; auth: string }) =>
     req('/api/push/subscriptions', { method: 'POST', body: JSON.stringify(sub) }),

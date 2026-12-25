@@ -7,6 +7,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { api } from '../api';
 import { mono, segmented } from '../theme/m3';
 import type { McpServer, McpStatus } from '../types';
+import { sectionProps } from './SectionedPage';
 
 const toLines = (values?: Record<string, string>) => Object.entries(values ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
 
@@ -101,7 +102,7 @@ export function McpServers({ onChanged, onError }: { onChanged: () => void; onEr
   const describe = (s: McpStatus) => (s.state === 'ready' ? `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}: ${s.tools.join(', ')}` : s.state === 'failed' ? s.error : s.state === 'disabled' ? 'Off' : 'Connecting…');
 
   return (
-    <Box component="section" sx={{ mt: 4 }}>
+    <Box {...sectionProps('MCP servers')} sx={{ mt: 4 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1 }}>
         <Typography component="h2" variant="subtitle2">MCP servers</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>Tools from other programs and services</Typography>

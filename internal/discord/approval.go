@@ -59,8 +59,15 @@ func (b *Bridge) showApproval(ctx context.Context, req *agent.Approval, status s
 }
 
 func approvalText(req *agent.Approval) string {
+	text := fmt.Sprintf("**Approval needed:** %s (%s)", req.Reason, req.Tool)
+	if req.Description != "" {
+		text += "\nIts server says: " + req.Description
+	}
+	if req.Subject == "" {
+		return text + "\nCalled without any arguments."
+	}
 	subject := strings.ReplaceAll(store.Truncate(req.Subject, 1500), "```", "'''")
-	return fmt.Sprintf("**Approval needed:** %s (%s)\n```\n%s\n```", req.Reason, req.Tool, subject)
+	return text + "\n```\n" + subject + "\n```"
 }
 
 func decisionLabel(status string) string {

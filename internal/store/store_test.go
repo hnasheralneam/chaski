@@ -18,7 +18,7 @@ func TestStoreParallelWritesFTSAndNotify(t *testing.T) {
 
 	st := storetest.New(t)
 
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatalf("load snapshot: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestSessionSeenLifecycle(t *testing.T) {
 	defer cancel()
 
 	st := storetest.New(t)
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatalf("load snapshot: %v", err)
 	}

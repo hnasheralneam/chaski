@@ -5,6 +5,7 @@ import { api } from '../api';
 import { pluginIcon } from '../lib/pluginIcons';
 import { mono, segmented } from '../theme/m3';
 import type { PluginSummary } from '../types';
+import { sectionProps } from './SectionedPage';
 
 interface Props {
   plugins: PluginSummary[];
@@ -31,9 +32,9 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
   };
 
   return (
-    <Box sx={{ mt: 4 }}>
+    <Box {...sectionProps('Plugins')} sx={{ mt: 4 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-        <Typography variant="subtitle2">Plugins</Typography>
+        <Typography component="h2" variant="subtitle2">Plugins</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
           {plugins.length} installed in plugins/
         </Typography>

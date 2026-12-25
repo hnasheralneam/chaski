@@ -60,7 +60,7 @@ const (
 	TurnOK      = "ok"
 	TurnStopped = "stopped"
 	TurnFailed  = "failed"
-	TurnPaused  = "paused" // the step limit was reached
+	TurnPaused  = "paused" // the step limit was reached, or the model was looping
 )
 
 // TurnResult is how a turn ended. Answer is the model's last text; Problem says what went wrong, if anything.
@@ -68,6 +68,7 @@ type TurnResult struct {
 	Status  string
 	Answer  string
 	Problem string
+	Looped  bool // paused because the model kept repeating itself
 }
 
 // Run sends a message and waits for the turn it starts. Canceling ctx stops that turn.

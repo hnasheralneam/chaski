@@ -1,0 +1,29 @@
+# Written on the first start. Values like ${NAME} come from .env next to this file, or from the environment.
+# Most of it can also be changed on the Settings page.
+server:
+  listen_addr: "127.0.0.1:8085"
+  auth_token: "${AUTH_TOKEN}"
+database:
+  dsn: "${DATABASE_URL}"
+workspace:
+  path: "./workspace"
+  config_dir: "."
+litellm:
+  base_url: "${LITELLM_BASE_URL}"
+  api_key: "${LITELLM_API_KEY}"
+  default_alias: "main"
+  # Context sizes come from the gateway. Add context_window to a model to override its own.
+  models:
+    main:
+      model: "${LITELLM_MODEL}"
+search:
+  searxng_url: "${SEARXNG_URL}"
+  firecrawl_url: "${FIRECRAWL_URL}"
+  firecrawl_api_key: "${FIRECRAWL_API_KEY}"
+pi:
+  binary: "pi"
+  provider: "litellm"
+  model_alias: "main"
+discord:
+  bot_token: "${DISCORD_BOT_TOKEN}"
+  channel_id: "${DISCORD_CHANNEL_ID}"

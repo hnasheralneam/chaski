@@ -15,12 +15,13 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=web /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /chaski ./cmd/chaski
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /chaski ./cmd/chaski
 
 # Stage 3: Runtime image with the pi coding agent and a browser
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates git bash ripgrep tzdata nodejs npm chromium \
-    && npm install -g @earendil-works/pi-coding-agent agent-browser \
+    && npm install -g @earendil-works/pi-coding-agent@1 agent-browser \
     && npm cache clean --force
 COPY --from=builder /chaski /usr/local/bin/chaski
 VOLUME ["/data"]

@@ -5,8 +5,8 @@ import { api } from '../api';
 import { m3Tokens, mono, motion, segmented } from '../theme/m3';
 import type { PluginSummary, ToolSpec } from '../types';
 import { McpServers } from './McpServers';
-import { Page } from './Page';
 import { PluginsSection } from './PluginsSection';
+import { SectionedPage, sectionProps } from './SectionedPage';
 
 interface Props {
   plugins: PluginSummary[];
@@ -14,6 +14,9 @@ interface Props {
   onOpenPlugin: (id: string) => void;
   onError: (e: unknown) => void;
 }
+
+/** In the order they appear on the page. */
+const SECTIONS = ['System prompt', 'Tools', 'Plugins', 'MCP servers'];
 
 const PROMPT_BUDGET = 450;
 
@@ -70,27 +73,32 @@ export function ConfigView({ plugins, onPluginsChange, onOpenPlugin, onError }: 
   };
 
   return (
-    <Page title="Prompt and tools">
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1, minHeight: 36 }}>
-        <Typography variant="subtitle2">System prompt</Typography>
-        <Typography variant="caption" sx={{ flex: 1, color: tokens > PROMPT_BUDGET ? 'error.main' : 'text.secondary' }}>
-          about {tokens} of {PROMPT_BUDGET} tokens
+    <SectionedPage title="Prompt and tools" sections={SECTIONS}>
+      <Box {...sectionProps('System prompt')}>
+        <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1, minHeight: 36 }}>
+          <Typography component="h2" variant="subtitle2">System prompt</Typography>
+          <Typography variant="caption" sx={{ flex: 1, color: tokens > PROMPT_BUDGET ? 'error.main' : 'text.secondary' }}>
+            about {tokens} of {PROMPT_BUDGET} tokens
+          </Typography>
+          {dirty && <Button size="small" onClick={() => setPrompt(saved)}>Discard</Button>}
+          <Button size="small" variant="contained" disabled={!dirty} onClick={save}>Save</Button>
+        </Stack>
+        <InputBase fullWidth multiline minRows={8} value={prompt} onChange={(e) => setPrompt(e.target.value)} inputProps={{ 'aria-label': 'System prompt' }} sx={{ p: 2.5, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, fontFamily: mono, fontSize: 13, lineHeight: 1.6 }} />
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+          New sessions pick this up. Existing sessions keep the version they started with until reloaded, and say so when opened.
         </Typography>
-        {dirty && <Button size="small" onClick={() => setPrompt(saved)}>Discard</Button>}
-        <Button size="small" variant="contained" disabled={!dirty} onClick={save}>Save</Button>
-      </Stack>
-      <InputBase fullWidth multiline minRows={8} value={prompt} onChange={(e) => setPrompt(e.target.value)} inputProps={{ 'aria-label': 'System prompt' }} sx={{ p: 2.5, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, fontFamily: mono, fontSize: 13, lineHeight: 1.6 }} />
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        New sessions pick this up. Existing sessions keep the version they started with until reloaded, and say so when opened.
-      </Typography>
-
-      <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ mt: 4, mb: 1 }}>
-        <Typography variant="subtitle2">Tools</Typography>
-        <Typography variant="caption" color="text.secondary">{tools.length} available, version {hash.slice(0, 12)}</Typography>
-      </Stack>
-      <Box sx={segmented}>
-        {tools.map((t) => <ToolRow key={t.name} tool={t} />)}
       </Box>
+
+      <Box {...sectionProps('Tools')} sx={{ mt: 4 }}>
+        <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ mb: 1 }}>
+          <Typography component="h2" variant="subtitle2">Tools</Typography>
+          <Typography variant="caption" color="text.secondary">{tools.length} available, version {hash.slice(0, 12)}</Typography>
+        </Stack>
+        <Box sx={segmented}>
+          {tools.map((t) => <ToolRow key={t.name} tool={t} />)}
+        </Box>
+      </Box>
+
       <PluginsSection
         plugins={plugins}
         onUpdated={(next) => { onPluginsChange(next); refreshTools(); }}
@@ -98,6 +106,6 @@ export function ConfigView({ plugins, onPluginsChange, onOpenPlugin, onError }: 
         onError={onError}
       />
       <McpServers onChanged={refreshTools} onError={onError} />
-    </Page>
+    </SectionedPage>
   );
 }

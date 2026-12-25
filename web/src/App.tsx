@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
 import type { SettingsResponse } from './lib/settings';
 import { clearDraft } from './lib/drafts';
@@ -8,22 +8,33 @@ import { m3Tokens, useScheme } from './theme/m3';
 import type { PluginSummary, Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
 import { useAttention } from './hooks/useAttention';
+import { useNotices } from './hooks/useNotices';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar } from './components/NavRail';
 import { SessionList } from './components/SessionList';
 import type { SessionActions } from './components/SessionMenu';
 import { ChatPage } from './components/ChatPage';
-import { TasksView } from './components/TasksView';
-import { UsageView } from './components/UsageView';
-import { TurnInspector } from './components/TurnInspector';
-import { CommandPalette } from './components/CommandPalette';
-import { WikiView } from './components/WikiView';
-import { ConfigView } from './components/ConfigView';
-import { SettingsView } from './components/SettingsView';
-import { PluginView } from './components/PluginView';
+import { NoticePanel } from './components/NoticePanel';
 import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
+
+const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
+const UsageView = lazy(() => import('./components/UsageView').then((m) => ({ default: m.UsageView })));
+const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
+const ConfigView = lazy(() => import('./components/ConfigView').then((m) => ({ default: m.ConfigView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const PluginView = lazy(() => import('./components/PluginView').then((m) => ({ default: m.PluginView })));
+const TurnInspector = lazy(() => import('./components/TurnInspector').then((m) => ({ default: m.TurnInspector })));
+const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
+
+function ViewFallback() {
+  return (
+    <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}>
+      <CircularProgress size={28} />
+    </Box>
+  );
+}
 
 export function App() {
   const isMobile = useMediaQuery('(max-width:900px)');
@@ -50,6 +61,13 @@ export function App() {
   const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
 
   useAttention(approvals, loaded);
+
+  const { notices, unread, refresh: refreshNotices, markRead } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError);
+  const [bell, setBell] = useState<HTMLElement | null>(null);
+  const openNotices = (anchor: HTMLElement) => {
+    setBell(anchor);
+    refreshNotices(); // sessions may have been renamed since
+  };
 
   useEffect(() => {
     let timer: number | undefined;
@@ -203,7 +221,7 @@ export function App() {
   return (
     <>
       <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
-        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} onNotices={openNotices} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
@@ -239,28 +257,41 @@ export function App() {
               onError={onError}
             />
           )}
-          {view === 'tasks' && auth === 'ready' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
-          {view === 'usage' && auth === 'ready' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
-          {view === 'wiki' && auth === 'ready' && <WikiView isMobile={isMobile} onError={onError} />}
-          {view === 'tools' && auth === 'ready' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-          {view === 'settings' && auth === 'ready' && <SettingsView version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
-          {view === 'plugin' && pluginId && auth === 'ready' && (
-            <PluginView
-              key={pluginId}
-              pluginId={pluginId}
-              plugin={plugins.find((p) => p.id === pluginId)}
-              onStartChat={startPluginChat}
-              onToast={setToast}
-              onPalette={openPalette}
-              onError={onError}
-            />
+          {view !== 'chat' && auth === 'ready' && (
+            <Suspense fallback={<ViewFallback />}>
+              {view === 'tasks' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
+              {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
+              {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
+              {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
+              {view === 'settings' && <SettingsView version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} />}
+              {view === 'plugin' && pluginId && (
+                <PluginView
+                  key={pluginId}
+                  pluginId={pluginId}
+                  plugin={plugins.find((p) => p.id === pluginId)}
+                  onStartChat={startPluginChat}
+                  onToast={setToast}
+                  onPalette={openPalette}
+                  onError={onError}
+                />
+              )}
+            </Suspense>
           )}
-          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} onOpenSessions={() => setDrawerOpen(true)} />}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} onNotices={openNotices} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 
-      <TurnInspector event={inspect} tools={detail?.session.request_header?.tools || []} onClose={() => setInspect(null)} />
-      <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
+      {inspect && (
+        <Suspense fallback={null}>
+          <TurnInspector event={inspect} tools={detail?.session.request_header?.tools || []} onClose={() => setInspect(null)} />
+        </Suspense>
+      )}
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
+        </Suspense>
+      )}
+      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
       <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>

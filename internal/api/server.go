@@ -113,6 +113,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
+	mux.HandleFunc("GET /api/notices", s.handleNotices)
+	mux.HandleFunc("POST /api/notices/read", s.handleReadNotices)
 	mux.HandleFunc("GET /api/push/key", s.handlePushKey)
 	mux.HandleFunc("POST /api/push/subscriptions", s.handlePushSubscribe)
 	mux.HandleFunc("DELETE /api/push/subscriptions", s.handlePushUnsubscribe)

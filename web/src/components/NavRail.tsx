@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { useState, type MouseEvent } from 'react';
+import { Badge, BottomNavigation, BottomNavigationAction, Box, ButtonBase, Fab, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -7,6 +7,7 @@ import BookIcon from '@mui/icons-material/MenuBookOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import UsageIcon from '@mui/icons-material/BarChart';
+import BellIcon from '@mui/icons-material/NotificationsOutlined';
 import MoreIcon from '@mui/icons-material/MoreHoriz';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import { m3Tokens, motion, rounded } from '../theme/m3';
@@ -15,7 +16,7 @@ import type { PluginSummary } from '../types';
 
 export type View = 'chat' | 'tasks' | 'wiki' | 'tools' | 'usage' | 'settings' | 'plugin';
 
-/** Where work happens, then what is only visited now and then. Keywords help the command palette find them. */
+/** Where work happens, then what is only visited now and then. The rail puts the first, Sessions, right under New session. Keywords help the command palette find them. */
 const WORK = [
   { view: 'chat' as const, label: 'Sessions', keywords: 'chat', Icon: ChatIcon },
   { view: 'tasks' as const, label: 'Tasks', keywords: 'schedule cron', Icon: ScheduleIcon },
@@ -37,9 +38,12 @@ interface RailProps {
   onNavigate: (view: View, id?: string | null) => void;
   onNew: () => void;
   onSearch: () => void;
+  unread: number;
+  /** Opens past notifications next to the element. */
+  onNotices: (anchor: HTMLElement) => void;
 }
 
-function RailItem({ label, Icon, selected, onClick }: { label: string; Icon: typeof ChatIcon; selected?: boolean; onClick: () => void }) {
+function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string; Icon: typeof ChatIcon; selected?: boolean; badge?: number; onClick: (e: MouseEvent<HTMLElement>) => void }) {
   return (
     <ButtonBase
       onClick={onClick}
@@ -52,14 +56,14 @@ function RailItem({ label, Icon, selected, onClick }: { label: string; Icon: typ
       }}
     >
       <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 34, borderRadius: '17px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
-        <Icon sx={{ fontSize: 22 }} />
+        <Badge badgeContent={badge} color="primary"><Icon sx={{ fontSize: 22 }} /></Badge>
       </Box>
       <Typography variant="caption" fontWeight={selected ? 700 : 500} sx={rounded}>{label}</Typography>
     </ButtonBase>
   );
 }
 
-export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch }: RailProps) {
+export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices }: RailProps) {
   const items = (group: typeof DESTINATIONS) => group.map((d) => (
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} onClick={() => onNavigate(d.view)} />
   ));
@@ -71,10 +75,11 @@ export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch }
           <AddIcon />
         </Fab>
       </Tooltip>
+      {items(WORK.slice(0, 1))}
       <Tooltip title={`Search and commands (${SHORTCUT})`} placement="right">
         <span><RailItem label="Search" Icon={SearchIcon} onClick={onSearch} /></span>
       </Tooltip>
-      {items(WORK)}
+      {items(WORK.slice(1))}
       {uiPlugins.length > 0 && (
         <>
           <Box sx={{ width: 32, height: '1px', bgcolor: m3Tokens.outlineVariant, my: 0.25, flexShrink: 0 }} />
@@ -85,6 +90,9 @@ export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch }
       )}
       <Box sx={{ flex: 1 }} />
       {items(MANAGE)}
+      <Tooltip title={unread ? `Notifications (${unread} unread)` : 'Notifications'} placement="right">
+        <span><RailItem label="Alerts" Icon={BellIcon} badge={unread} onClick={(e) => onNotices(e.currentTarget)} /></span>
+      </Tooltip>
     </Stack>
   );
 }
@@ -97,7 +105,7 @@ interface BarProps extends RailProps {
   onOpenSessions: () => void;
 }
 
-export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, onOpenSessions }: BarProps) {
+export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, onNotices, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const uiPlugins = plugins.filter((p) => p.enabled && p.has_ui);
   const inMore = view === 'plugin' || MORE.some((d) => d.view === view);
@@ -108,9 +116,12 @@ export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch
         <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />
         <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
         <BottomNavigationAction value="search" label="Search" icon={<SearchIcon />} onClick={onSearch} />
-        <BottomNavigationAction value="more" label="More" icon={<MoreIcon />} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
+        <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
       </BottomNavigation>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <MenuItem onClick={(e) => { setAnchor(null); onNotices(e.currentTarget); }}>
+          <ListItemIcon><BellIcon fontSize="small" /></ListItemIcon>{unread ? `Notifications (${unread})` : 'Notifications'}
+        </MenuItem>
         {uiPlugins.map((p) => {
           const Icon = pluginIcon(p.icon);
           return (

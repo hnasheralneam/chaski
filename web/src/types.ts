@@ -100,6 +100,9 @@ export interface Approval {
   root_id: string;
   tool_call_id: string;
   tool: string;
+  /** What an MCP server says about the tool. */
+  description?: string;
+  /** The command, path, or arguments; empty for an MCP call without arguments. */
   subject: string;
   reason: string;
   created_at: string;
@@ -107,6 +110,19 @@ export interface Approval {
 
 /** An approval as the session list reports it, with the title of its session. */
 export interface PendingApproval extends Approval { title: string }
+
+/** Something the user was notified about. */
+export interface Notice {
+  id: number;
+  session_id: string;
+  /** The session's current title. */
+  title: string;
+  body: string;
+  /** Work was blocked on the user. */
+  urgent: boolean;
+  created_at: string;
+  read_at?: string;
+}
 
 export interface ServerProblem {
   time: string;

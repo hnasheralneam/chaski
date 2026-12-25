@@ -74,6 +74,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
   const [schedulesVersion, setSchedulesVersion] = useState(0);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [pluginsVersion, setPluginsVersion] = useState(0);
+  const [noticesVersion, setNoticesVersion] = useState(0);
   const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(activeId);
@@ -260,12 +261,16 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
           }
           return;
         }
+        case 'pg_notices_updated':
+          setNoticesVersion((v) => v + 1);
+          return;
         case 'pg_session_status':
           if (active) queueDetail();
           return;
         case 'pg_session_created':
         case 'pg_session_updated':
         case 'pg_session_deleted':
+          if (ev.type === 'pg_session_deleted') setNoticesVersion((v) => v + 1);
           queueList();
           if (active && ev.type !== 'pg_session_created') queueDetail();
       }
@@ -278,11 +283,12 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         commitRef.current = null;
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
+        setNoticesVersion((v) => v + 1);
         queueList();
         queueDetail();
       }
     });
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, connected, refreshSessions, refreshDetail };
 }

@@ -61,7 +61,7 @@ func newSite(t *testing.T, token string) *site {
 	bl := blobs.New(filepath.Join(ws, ".chaski", "blobs"), st)
 	cfg := &config.Config{
 		Server:    config.ServerConfig{AuthToken: token},
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM:   config.LiteLLMConfig{BaseURL: model.URL, DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m", ContextWindow: 9000}}},
 	}
 	client := llm.NewClient(model.URL, "")
@@ -210,12 +210,14 @@ func TestOtherEndpoints(t *testing.T) {
 	if raw := s.do("GET", "/api/config/models/discover", "", 200); !strings.Contains(raw, `"context_window":9000`) {
 		t.Fatal(raw)
 	}
-	for _, path := range []string{"/api/config/models", "/api/config/tools", "/api/config/system-prompt", "/api/schedules", "/api/push/key", "/api/mcp", "/api/usage?zone=Europe/Oslo", "/api/usage?zone=Local", "/api/search?q="} {
+	for _, path := range []string{"/api/config/models", "/api/config/tools", "/api/config/system-prompt", "/api/schedules", "/api/push/key", "/api/notices", "/api/mcp", "/api/usage?zone=Europe/Oslo", "/api/usage?zone=Local", "/api/search?q="} {
 		s.do("GET", path, "", 200)
 	}
 	s.do("GET", "/api/backdrop?source=nope", "", 502)
 	s.do("GET", "/api/backdrop/nope/image", "", 404)
 	s.do("POST", "/api/push/test", "", 200)
+	s.do("POST", "/api/notices/read", `{"ids":[1]}`, 200)
+	s.do("POST", "/api/notices/read", `nope`, 400)
 	s.do("POST", "/api/push/subscriptions", `{"endpoint":"http://insecure","p256dh":"a","auth":"b"}`, 400)
 	s.do("POST", "/api/push/subscriptions", `{"endpoint":"https://push.example","p256dh":"a","auth":"b"}`, 200)
 	s.do("DELETE", "/api/push/subscriptions", `{"endpoint":"https://push.example"}`, 200)

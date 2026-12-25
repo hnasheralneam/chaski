@@ -8,6 +8,7 @@ import { ApprovalRules } from './ApprovalRules';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
 import { ServerLog } from './ServerLog';
+import { SectionedPage, sectionProps } from './SectionedPage';
 import { Loader } from './Shapes';
 
 interface Props {
@@ -17,9 +18,13 @@ interface Props {
   onError: (e: unknown) => void;
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+/** In the order they appear on the page. */
+const SECTIONS = ['Appearance', 'Models', 'Sessions', 'Notifications', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
+type SectionTitle = (typeof SECTIONS)[number];
+
+function Section({ title, hint, children }: { title: SectionTitle; hint?: string; children: ReactNode }) {
   return (
-    <Box component="section" sx={{ mb: 4 }}>
+    <Box {...sectionProps(title)} sx={{ mb: 4 }}>
       <Typography component="h2" variant="subtitle2">{title}</Typography>
       {hint && <Typography variant="caption" color="text.secondary">{hint}</Typography>}
       <Box sx={{ mt: 1, p: 2.5, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>{children}</Box>
@@ -108,18 +113,16 @@ export function SettingsView({ version, onSaved, onError }: Props) {
     </Box>
   );
 
-  return (
-    <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', px: { xs: 2, md: 4 }, pb: 3 }}>
-      <Box component="fieldset" disabled={saving} sx={{ maxWidth: 880, minWidth: 0, mx: 'auto', p: 0, border: 0 }}>
-        <Box sx={{ position: 'sticky', top: 0, zIndex: 2, bgcolor: m3Tokens.surface, mb: 1 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: { xs: 76, md: 100 } }}>
-            <Typography component="h1" variant="h4" sx={{ flex: 1 }}>Settings</Typography>
-            {dirty && <Button onClick={() => { setDraft(saved); setError(''); }}>Discard</Button>}
-            <Button variant="contained" disabled={!dirty || saving} onClick={save}>Save</Button>
-          </Stack>
-          {error && <Typography role="alert" variant="body2" color="error" sx={{ pb: 1.5 }}>{error}</Typography>}
-        </Box>
+  const actions = (
+    <>
+      {dirty && <Button disabled={saving} onClick={() => { setDraft(saved); setError(''); }}>Discard</Button>}
+      <Button variant="contained" disabled={!dirty || saving} onClick={save}>Save</Button>
+    </>
+  );
 
+  return (
+    <SectionedPage title="Settings" sections={SECTIONS} actions={actions} error={error}>
+      <Box component="fieldset" disabled={saving} sx={{ minWidth: 0, m: 0, p: 0, border: 0 }}>
         <Section title="Appearance"><AppearanceSetting /></Section>
 
         <Section title="Models" hint="Add the model names exposed by your gateway, or click Query endpoint to pull their real context limits and vision support. Leave context empty to always use the limit the gateway reports.">
@@ -169,6 +172,6 @@ export function SettingsView({ version, onSaved, onError }: Props) {
 
         <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>
       </Box>
-    </Box>
+    </SectionedPage>
   );
 }

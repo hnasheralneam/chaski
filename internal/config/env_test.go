@@ -30,3 +30,35 @@ func TestSecretsAreTakenLiterally(t *testing.T) {
 		t.Fatalf("an empty file uses the defaults: %v", err)
 	}
 }
+
+func TestRedactAndFilePermissions(t *testing.T) {
+	cfg := &Config{
+		LiteLLM: LiteLLMConfig{APIKey: "k+ey/1234=56"},
+		ExtraSecrets: func() []string {
+			return []string{"p@ss word/99"}
+		},
+	}
+	in := "raw=k+ey/1234=56 esc=k%2Bey%2F1234%3D56 extra=p%40ss+word%2F99"
+	got := cfg.Redact(in)
+	if got != "raw=[redacted] esc=[redacted] extra=[redacted]" {
+		t.Fatalf("Redact = %q", got)
+	}
+
+	dir := t.TempDir()
+	openFile := filepath.Join(dir, "open.env")
+	if err := os.WriteFile(openFile, []byte("A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, warn := CheckFilePermissions(openFile); !warn {
+		t.Error("expected warning for 0644 file")
+	}
+	if err := os.Chmod(openFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, warn := CheckFilePermissions(openFile); warn {
+		t.Error("unexpected warning for 0600 file")
+	}
+	if _, warn := CheckFilePermissions(filepath.Join(dir, "missing.env")); warn {
+		t.Error("unexpected warning for missing file")
+	}
+}

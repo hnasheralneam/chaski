@@ -51,12 +51,13 @@ export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
       </Stack>
       <Box sx={{ px: 2.25, pt: 1.75 }}>
         <Typography variant="h6">{approval.reason || `Allow ${approval.tool}?`}</Typography>
-        <Typography variant="body2" color="text.secondary">Chaski wants to use {approval.tool}:</Typography>
-        <Box component="pre" tabIndex={0} aria-label="What will run" sx={{ my: 1.25, p: 1.75, maxHeight: 180, overflow: 'auto', borderRadius: 4, bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        <Typography variant="body2" color="text.secondary">Chaski wants to use {approval.tool}{approval.subject ? ':' : ', without any arguments.'}</Typography>
+        {approval.description && <Typography variant="body2" sx={{ mt: 1, mb: 1.25, overflowWrap: 'anywhere' }}>Its server says: {approval.description}</Typography>}
+        {approval.subject && <Box component="pre" tabIndex={0} aria-label="What will run" sx={{ my: 1.25, p: 1.75, maxHeight: 180, overflow: 'auto', borderRadius: 4, bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {approval.subject}
-        </Box>
+        </Box>}
       </Box>
-      <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ px: 1.5, pb: 1.5, '& .MuiButton-root': { flex: { xs: '1 1 auto', md: 'none' } } }}>
+      <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ px: 1.5, pt: approval.subject ? 0 : 1, pb: 1.5, '& .MuiButton-root': { flex: { xs: '1 1 auto', md: 'none' } } }}>
         <InputBase
           value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tell Chaski why, or what to do instead" inputProps={{ 'aria-label': 'Note with your answer' }}
           sx={{ flex: { xs: '1 1 100%', md: '1 1 200px' }, px: 1, fontSize: { xs: 16, md: 14 } }}

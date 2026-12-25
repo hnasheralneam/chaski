@@ -32,9 +32,11 @@ type Approval struct {
 	RootID    uuid.UUID `json:"root_id"`
 	CallID    string    `json:"tool_call_id"`
 	Tool      string    `json:"tool"`
-	Subject   string    `json:"subject"`
-	Reason    string    `json:"reason"`
-	CreatedAt time.Time `json:"created_at"`
+	// Description is what an MCP server says about the tool.
+	Description string    `json:"description,omitempty"`
+	Subject     string    `json:"subject"`
+	Reason      string    `json:"reason"`
+	CreatedAt   time.Time `json:"created_at"`
 
 	answer chan approvalAnswer
 }
@@ -51,14 +53,9 @@ func rootOf(sess *store.Session) uuid.UUID {
 	return sess.ID
 }
 
-// authorize applies the approval rules to a call and waits for a person when they say so. A nil error means go ahead.
-func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, tc store.WireToolCall) error {
-	i := slices.IndexFunc(sess.RequestHeader.Tools, func(t config.ToolSpec) bool { return t.Name == tc.Function.Name })
-	if i < 0 {
-		return nil // Execute explains unknown tools.
-	}
-	args := json.RawMessage(tc.Function.Arguments)
-	action, reason := a.mgr.cfg.CheckApproval(sess.RequestHeader.Tools[i], args)
+// authorize applies the approval rules to a resolved call and waits for a person when they say so. A nil error means go ahead.
+func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callID string, spec config.ToolSpec, args json.RawMessage) error {
+	action, reason := a.mgr.cfg.CheckApproval(spec, args)
 	switch action {
 	case config.ActionAllow:
 		return nil
@@ -71,22 +68,23 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, tc st
 	if err != nil {
 		return err
 	}
-	if root.Approval == store.ApprovalFull || a.mgr.isGranted(rootID, tc.Function.Name, reason) {
+	if root.Approval == store.ApprovalFull || a.mgr.isGranted(rootID, spec.Name, reason) {
 		return nil
 	}
 
+	description, subject := reviewText(spec, args)
 	req := &Approval{
-		ID: uuid.New(), SessionID: a.sessionID, RootID: rootID, CallID: tc.ID, Tool: tc.Function.Name,
-		Subject: a.mgr.cfg.Redact(store.Truncate(config.CallSubject(args), 4000)), Reason: reason, CreatedAt: time.Now(),
+		ID: uuid.New(), SessionID: a.sessionID, RootID: rootID, CallID: callID, Tool: spec.Name,
+		Description: a.mgr.cfg.Redact(description), Subject: a.mgr.cfg.Redact(store.Truncate(subject, 4000)), Reason: reason, CreatedAt: time.Now(),
 		answer: make(chan approvalAnswer, 1),
 	}
 	a.record(store.EventInput{Kind: store.KindApprovalRequest, Source: "system", Payload: map[string]any{
-		"approval_id": req.ID, "tool_call_id": tc.ID, "name": req.Tool, "reason": reason,
+		"approval_id": req.ID, "tool_call_id": callID, "name": req.Tool, "reason": reason,
 	}})
 	a.mgr.addApproval(req)
 	a.setStatus("waiting")
 	a.mgr.broadcastApproval(req, "waiting")
-	a.mgr.notify(Notice{SessionID: rootID, Title: root.Title, Body: "Needs your approval: " + store.Truncate(req.Subject, 160), Urgent: true})
+	a.mgr.notify(Notice{SessionID: rootID, Title: root.Title, Body: "Needs your approval: " + store.Truncate(cmp.Or(req.Subject, req.Tool), 160), Urgent: true})
 
 	answer := approvalAnswer{decision: "canceled", source: "system"}
 	select {
@@ -95,7 +93,7 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, tc st
 		a.mgr.takeApproval(req.ID)
 	}
 	a.record(store.EventInput{Kind: store.KindApprovalDecision, Source: answer.source, Payload: map[string]any{
-		"approval_id": req.ID, "tool_call_id": tc.ID, "decision": answer.decision, "note": answer.note,
+		"approval_id": req.ID, "tool_call_id": callID, "decision": answer.decision, "note": answer.note,
 	}})
 	if len(a.mgr.Approvals(a.sessionID)) == 0 {
 		a.setStatus("running")

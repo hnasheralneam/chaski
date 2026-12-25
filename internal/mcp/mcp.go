@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,6 +83,7 @@ func (m *Manager) Start() error {
 
 // connect replaces a server's connection and returns a channel closed once the attempt has ended.
 func (m *Manager) connect(name string, s Server) <-chan struct{} {
+	hideServerEnv(s)
 	ctx, cancel := context.WithCancel(m.ctx)
 	c := &conn{server: s, state: "connecting", cancel: cancel}
 	if s.Disabled {
@@ -141,7 +144,7 @@ func toolSpecs(server string, listed []*sdk.Tool) ([]config.ToolSpec, map[string
 	var specs []config.ToolSpec
 	remote := make(map[string]string)
 	for _, t := range listed {
-		name := "mcp__" + server + "__" + unsafeName.ReplaceAllString(t.Name, "_")
+		name := toolPrefix + server + "__" + unsafeName.ReplaceAllString(t.Name, "_")
 		name = name[:min(len(name), maxToolName)]
 		params, err := config.CanonicalJSON(t.InputSchema)
 		if _, dup := remote[name]; dup || err != nil {
@@ -157,17 +160,6 @@ func toolSpecs(server string, listed []*sdk.Tool) ([]config.ToolSpec, map[string
 	return specs, remote
 }
 
-// Tools lists the tools of every connected server.
-func (m *Manager) Tools() []config.ToolSpec {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []config.ToolSpec
-	for _, c := range m.conns {
-		out = append(out, c.specs...)
-	}
-	return out
-}
-
 func (m *Manager) find(tool string) (server string, c *conn, remote string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -179,8 +171,12 @@ func (m *Manager) find(tool string) (server string, c *conn, remote string) {
 	return "", nil, ""
 }
 
-// Call runs a tool on its server, reconnecting once if the server has gone away.
+// Call runs a resolved call on its server, reconnecting once if the server has gone away. Sessions from before
+// gateways call the server's tools directly.
 func (m *Manager) Call(ctx context.Context, tool string, args json.RawMessage) (tools.Output, error) {
+	if server, ok := gatewayServer(tool); ok {
+		return m.describe(server, args)
+	}
 	name, c, remote := m.find(tool)
 	if c == nil {
 		return tools.Output{}, fmt.Errorf("the MCP server for %s is not connected", tool)
@@ -238,15 +234,11 @@ func (m *Manager) List() []Status {
 	defer m.mu.Unlock()
 	out := []Status{}
 	for name, c := range m.conns {
-		st := Status{Name: name, Server: c.server, State: c.state, Tools: []string{}}
+		st := Status{Name: name, Server: c.server, State: c.state, Tools: c.toolNames()}
 		st.Server.Env, st.Server.Headers = masked(c.server.Env), masked(c.server.Headers)
 		if c.err != nil {
 			st.Error = c.err.Error()
 		}
-		for _, r := range c.remote {
-			st.Tools = append(st.Tools, r)
-		}
-		slices.Sort(st.Tools)
 		out = append(out, st)
 	}
 	slices.SortFunc(out, func(a, b Status) int { return strings.Compare(a.Name, b.Name) })
@@ -292,6 +284,68 @@ func (m *Manager) Remove(name string) error {
 	m.mu.Unlock()
 	old.close()
 	return nil
+}
+
+// Secrets returns the secret values configured for all MCP servers, for redaction.
+// Turning a server off does not make its secrets public, so disabled and failed servers count too.
+func (m *Manager) Secrets() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	add := func(s string) {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	expandAndCollect := func(raw string) string {
+		return os.Expand(raw, func(name string) string {
+			v := config.Getenv(name)
+			if config.IsSecretName(name) {
+				add(v)
+			}
+			return v
+		})
+	}
+	for _, c := range m.conns {
+		_ = expandAndCollect(c.server.URL)
+		for k, v := range c.server.Env {
+			expanded := expandAndCollect(v)
+			if config.IsSecretName(k) {
+				add(expanded)
+			}
+		}
+		for k, v := range c.server.Headers {
+			expanded := expandAndCollect(v)
+			if config.IsSecretName(k) || strings.Contains(strings.ToLower(k), "cookie") {
+				add(expanded)
+				if _, tok, ok := strings.Cut(strings.TrimSpace(expanded), " "); ok {
+					add(strings.TrimSpace(tok))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// hideServerEnv takes secret-like ${VAR} references used by an MCP server out of the shared process environment.
+func hideServerEnv(s Server) {
+	hide := func(raw string) {
+		_ = os.Expand(raw, func(name string) string {
+			if config.IsSecretName(name) {
+				if v := config.Getenv(name); v != "" && !filepath.IsAbs(v) {
+					config.HideEnv(name)
+				}
+			}
+			return ""
+		})
+	}
+	hide(s.URL)
+	for _, v := range s.Env {
+		hide(v)
+	}
+	for _, v := range s.Headers {
+		hide(v)
+	}
 }
 
 // Close ends every connection and local server.

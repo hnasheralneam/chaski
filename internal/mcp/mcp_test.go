@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"chaski/internal/blobs"
+	"chaski/internal/config"
 	"chaski/internal/store/storetest"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -62,7 +64,33 @@ func TestServerLifecycle(t *testing.T) {
 	if st.State != "ready" || st.Server.Env["TOKEN"] != Hidden || len(st.Tools) != 1 {
 		t.Fatalf("status = %+v", st)
 	}
-	spec := m.Tools()[0]
+	gateway := m.Tools()[0]
+	if len(m.Tools()) != 1 || gateway.Name != "mcp__demo" || !strings.Contains(gateway.Description, "say.it") || strings.Contains(string(gateway.Parameters), `"text"`) {
+		t.Fatalf("gateway = %+v", gateway)
+	}
+	for args, want := range map[string]string{`{}`: "say.it: Echo", `{"describe":["say.it"]}`: `"text"`, `{"describe":["nope"]}`: "no such tool"} {
+		spec, raw, err := m.Resolve(gateway, json.RawMessage(args))
+		if err != nil || !spec.ReadOnly || spec.Name != gateway.Name {
+			t.Fatalf("%s: %+v %v", args, spec, err)
+		}
+		if out, err := m.Call(context.Background(), spec.Name, raw); err != nil || !strings.Contains(out.Text, want) {
+			t.Fatalf("%s: %q %v", args, out.Text, err)
+		}
+	}
+	for _, args := range []string{`{"tool":"nope"}`, `{"tool":"say.it","arguments":[1]}`, `{"arguments":{"text":"hi"}}`, `{"tool":"say.it","describe":["say.it"]}`} {
+		if _, _, err := m.Resolve(gateway, json.RawMessage(args)); err == nil {
+			t.Errorf("%s must be refused", args)
+		}
+	}
+	for _, args := range []string{`{"tool":"say.it","arguments":{"text":"hi"}}`, `{"tool":"say.it","arguments":"{\"text\":\"hi\"}"}`} {
+		if _, raw, err := m.Resolve(gateway, json.RawMessage(args)); err != nil || string(raw) != `{"text":"hi"}` {
+			t.Fatalf("%s: %s %v", args, raw, err)
+		}
+	}
+	spec, _, err := m.Resolve(gateway, json.RawMessage(`{"tool":"say.it"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Name != "mcp__demo__say_it" || !spec.ReadOnly || !strings.Contains(string(spec.Parameters), `"text"`) {
 		t.Fatalf("spec = %+v", spec)
 	}
@@ -145,5 +173,41 @@ func TestWebServerGetsItsHeaders(t *testing.T) {
 	}
 	if out, err := m.Call(context.Background(), "mcp__web__ping", json.RawMessage("{}")); err != nil || out.Text != "pong" {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestSecretsAreHiddenAndCollected(t *testing.T) {
+	t.Setenv("MCP_ONLY_TOKEN", "env-secret-12345")
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	err := save(path, map[string]Server{
+		"off": {
+			URL:      "https://example.com/mcp",
+			Headers:  map[string]string{"Authorization": "Bearer ${MCP_ONLY_TOKEN}", "X-API-Key": "literal-key-67890"},
+			Env:      map[string]string{"DB_PASSWORD": "literal-pass-99999", "NODE_ENV": "production"},
+			Disabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(context.Background(), path, t.TempDir(), nil)
+	t.Cleanup(m.Close)
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := os.LookupEnv("MCP_ONLY_TOKEN"); ok {
+		t.Error("MCP_ONLY_TOKEN should have been removed from the shared process environment")
+	}
+	if got := config.Getenv("MCP_ONLY_TOKEN"); got != "env-secret-12345" {
+		t.Fatalf("config.Getenv(MCP_ONLY_TOKEN) = %q", got)
+	}
+	secrets := m.Secrets()
+	for _, want := range []string{"env-secret-12345", "Bearer env-secret-12345", "literal-key-67890", "literal-pass-99999"} {
+		if !slices.Contains(secrets, want) {
+			t.Errorf("Secrets() missing %q: %v", want, secrets)
+		}
+	}
+	if slices.Contains(secrets, "production") {
+		t.Errorf("Secrets() should not include non-secret env value: %v", secrets)
 	}
 }

@@ -60,7 +60,7 @@ export function telemetryParts(t?: Telemetry): string[] {
   ];
 }
 
-const SUMMARY_KEYS = ['command', 'description', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'title', 'action', 'job_id', 'session_id'];
+const SUMMARY_KEYS = ['command', 'description', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'title', 'action', 'job_id', 'session_id', 'tool'];
 
 export function parseArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object') return raw as Record<string, any>;
@@ -75,7 +75,7 @@ export function parseArgs(raw: unknown): Record<string, any> {
 export function summarizeArgs(args: Record<string, any>, workspace: string): string {
   if (Array.isArray(args.todos)) return `${args.todos.filter((t) => t?.status === 'completed').length} of ${args.todos.length} done`;
   const key = SUMMARY_KEYS.find((k) => typeof args[k] === 'string' && args[k]);
-  if (!key) return '';
+  if (!key) return Array.isArray(args.describe) ? `describe ${args.describe.join(', ')}` : '';
   const text = String(args[key]).split('\n')[0];
   return workspace ? text.split(`${workspace}/`).join('') : text;
 }

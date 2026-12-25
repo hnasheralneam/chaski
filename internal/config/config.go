@@ -32,8 +32,8 @@ type Config struct {
 	ExtraTools func() []ToolSpec `yaml:"-"`
 	// PluginApprovals supplies the enabled plugins' approval rules that apply to a tool.
 	PluginApprovals func(ToolSpec) []ApprovalRule `yaml:"-"`
-	// PluginSecrets supplies secret values declared by plugins for redaction from tool output.
-	PluginSecrets func() []string `yaml:"-"`
+	// ExtraSecrets supplies additional secret values (plugins, MCP servers) for redaction from tool output.
+	ExtraSecrets func() []string `yaml:"-"`
 	// PluginContext returns an optional context line listing enabled plugin skills.
 	PluginContext func() string `yaml:"-"`
 
@@ -125,15 +125,29 @@ type UIConfig struct {
 
 var secretEnv = []string{"DATABASE_URL", "LITELLM_API_KEY", "AUTH_TOKEN", "DISCORD_BOT_TOKEN", "FIRECRAWL_API_KEY"}
 
+// ResolveHome returns the absolute CHASKI_HOME: the given folder, else the environment's, else ./data.
+func ResolveHome(home string) (string, error) {
+	return filepath.Abs(cmp.Or(home, os.Getenv("CHASKI_HOME"), "./data"))
+}
+
+// Missing names the settings without which Chaski cannot do anything.
+func (c *Config) Missing() []string {
+	var out []string
+	if c.Database.DSN == "" {
+		out = append(out, "the database address (DATABASE_URL)")
+	}
+	if c.LiteLLM.BaseURL == "" {
+		out = append(out, "the model gateway's address (LITELLM_BASE_URL)")
+	}
+	if _, m, err := c.ResolveModel(""); err != nil || m.Model == "" {
+		out = append(out, "a default model (LITELLM_MODEL)")
+	}
+	return out
+}
+
 // LoadFromHome resolves config, .env, tools, and workspace relative to a single CHASKI_HOME directory.
 func LoadFromHome(home string) (*Config, error) {
-	if home == "" {
-		home = os.Getenv("CHASKI_HOME")
-	}
-	if home == "" {
-		home = "./data"
-	}
-	absHome, err := filepath.Abs(home)
+	absHome, err := ResolveHome(home)
 	if err != nil {
 		return nil, err
 	}

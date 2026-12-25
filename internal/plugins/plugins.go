@@ -45,7 +45,6 @@ type loaded struct {
 var (
 	idPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 	toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	secretNamePat   = regexp.MustCompile(`(?i)(secret|token|pass|key|auth|credential|dsn)`)
 )
 
 // ErrNotFound is returned for a plugin, page, or action that does not exist or is turned off.
@@ -250,7 +249,7 @@ func (m *Manager) Secrets() []string {
 	var out []string
 	for _, p := range m.plugins {
 		for k, v := range p.env {
-			if secretNamePat.MatchString(k) {
+			if config.IsSecretName(k) {
 				out = append(out, v)
 			}
 		}

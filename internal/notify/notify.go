@@ -1,4 +1,4 @@
-// Package notify sends browser push notifications.
+// Package notify tells the user about sessions: in the app's list of notices and by browser push.
 package notify
 
 import (
@@ -55,11 +55,17 @@ type payload struct {
 	Urgent bool   `json:"urgent"`
 }
 
-// Send delivers a notice to every subscribed browser in the background. One without a session is a test. The payload is encrypted for the browser.
+// Send saves a notice for the app and delivers it to every subscribed browser, in the background. One without a session
+// is a test, which is not saved. The payload is encrypted for the browser.
 func (s *Service) Send(n agent.Notice) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		if n.SessionID != uuid.Nil {
+			if err := s.store.AddNotice(ctx, n.SessionID, store.Truncate(n.Body, 1000), n.Urgent); err != nil {
+				log.Printf("notify: %v", err)
+			}
+		}
 		subs, err := s.store.PushSubscriptions(ctx)
 		if err != nil {
 			log.Printf("notify: %v", err)

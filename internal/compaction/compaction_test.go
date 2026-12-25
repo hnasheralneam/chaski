@@ -41,7 +41,7 @@ func TestCompactionPruneFoldBalancedAndSearchable(t *testing.T) {
 		},
 	}
 
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatal(err)
 	}

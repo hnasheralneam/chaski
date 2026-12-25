@@ -31,7 +31,7 @@ func TestAPIAuthAndSessionLifecycle(t *testing.T) {
 	}
 	cfg := &config.Config{
 		Server:    config.ServerConfig{AuthToken: "secret123"},
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM: config.LiteLLMConfig{
 			DefaultAlias: "main",
 			Models:       map[string]config.ModelConfig{"main": {Model: "mock", ContextWindow: 32000}},
@@ -87,7 +87,7 @@ func TestSessionArchiveAndDelete(t *testing.T) {
 	}
 	cfg := &config.Config{
 		Server:    config.ServerConfig{AuthToken: "secret123"},
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM: config.LiteLLMConfig{
 			DefaultAlias: "main",
 			Models:       map[string]config.ModelConfig{"main": {Model: "mock", ContextWindow: 32000}},

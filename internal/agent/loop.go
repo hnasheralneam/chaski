@@ -199,6 +199,10 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		if !a.runToolCalls(ctx, sess, resp.ToolCalls) {
 			return stopped("")
 		}
+		if a.repeats.looping() {
+			a.appendProblem("paused", loopProblem, nil)
+			return TurnResult{Status: TurnPaused, Answer: answer, Problem: loopProblem, Looped: true}
+		}
 	}
 	problem := fmt.Sprintf("Paused after %d steps without a final answer.", limit)
 	a.appendPaused(problem)

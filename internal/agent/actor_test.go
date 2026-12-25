@@ -47,7 +47,7 @@ func TestSessionActorMultiToolAndInterrupt(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &config.Config{
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM: config.LiteLLMConfig{
 			BaseURL:      srv.URL,
 			DefaultAlias: "main",
@@ -57,7 +57,7 @@ func TestSessionActorMultiToolAndInterrupt(t *testing.T) {
 			},
 		},
 	}
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatal(err)
 	}

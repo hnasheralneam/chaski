@@ -73,7 +73,7 @@ echo '{"type":"agent_settled"}'
 	}
 
 	cfg := &config.Config{
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../../data"},
+		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
 		LiteLLM: config.LiteLLMConfig{
 			BaseURL:      srv.URL,
 			DefaultAlias: "main",
@@ -85,7 +85,7 @@ echo '{"type":"agent_settled"}'
 		},
 		Pi: config.PiConfig{Binary: mockPi, Provider: "litellm", ModelAlias: "code"},
 	}
-	header, err := config.LoadSnapshot("../../data")
+	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {
 		t.Fatal(err)
 	}

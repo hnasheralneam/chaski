@@ -68,6 +68,8 @@ type Registry struct {
 	builtins map[string]Handler
 	// MCP runs tools whose handler is "mcp".
 	MCP func(ctx context.Context, name string, args json.RawMessage) (Output, error)
+	// ResolveMCP turns a call to an MCP server's gateway into the call it stands for.
+	ResolveMCP func(spec config.ToolSpec, args json.RawMessage) (config.ToolSpec, json.RawMessage, error)
 	// PluginEnv returns the KEY=VALUE entries for a plugin's tool calls, or an error when the plugin is off.
 	PluginEnv func(pluginID string) ([]string, error)
 }
@@ -115,14 +117,20 @@ func (r *Registry) Close() {
 	r.closeBrowsers()
 }
 
-// Execute dispatches a tool call against the session's frozen tool specs and applies the output cap.
-func (r *Registry) Execute(ctx context.Context, ec ExecContext, specs []config.ToolSpec, name string, args json.RawMessage) (Result, error) {
+// Resolve returns the tool a call really runs and its arguments. Approve and execute that, not what the model named.
+func (r *Registry) Resolve(specs []config.ToolSpec, name string, args json.RawMessage) (config.ToolSpec, json.RawMessage, error) {
 	i := slices.IndexFunc(specs, func(s config.ToolSpec) bool { return s.Name == name })
 	if i < 0 {
-		return Result{}, fmt.Errorf("tool %q is not enabled in this session", name)
+		return config.ToolSpec{}, nil, fmt.Errorf("tool %q is not enabled in this session", name)
 	}
-	spec := specs[i]
+	if specs[i].Handler == "mcp" && r.ResolveMCP != nil {
+		return r.ResolveMCP(specs[i], args)
+	}
+	return specs[i], args, nil
+}
 
+// Execute dispatches a resolved tool call and applies the output cap.
+func (r *Registry) Execute(ctx context.Context, ec ExecContext, spec config.ToolSpec, args json.RawMessage) (Result, error) {
 	var out Output
 	var err error
 	var env []string
@@ -133,9 +141,9 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, specs []config.T
 	}
 	switch spec.Handler {
 	case "builtin":
-		h, ok := r.builtins[name]
+		h, ok := r.builtins[spec.Name]
 		if !ok {
-			return Result{}, fmt.Errorf("unknown builtin tool %q", name)
+			return Result{}, fmt.Errorf("unknown builtin tool %q", spec.Name)
 		}
 		out, err = h(ctx, ec, args)
 	case "exec":
@@ -146,7 +154,7 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, specs []config.T
 		if r.MCP == nil {
 			return Result{}, fmt.Errorf("MCP servers are not running")
 		}
-		out, err = r.MCP(ctx, name, args)
+		out, err = r.MCP(ctx, spec.Name, args)
 	default:
 		return Result{}, fmt.Errorf("unsupported tool handler %q", spec.Handler)
 	}
