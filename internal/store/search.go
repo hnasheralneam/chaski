@@ -37,8 +37,11 @@ const searchSelect = `
 	WHERE %s
 	  AND NOT (e.kind IN ('tool/call', 'tool/result') AND e.payload->>'name' IN ('session_search', 'session_read'))`
 
-// Conversation text outranks tool traffic, which repeats terms without saying much.
-const searchRank = `ts_rank_cd(e.search_tsv, q) * (CASE WHEN e.kind IN ('user/message', 'assistant/message') THEN 4 ELSE 1 END)`
+// Conversation text outranks tool traffic, which repeats terms without saying much. Of similar matches the newer one
+// wins, since facts change; an old match keeps a fifth of its rank, so what was only said once is still found. The root
+// keeps a text that merely repeats the terms from winning over a newer one.
+const searchRank = `sqrt(ts_rank(e.search_tsv, q, 1)) * (CASE WHEN e.kind IN ('user/message', 'assistant/message') THEN 2 ELSE 1 END)
+	* (0.2 + 0.8 / (1 + extract(epoch FROM now() - e.created_at) / 86400 / 14))::float8`
 
 const searchHeadline = `ts_headline('english', e.search_text, q, 'MaxFragments=2, MaxWords=24, MinWords=8')`
 
