@@ -26,36 +26,34 @@ Chaski runs commands with the rights of its own user, and with `/goal` and sched
 
 ## Install
 
-### In a VM
-
-You need PostgreSQL, Git, Bash, [ripgrep](https://github.com/BurntSushi/ripgrep), and Node.js 22 or newer. With Docker in the VM, `docker compose up -d` in this repository starts a matching PostgreSQL.
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
-chaski --home ./data
 ```
 
-The first start creates `data/` with a prompt, tools, `config.yaml`, and `.env`, and says so if the database address is missing. Fill in `data/.env` and start Chaski again:
+It asks where Chaski should run and whether other machines may open it, then prints an address and a sign-in token. Open the address: the first page helps you connect a service such as OpenAI, Anthropic, or OpenRouter, or a server of your own, and tests the model you choose.
 
-- `DATABASE_URL`: PostgreSQL address. The default matches `docker-compose.yml`.
-- `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY`: Optional; any OpenAI-compatible gateway, and a model on it. Without them, add a service such as OpenAI, Anthropic, or OpenRouter and its models on the Settings page. The first model you save becomes the default.
-- `AUTH_TOKEN`: Optional; protects the web UI and API. Set it before you listen on more than this machine, as with `CHASKI_LISTEN_ADDR=0.0.0.0:8085`.
+- **In a container** (the default): needs Docker with Compose. PostgreSQL, Pi, and a browser come with it. Chaski starts by itself again after a restart. Settings are in `~/chaski/.env`; run `docker compose up -d` in that folder after a change.
+- **Directly on this machine**: for use inside a VM, since the agent then runs commands with your rights. You need Git, Bash, [ripgrep](https://github.com/BurntSushi/ripgrep), and Node.js 22 or newer; the script lists what is missing. PostgreSQL runs in Docker, or give the address of your own. Settings are in `~/chaski/data/.env`, and `chaski --home ~/chaski/data` starts Chaski.
+
+Without a terminal, as in a setup script, give the answers ahead:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | CHASKI_MODE=container CHASKI_PORT=8090 sh
+```
+
+`CHASKI_MODE` is `container` or `direct`, `CHASKI_LAN=yes` lets other machines connect, `CHASKI_DATABASE_URL` is your own PostgreSQL, `CHASKI_START=yes` starts a direct installation, `CHASKI_DIR` is the folder (default: `~/chaski`), `CHASKI_INSTALL_DIR` is where a direct installation puts the program (default: `/usr/local/bin`), and `CHASKI_VERSION` is a release (default: `latest`).
+
+### Settings in `.env`
+
+- `AUTH_TOKEN`: Protects the web UI and API. The script makes one up. If you set Chaski up another way, set it before you listen on more than this machine, as with `CHASKI_LISTEN_ADDR=0.0.0.0:8085`.
+- `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY`: Optional; an OpenAI-compatible gateway and a model on it, instead of choosing one in the browser.
+- `DATABASE_URL`: PostgreSQL address; in a container it is already set. The default in a new data folder matches `docker-compose.yml` in this repository.
 - `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID`: Optional; the Discord thread bridge.
 - `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY`: Optional; the `web_search` and `web_read` tools.
 
-Then open **http://localhost:8085**. `install.sh` takes `CHASKI_VERSION` (default: `latest`) and `CHASKI_INSTALL_DIR` (default: `/usr/local/bin`).
+The container reads the last two groups from `.env` in its data volume, which you can edit with `docker compose exec chaski vi /data/.env`; then run `docker compose restart chaski`.
 
-[Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) is Chaski's built-in coding agent, and Chaski does not start without it. `install.sh` and the container image include it. The `browser` tool is optional outside the container: `npm install -g agent-browser && agent-browser install`.
-
-### In a container
-
-From this repository:
-
-```bash
-docker compose --profile app up -d
-```
-
-Then open **http://localhost:8085** and add a model on the Settings page, or set `LITELLM_BASE_URL`, `LITELLM_MODEL`, and `LITELLM_API_KEY` in an `.env` file next to `docker-compose.yml` first.
+[Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) is Chaski's built-in coding agent, and Chaski does not start without it. The script and the container image include it. The `browser` tool is optional outside the container: `npm install -g agent-browser && agent-browser install`.
 
 ### From source
 
@@ -64,10 +62,15 @@ Requires Go 1.27+ and Node.js:
 ```bash
 cd web && npm ci && npm run build && cd ..
 go build -o chaski ./cmd/chaski
+docker compose up -d   # PostgreSQL
 ./chaski
 ```
 
+`docker compose --profile app up -d` in this repository runs Chaski itself in a container too. `python3 test/install_test.py <image>` tests `install.sh`.
+
 ### Upgrades
+
+Run the install command again. It finds the installation in `~/chaski` (or `CHASKI_DIR`, or `data/` in the current folder), and keeps `.env` and all data.
 
 A new version updates the prompt and tool files you have not changed and adds new ones. Files you edited or deleted stay that way.
 
