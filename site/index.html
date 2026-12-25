@@ -164,15 +164,12 @@
     <div class="in">
       <div class="head">
         <h2>Bring it home.</h2>
-        <p>You’ll need Docker, and a LiteLLM or other OpenAI-compatible gateway for your models. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? <a href="https://github.com/hnasheralneam/chaski#install">The README has the steps.</a></p>
+        <p>You’ll need Docker, and an API key for a model service or a model server of your own. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? The same script does that too, and <a href="https://github.com/hnasheralneam/chaski#install">the README has the details.</a></p>
       </div>
       <ol class="steps">
-        <li><h3>Get the source</h3><pre><code>git clone https://github.com/hnasheralneam/chaski
-cd chaski</code></pre></li>
-        <li><h3>Point it at your models</h3><pre><code>LITELLM_BASE_URL=https://your-gateway
-LITELLM_MODEL=your-model
-LITELLM_API_KEY=your-key</code></pre><p>Save this as <code>.env</code> in the same folder.</p></li>
-        <li><h3>Start it</h3><pre><code>docker compose --profile app up -d</code></pre><p>The database, a browser and the pi coding agent come with it. Open <code>localhost:8085</code> and hand it something.</p></li>
+        <li><h3>Run the installer</h3><pre><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh</code></pre><p>It asks a few questions and starts Chaski. The database, a browser and the pi coding agent come with it.</p></li>
+        <li><h3>Open it</h3><p>The script prints an address and a sign-in token. That page works on your laptop, and on your phone if you let other machines connect.</p></li>
+        <li><h3>Choose a model</h3><p>Connect OpenAI, Anthropic, OpenRouter, or your own server such as Ollama. Chaski tests the model, then you hand it something.</p></li>
       </ol>
       <footer>
         <div>
