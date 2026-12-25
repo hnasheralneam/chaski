@@ -33,7 +33,8 @@ type FileChange struct {
 }
 
 // commitChange writes a file and describes the change. The old content is saved first, so a change can always be undone.
-func (r *Registry) commitChange(ctx context.Context, ec ExecContext, full string, before, after []byte, existed bool, perm fs.FileMode) (*FileChange, error) {
+// seen is false if the agent does not know the rest of the content, and has to read it before replacing it all.
+func (r *Registry) commitChange(ctx context.Context, ec ExecContext, full string, before, after []byte, existed bool, perm fs.FileMode, seen bool) (*FileChange, error) {
 	change := &FileChange{Path: full, After: blobs.Hash(after)}
 	if existed {
 		sha, err := r.blobs.Put(ctx, before, "application/octet-stream")
@@ -45,7 +46,7 @@ func (r *Registry) commitChange(ctx context.Context, ec ExecContext, full string
 	if err := os.WriteFile(full, after, perm); err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(full); err == nil {
+	if info, err := os.Stat(full); err == nil && seen {
 		ec.Observer.Record(full, info.ModTime(), change.After)
 	}
 	change.describe(before, after)
@@ -89,6 +90,7 @@ var ErrChangedSince = errors.New("the file has changed since this edit, so it wa
 
 // Undo restores the content a change replaced, or removes a file the change created.
 func (r *Registry) Undo(c FileChange) error {
+	defer r.files.lock(c.Path)()
 	current, err := os.ReadFile(c.Path)
 	if err != nil {
 		return err
@@ -110,11 +112,14 @@ func (r *Registry) Undo(c FileChange) error {
 	return os.WriteFile(c.Path, before, info.Mode().Perm())
 }
 
+// undone starts the observation of a file whose change the user took back.
+const undone = "undone:"
+
 // Forget marks a file as changed by someone else, so the agent must read it again before writing to it.
 func (f *FileObserver) Forget(path string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if o, ok := f.obs[path]; ok {
-		f.obs[path] = FileObservation{ModTime: time.Time{}, SHA256: "undone:" + o.SHA256}
+		f.obs[path] = FileObservation{ModTime: time.Time{}, SHA256: undone + o.SHA256}
 	}
 }

@@ -19,7 +19,7 @@ func TestWikiCRUDAndGitHistory(t *testing.T) {
 	if err := m.Write("infra", "# Infra\nPostgres runs on 5432.\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Edit("infra", "5432", "5433"); err != nil {
+	if err := m.Update("infra", func(text string, _ bool) (string, error) { return strings.Replace(text, "5432", "5433", 1), nil }); err != nil {
 		t.Fatal(err)
 	}
 	body, err := m.Read("infra")

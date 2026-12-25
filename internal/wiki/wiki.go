@@ -1,7 +1,9 @@
 package wiki
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,31 +54,23 @@ func (m *Manager) List() ([]string, error) {
 }
 
 func (m *Manager) Read(slug string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	p, err := m.pagePath(slug)
 	if err != nil {
 		return "", err
 	}
 	data, err := os.ReadFile(p)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
+	return string(data), err
 }
 
 func (m *Manager) Write(slug, content string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, err := m.pagePath(slug)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		return err
-	}
-	return m.commit("wiki: update " + slug)
+	return m.Update(slug, func(string, bool) (string, error) { return content, nil })
 }
 
-func (m *Manager) Edit(slug, oldStr, newStr string) error {
+// Update replaces a page with what change returns for its present content. Nobody else can write in between. An error
+// from change leaves the page as it is.
+func (m *Manager) Update(slug string, change func(current string, exists bool) (string, error)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, err := m.pagePath(slug)
@@ -84,22 +78,17 @@ func (m *Manager) Edit(slug, oldStr, newStr string) error {
 		return err
 	}
 	raw, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	updated, err := change(string(raw), err == nil)
 	if err != nil {
 		return err
 	}
-	body := string(raw)
-	count := strings.Count(body, oldStr)
-	if count == 0 {
-		return fmt.Errorf("old_string not found in wiki page %q", slug)
-	}
-	if count > 1 {
-		return fmt.Errorf("old_string matched %d times in wiki page %q; provide more context", count, slug)
-	}
-	updated := strings.Replace(body, oldStr, newStr, 1)
 	if err := os.WriteFile(p, []byte(updated), 0o644); err != nil {
 		return err
 	}
-	return m.commit("wiki: edit " + slug)
+	return m.commit("wiki: update " + slug)
 }
 
 func (m *Manager) Delete(slug string) error {

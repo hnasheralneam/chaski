@@ -115,7 +115,9 @@ func (r *Registry) registerFileTools() {
 
 func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
+	unlock := r.files.lock(full)
 	data, info, err := readRegular(full)
+	unlock()
 	if err != nil {
 		return Output{}, explainMissingFile(full, err)
 	}
@@ -150,6 +152,7 @@ func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Out
 
 func (r *Registry) runWrite(ctx context.Context, ec ExecContext, a writeArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
+	defer r.files.lock(full)()
 	before, _, err := readRegular(full)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -167,20 +170,26 @@ func (r *Registry) runWrite(ctx context.Context, ec ExecContext, a writeArgs) (O
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return Output{}, err
 	}
-	change, err := r.commitChange(ctx, ec, full, before, []byte(a.Content), exists, 0o644)
+	change, err := r.commitChange(ctx, ec, full, before, []byte(a.Content), exists, 0o644, true)
 	if err != nil {
 		return Output{}, err
 	}
 	return Output{Text: fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path), Change: change}, nil
 }
 
+// runEdit replaces text in a file. When someone else changed the file since the agent last saw it, the edit still
+// applies if its text is there exactly once: it then says what it means to replace. Asking for another read instead
+// would keep agents that share a file from ever getting their turn.
 func (r *Registry) runEdit(ctx context.Context, ec ExecContext, a editArgs) (Output, error) {
 	full := resolvePath(ec.Workspace, a.Path)
+	defer r.files.lock(full)()
 	data, info, err := readRegular(full)
 	if err != nil {
 		return Output{}, explainMissingFile(full, err)
 	}
-	if prev, ok := ec.Observer.Get(full); ok && prev.SHA256 != blobs.Hash(data) && !prev.ModTime.Equal(info.ModTime()) {
+	prev, seen := ec.Observer.Get(full)
+	stale := seen && prev.SHA256 != blobs.Hash(data)
+	if stale && (a.ReplaceAll || strings.HasPrefix(prev.SHA256, undone)) {
 		return Output{}, fmt.Errorf("FS_STALE_VERSION: %s changed since last read; re-read before editing", a.Path)
 	}
 	if a.OldString == "" {
@@ -190,17 +199,23 @@ func (r *Registry) runEdit(ctx context.Context, ec ExecContext, a editArgs) (Out
 	body := string(data)
 	count := strings.Count(body, a.OldString)
 	switch {
+	case count == 0 && stale:
+		return Output{}, fmt.Errorf("FS_STALE_VERSION: old_string not found in %s, which changed since you last read it; re-read it", a.Path)
 	case count == 0:
 		return Output{}, fmt.Errorf("old_string not found in %s; read the file and copy the text exactly", a.Path)
 	case count > 1 && !a.ReplaceAll:
 		return Output{}, fmt.Errorf("old_string matched %d times in %s; set replace_all or provide more context", count, a.Path)
 	}
 	updated := strings.ReplaceAll(body, a.OldString, a.NewString)
-	change, err := r.commitChange(ctx, ec, full, data, []byte(updated), true, info.Mode().Perm())
+	change, err := r.commitChange(ctx, ec, full, data, []byte(updated), true, info.Mode().Perm(), !stale)
 	if err != nil {
 		return Output{}, err
 	}
-	return Output{Text: fmt.Sprintf("replaced %d occurrence(s) in %s", count, a.Path), Change: change}, nil
+	text := fmt.Sprintf("replaced %d occurrence(s) in %s", count, a.Path)
+	if stale {
+		text += "\n[Someone else changed other parts of this file since you last read it. Their changes are kept; read the file again if they matter to you.]"
+	}
+	return Output{Text: text, Change: change}, nil
 }
 
 // explainMissingFile names the nearest folder that exists and what is in it, so the model does not guess again.

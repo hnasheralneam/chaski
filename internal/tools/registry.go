@@ -57,6 +57,7 @@ type Result struct {
 }
 
 type Registry struct {
+	files  pathLocks
 	cfg    *config.Config
 	store  *store.Store
 	wiki   *wiki.Manager
