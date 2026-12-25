@@ -228,6 +228,21 @@ export interface McpStatus {
   state: 'connecting' | 'ready' | 'failed' | 'disabled';
   error?: string;
   tools: string[];
+  /** Shared by the organization: it can be reconnected, but not changed. */
+  managed?: boolean;
+}
+
+/** A set of wiki pages shared with other people. Its pages are named space/page. */
+export interface SharedSpace {
+  slug: string;
+  name: string;
+  pages: string[];
+}
+
+export interface SharedPageInfo {
+  version: number;
+  updated_by: string;
+  updated_at: string;
 }
 
 export interface PluginSummary {

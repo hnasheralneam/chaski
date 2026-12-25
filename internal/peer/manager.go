@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +139,30 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 	m.startConn(srv, "")
 	m.emit("peer_status", map[string]any{"server_id": srv.ID})
 	return srv, nil
+}
+
+// JoinManaged joins the organization's chat server, once: a user who leaves it is not brought back.
+func (m *Manager) JoinManaged(ctx context.Context, address, displayName string, invite func(context.Context) (string, error)) error {
+	normalized, _, err := ParseInviteURI(address)
+	if err != nil {
+		return err
+	}
+	_, err = store.InitState(ctx, m.store, "managed_chat:"+normalized, func() (bool, error) {
+		servers, err := m.store.ListPeerServers(ctx)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(servers, func(s store.PeerServer) bool { return s.URL == normalized }) {
+			return true, nil
+		}
+		link, err := invite(ctx)
+		if err != nil {
+			return false, err
+		}
+		_, err = m.JoinServer(ctx, link, displayName)
+		return err == nil, err
+	})
+	return err
 }
 
 func (m *Manager) UpdateServer(ctx context.Context, id uuid.UUID, patch store.PeerServerPatch) (store.PeerServer, error) {

@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginSummary, PluginUI, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
 
 export interface NewSession {
   model_alias?: string;
@@ -123,10 +123,11 @@ export const api = {
   compactSession: (id: string) => req(`/api/sessions/${id}/compact`, { method: 'POST' }),
   reloadTools: (id: string) => req<RequestHeader>(`/api/sessions/${id}/reload-tools`, { method: 'POST' }),
   search: (q: string) => req<{ hits: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`),
-  wikiList: () => req<{ pages: string[] }>('/api/wiki'),
-  wikiRead: (slug: string) => req<{ slug: string; content: string }>(`/api/wiki/${encodeURIComponent(slug)}`),
-  wikiWrite: (slug: string, content: string) =>
-    req(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'PUT', body: JSON.stringify({ content }) }),
+  wikiList: () => req<{ pages: string[]; shared?: SharedSpace[]; shared_error?: string }>('/api/wiki'),
+  wikiRead: (slug: string) => req<{ slug: string; content: string } & Partial<SharedPageInfo>>(`/api/wiki/${encodeURIComponent(slug)}`),
+  /** version is that of the shared page the edit started from, or 0 for a new one. Personal pages have none. */
+  wikiWrite: (slug: string, content: string, version = 0) =>
+    req<Partial<SharedPageInfo>>(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'PUT', body: JSON.stringify({ content, version }) }),
   wikiDelete: (slug: string) => req(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   wikiHistory: (slug: string) => req<{ commits: { hash: string; date: string; message: string }[] }>(`/api/wiki/${encodeURIComponent(slug)}/history`),
   wikiDiff: (hash: string) => req<{ diff: string }>(`/api/wiki-diff/${encodeURIComponent(hash)}`),

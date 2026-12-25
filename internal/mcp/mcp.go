@@ -26,22 +26,25 @@ import (
 const (
 	connectTimeout = 45 * time.Second
 	callTimeout    = 5 * time.Minute
+	managedRetry   = 5 * time.Minute
 	maxToolName    = 64 // the limit of OpenAI-compatible APIs
 )
 
 // Status describes one server to people.
 type Status struct {
-	Name   string   `json:"name"`
-	Server Server   `json:"server"`
-	State  string   `json:"state"` // connecting, ready, failed, or disabled
-	Error  string   `json:"error,omitempty"`
-	Tools  []string `json:"tools"`
+	Name    string   `json:"name"`
+	Server  Server   `json:"server"`
+	State   string   `json:"state"` // connecting, ready, failed, or disabled
+	Error   string   `json:"error,omitempty"`
+	Tools   []string `json:"tools"`
+	Managed bool     `json:"managed,omitempty"` // shared by the organization; it can only be reconnected
 }
 
 type conn struct {
 	server  Server
 	state   string
 	err     error
+	started time.Time
 	session *sdk.ClientSession
 	cancel  context.CancelFunc
 	specs   []config.ToolSpec
@@ -85,7 +88,7 @@ func (m *Manager) Start() error {
 func (m *Manager) connect(name string, s Server) <-chan struct{} {
 	hideServerEnv(s)
 	ctx, cancel := context.WithCancel(m.ctx)
-	c := &conn{server: s, state: "connecting", cancel: cancel}
+	c := &conn{server: s, state: "connecting", cancel: cancel, started: time.Now()}
 	if s.Disabled {
 		c.state = "disabled"
 	}
@@ -234,7 +237,7 @@ func (m *Manager) List() []Status {
 	defer m.mu.Unlock()
 	out := []Status{}
 	for name, c := range m.conns {
-		st := Status{Name: name, Server: c.server, State: c.state, Tools: c.toolNames()}
+		st := Status{Name: name, Server: c.server, State: c.state, Tools: c.toolNames(), Managed: c.server.managed}
 		st.Server.Env, st.Server.Headers = masked(c.server.Env), masked(c.server.Headers)
 		if c.err != nil {
 			st.Error = c.err.Error()
@@ -245,8 +248,50 @@ func (m *Manager) List() []Status {
 	return out
 }
 
-// Save adds or replaces a server, writes mcp.json, and connects to it.
+// SetManaged replaces the servers shared by the organization. New ones are connected, and failed ones tried again
+// after a while. A server of the user's own with the same name wins.
+func (m *Manager) SetManaged(servers map[string]Server) {
+	m.mu.Lock()
+	var gone []*conn
+	for name, c := range m.conns {
+		if _, keep := servers[name]; c.server.managed && !keep {
+			gone = append(gone, c)
+			delete(m.conns, name)
+		}
+	}
+	var connect []string
+	for name := range servers {
+		c := m.conns[name]
+		if c == nil || c.server.managed && c.state == "failed" && time.Since(c.started) > managedRetry {
+			connect = append(connect, name)
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range gone {
+		c.close()
+	}
+	for _, name := range connect {
+		s := servers[name]
+		s.managed = true
+		m.connect(name, s)
+	}
+}
+
+func (m *Manager) managedServer(name string) (Server, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.conns[name]; c != nil && c.server.managed {
+		return c.server, true
+	}
+	return Server{}, false
+}
+
+// Save adds or replaces a server, writes mcp.json, and connects to it. A managed server is only connected again.
 func (m *Manager) Save(name string, s Server) error {
+	if managed, ok := m.managedServer(name); ok {
+		<-m.connect(name, managed)
+		return nil
+	}
 	if err := s.validate(name); err != nil {
 		return err
 	}
@@ -275,6 +320,9 @@ func (m *Manager) change(edit func(map[string]Server)) error {
 }
 
 func (m *Manager) Remove(name string) error {
+	if _, ok := m.managedServer(name); ok {
+		return errors.New("your organization shares this server; only an admin can remove it")
+	}
 	if err := m.change(func(servers map[string]Server) { delete(servers, name) }); err != nil {
 		return err
 	}

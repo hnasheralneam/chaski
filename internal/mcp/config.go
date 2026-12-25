@@ -21,6 +21,8 @@ type Server struct {
 	URL      string            `json:"url,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
 	Disabled bool              `json:"disabled,omitempty"`
+
+	managed bool // shared by the organization, so not in mcp.json
 }
 
 type file struct {

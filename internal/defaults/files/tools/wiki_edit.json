@@ -4,7 +4,7 @@
   "parameters": {
     "type": "object",
     "properties": {
-      "slug": { "type": "string", "description": "Wiki page slug without .md extension" },
+      "slug": { "type": "string", "description": "Wiki page slug without .md extension, or space/page for a shared page" },
       "old_string": { "type": "string", "description": "Exact text to replace" },
       "new_string": { "type": "string", "description": "Replacement text" }
     },

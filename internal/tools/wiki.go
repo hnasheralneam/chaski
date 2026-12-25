@@ -9,9 +9,19 @@ import (
 	"time"
 
 	"chaski/internal/blobs"
+	"chaski/internal/store"
+	"chaski/internal/team"
+
+	"github.com/google/uuid"
 )
 
 const maxShownPage = 8 << 10
+
+// seenPage is a shared page as one session knows it.
+type seenPage struct {
+	session uuid.UUID
+	ref     string
+}
 
 func (r *Registry) registerWikiTools() {
 	type page struct {
@@ -20,21 +30,39 @@ func (r *Registry) registerWikiTools() {
 		OldString string `json:"old_string"`
 		NewString string `json:"new_string"`
 	}
-	r.Register("wiki_list", Typed(func(context.Context, ExecContext, struct{}) (Output, error) {
-		pages, err := r.wiki.List()
-		if err == nil && len(pages) == 0 {
-			return Output{Text: "(no wiki pages)"}, nil
-		}
-		return Text(strings.Join(pages, "\n"), err)
+	r.Register("wiki_list", Typed(func(ctx context.Context, _ ExecContext, a struct {
+		Query string `json:"query"`
+	}) (Output, error) {
+		return Text(r.listWiki(ctx, strings.TrimSpace(a.Query)))
 	}))
-	r.Register("wiki_read", Typed(func(_ context.Context, ec ExecContext, a page) (Output, error) {
+	r.Register("wiki_read", Typed(func(ctx context.Context, ec ExecContext, a page) (Output, error) {
+		if team.IsRef(a.Slug) {
+			p, err := r.Team.Read(ctx, a.Slug)
+			if err == nil {
+				r.seenPages.Store(seenPage{ec.SessionID, p.Ref()}, p.Version)
+			}
+			return Text(p.Content, err)
+		}
 		content, err := r.wiki.Read(a.Slug)
 		if err == nil {
 			ec.Observer.Record(wikiKey(a.Slug), time.Time{}, blobs.Hash([]byte(content)))
 		}
 		return Text(content, r.explainMissingPage(a.Slug, err))
 	}))
-	r.Register("wiki_write", Typed(func(_ context.Context, ec ExecContext, a page) (Output, error) {
+	r.Register("wiki_write", Typed(func(ctx context.Context, ec ExecContext, a page) (Output, error) {
+		if team.IsRef(a.Slug) {
+			// Based on what this session last read, so that it cannot overwrite what it has not seen.
+			key := seenPage{ec.SessionID, strings.TrimSuffix(strings.TrimSpace(a.Slug), ".md")}
+			version := 0
+			if v, ok := r.seenPages.Load(key); ok {
+				version = v.(int)
+			}
+			p, err := r.Team.Write(ctx, a.Slug, a.Content, version, team.Agent)
+			if err == nil {
+				r.seenPages.Store(key, p.Version)
+			}
+			return Text("updated shared wiki page "+a.Slug, err)
+		}
 		return Text("updated wiki/"+a.Slug+".md", r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
 			if exists && current != a.Content && !sawPage(ec, a.Slug, current) {
 				return "", unseenPage(ec, a.Slug, current)
@@ -43,7 +71,11 @@ func (r *Registry) registerWikiTools() {
 			return a.Content, nil
 		}))
 	}))
-	r.Register("wiki_edit", Typed(func(_ context.Context, ec ExecContext, a page) (Output, error) {
+	r.Register("wiki_edit", Typed(func(ctx context.Context, ec ExecContext, a page) (Output, error) {
+		if team.IsRef(a.Slug) {
+			_, err := r.Team.Edit(ctx, a.Slug, a.OldString, a.NewString, team.Agent)
+			return Text("edited shared wiki page "+a.Slug, err)
+		}
 		return Text("edited wiki/"+a.Slug+".md", r.explainMissingPage(a.Slug, r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
 			switch count := strings.Count(current, a.OldString); {
 			case !exists:
@@ -60,7 +92,10 @@ func (r *Registry) registerWikiTools() {
 			return updated, nil
 		})))
 	}))
-	r.Register("wiki_delete", Typed(func(_ context.Context, _ ExecContext, a page) (Output, error) {
+	r.Register("wiki_delete", Typed(func(ctx context.Context, _ ExecContext, a page) (Output, error) {
+		if team.IsRef(a.Slug) {
+			return Text("deleted shared wiki page "+a.Slug, r.Team.Delete(ctx, a.Slug, team.Agent))
+		}
 		return Text("deleted wiki/"+a.Slug+".md", r.explainMissingPage(a.Slug, r.wiki.Delete(a.Slug)))
 	}))
 }
@@ -80,6 +115,65 @@ func unseenPage(ec ExecContext, slug, current string) error {
 	}
 	ec.Observer.Record(wikiKey(slug), time.Time{}, blobs.Hash([]byte(current)))
 	return fmt.Errorf("wiki page %q already exists with content you have not seen. Nothing was written. Its text follows; write again with a version that keeps what still holds, or change a part with wiki_edit.\n\n%s", slug, current)
+}
+
+// listWiki names all personal and shared pages, or those that match a query, with an excerpt of each.
+func (r *Registry) listWiki(ctx context.Context, query string) (string, error) {
+	pages, err := r.wiki.List()
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, slug := range pages {
+		if query == "" {
+			lines = append(lines, slug)
+			continue
+		}
+		body, err := r.wiki.Read(slug)
+		if err != nil {
+			continue
+		}
+		if excerpt, ok := matchPage(slug, body, query); ok {
+			lines = append(lines, slug+": "+excerpt)
+		}
+	}
+	shared, err := r.Team.Pages(ctx, query)
+	for _, p := range shared {
+		if query == "" {
+			lines = append(lines, p.Ref())
+		} else {
+			lines = append(lines, p.Ref()+": "+strings.Join(strings.Fields(p.Snippet), " "))
+		}
+	}
+	if err != nil { // the personal pages are still worth showing
+		lines = append(lines, "(shared pages are unavailable: "+err.Error()+")")
+	}
+	if len(lines) == 0 && query != "" {
+		return "(no wiki page matches)", nil
+	}
+	if len(lines) == 0 {
+		return "(no wiki pages)", nil
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// matchPage reports whether a page contains every word of the query, and returns the first line with one of them.
+func matchPage(slug, body, query string) (string, bool) {
+	words := strings.Fields(strings.ToLower(query))
+	text := strings.ToLower(slug + "\n" + body)
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return "", false
+		}
+	}
+	for line := range strings.Lines(body) {
+		for _, w := range words {
+			if strings.Contains(strings.ToLower(line), w) {
+				return store.Truncate(strings.TrimSpace(line), 200), true
+			}
+		}
+	}
+	return "", true
 }
 
 // explainMissingPage names the pages that do exist, so the model does not guess again.

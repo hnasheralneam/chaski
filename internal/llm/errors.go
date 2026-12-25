@@ -14,6 +14,9 @@ var ErrContextOverflow = errors.New("context length exceeded")
 
 var errStreamCut = errors.New("model stream ended early")
 
+// usageLimitCode is how the enterprise relay says that a person used up their tokens. Its message is for them.
+const usageLimitCode = "usage_limit"
+
 var errStalled = errors.New("model stopped responding")
 
 // connError is a failure of the connection to the gateway, as opposed to an answer from it.
@@ -30,6 +33,8 @@ func Explain(err error) (code, message string) {
 		return "context_full", "This conversation no longer fits in the model's context. Compact it, or continue with a model that has a larger one."
 	case errors.As(err, &api):
 		switch {
+		case api.Code == usageLimitCode:
+			return usageLimitCode, api.Message
 		case api.Status == http.StatusUnauthorized || api.Status == http.StatusForbidden:
 			return "auth", "The model gateway refused access. Check its API key."
 		case api.Status == http.StatusNotFound:
@@ -61,6 +66,7 @@ func isUnreachable(err error) bool {
 type APIError struct {
 	Status  int
 	Message string
+	Code    string // the gateway's own name for the failure, if it sent one
 }
 
 func (e *APIError) Error() string {
@@ -75,6 +81,7 @@ func newAPIError(status int, body string) error {
 	if isContextOverflow(status, msg) {
 		return fmt.Errorf("%w: %s", ErrContextOverflow, msg)
 	}
+	code := ""
 	var wrapped struct {
 		Error   json.RawMessage `json:"error"`
 		Message string          `json:"message"`
@@ -82,10 +89,12 @@ func newAPIError(status int, body string) error {
 	if json.Unmarshal([]byte(msg), &wrapped) == nil {
 		var inner struct {
 			Message string `json:"message"`
+			Code    any    `json:"code"` // some gateways send a number
 		}
 		switch {
 		case json.Unmarshal(wrapped.Error, &inner) == nil && inner.Message != "":
 			msg = inner.Message
+			code, _ = inner.Code.(string)
 		case wrapped.Message != "":
 			msg = wrapped.Message
 		}
@@ -93,7 +102,7 @@ func newAPIError(status int, body string) error {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
-	return &APIError{Status: status, Message: msg}
+	return &APIError{Status: status, Message: msg, Code: code}
 }
 
 // errorCode reads the numeric code of an in-stream error, which some gateways send as a string.

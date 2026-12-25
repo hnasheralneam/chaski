@@ -39,6 +39,8 @@ type Config struct {
 	ExtraSecrets func() []string `yaml:"-"`
 	// PluginContext returns an optional context line listing enabled plugin skills.
 	PluginContext func() string `yaml:"-"`
+	// TeamContext describes what is shared with the user, for the model.
+	TeamContext func() string `yaml:"-"`
 
 	// OnSettings is called after the live settings change.
 	OnSettings func() `yaml:"-"`

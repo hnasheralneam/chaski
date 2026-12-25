@@ -1,9 +1,11 @@
 {
   "name": "wiki_list",
-  "description": "List all canonical present-tense wiki pages in workspace/wiki.",
+  "description": "List wiki pages. With a query, only pages containing all its words, with an excerpt. Pages named space/page are shared with other people.",
   "parameters": {
     "type": "object",
-    "properties": {},
+    "properties": {
+      "query": { "type": "string", "description": "Words to search for in page names and contents" }
+    },
     "required": []
   },
   "handler": "builtin"
