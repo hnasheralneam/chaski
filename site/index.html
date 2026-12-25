@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chaski: an AI agent you host yourself</title>
+  <meta name="description" content="One binary, your choice of models, and a web app for laptop and phone. Hand Chaski a task and it keeps running until it is done or needs you.">
+  <meta name="theme-color" content="#FFCA5A">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Chaski: an AI agent you host yourself">
+  <meta property="og:description" content="Hand it off. It keeps running.">
+  <meta property="og:url" content="https://hnasheralneam.github.io/chaski/">
+  <meta property="og:image" content="https://hnasheralneam.github.io/chaski/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/run.css">
+  <link rel="stylesheet" href="css/sections.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#install">Skip to install</a>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M8 16h8v2H8zm0-4h8v2H8zm6-10H6c-1.1 0-2 .9-2 2v16c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8zm4 18H6V4h7v5h5z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14.06 9.02.92.92L5.92 19H5v-.92zM17.66 3c-.25 0-.51.1-.7.29l-1.83 1.83 3.75 3.75 1.83-1.83c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.2-.2-.45-.29-.71-.29m-3.6 3.19L3 17.25V21h3.75L17.81 9.94z"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="M20 4H4c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.89-2-2-2m0 14H4V8h16zm-2-1h-6v-2h6zM7.5 17l-1.41-1.41L8.67 13l-2.59-2.59L7.5 9l4 4z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18.5 8c-.17 0-.34.02-.5.05V4.5C18 3.12 16.88 2 15.5 2q-.285 0-.54.06C14.75.89 13.73 0 12.5 0c-1.06 0-1.96.66-2.33 1.59-.21-.06-.44-.09-.67-.09C8.12 1.5 7 2.62 7 4v.55c-.16-.03-.33-.05-.5-.05C5.12 4.5 4 5.62 4 7v8.5c0 4.69 3.81 8.5 8.5 8.5s8.5-3.81 8.5-8.5v-5C21 9.12 19.88 8 18.5 8m.5 7.5c0 3.59-2.91 6.5-6.5 6.5S6 19.09 6 15.5V7c0-.28.22-.5.5-.5s.5.22.5.5v5h2V4c0-.28.22-.5.5-.5s.5.22.5.5v7h2V2.5c0-.28.22-.5.5-.5s.5.22.5.5V11h2V4.5c0-.28.22-.5.5-.5s.5.22.5.5v8.92c-1.77.77-3 2.53-3 4.58h2c0-1.66 1.34-3 3-3v-4.5c0-.28.22-.5.5-.5s.5.22.5.5z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="m9.17 6 2 2H20v10H4V6zM10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m4 12 1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"/></symbol>
+  <symbol id="mark" viewBox="0 0 100 100"><path d="M62.6 39.4A17 17 0 1 0 62.6 60.6" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="round"/><circle class="mark-dot" cx="67" cy="50" r="4.6"/></symbol>
+</svg>
+
+<main id="top">
+  <div class="thread" aria-hidden="true"><svg></svg><div class="runner"></div></div>
+
+  <section class="hero">
+    <header class="in nav">
+      <a class="brand" href="#top"><span class="emblem" data-cookie></span>Chaski</a>
+      <nav aria-label="Main">
+        <a href="https://github.com/hnasheralneam/chaski">GitHub</a>
+        <a class="btn small" href="#install">Install</a>
+      </nav>
+    </header>
+    <div class="in hero-copy">
+      <h1>Hand it off.<br>It keeps running.</h1>
+      <div class="hero-side">
+        <p>Chaski is an AI agent you host yourself. One binary, your choice of models, and a web app that follows you from laptop to phone.</p>
+        <div class="row">
+          <a class="btn" href="#install">Install Chaski</a>
+          <a class="btn line" href="#run">Watch it work</a>
+        </div>
+      </div>
+    </div>
+    <div class="quipu">
+      <canvas aria-hidden="true"></canvas>
+      <span id="thread-start"></span>
+      <div class="tag" hidden><b></b><span></span></div>
+      <ul class="sr" aria-label="Built-in tools"></ul>
+    </div>
+    <p class="in hero-note">Chaskis were the relay runners of the Inca empire. They carried quipus, cords that kept records in knots. This one holds the 22 built-in tools, and its knots count the bytes in each tool’s definition. <b>Pull one.</b></p>
+  </section>
+
+  <section class="run" id="run" data-thread="left">
+    <div class="track">
+      <div class="in stage">
+        <div class="captions">
+          <article>
+            <h2>You hand it a message.</h2>
+            <p>Pick the project folder, the model, and how often it should check with you. Paste images, drop files, or queue the next message while it is still busy.</p>
+          </article>
+          <article>
+            <h2>It works where you can see.</h2>
+            <p>Every file it reads, edit it makes and command it runs is a step you can open. Edits come with a diff and an undo.</p>
+          </article>
+          <article>
+            <h2>It stops when it should.</h2>
+            <p>Commits, pushes, deletions and secrets wait for your answer, in the browser or on Discord. The rules are yours to change. <b>This one is waiting for you.</b></p>
+          </article>
+          <article>
+            <h2>It tells you when it’s done.</h2>
+            <p>Put the phone in your pocket. A notification arrives when there is an answer to read or a question to settle.</p>
+          </article>
+        </div>
+        <div class="window" role="group" aria-label="Demo of a Chaski session">
+          <div class="win-head"><b>Rate limit the login route</b><span><svg class="i"><use href="#i-folder"/></svg>shop</span></div>
+          <div class="feed">
+            <div class="item" data-at="1"><div><p class="bubble">Add a rate limit to the login route, with a test. Then commit it.</p></div></div>
+            <div class="item" data-at="2"><div><div class="step"><i><svg class="i"><use href="#i-file"/></svg></i><b>read</b><code>auth/login.go</code><small>0.1s</small></div></div></div>
+            <div class="item" data-at="3"><div><div class="step"><i><svg class="i"><use href="#i-edit"/></svg></i><b>edit</b><code>auth/login.go</code><small><span class="add">+2</span> <span class="del">−1</span></small></div>
+<pre class="diff"><span class="del">- r.Post("/login", s.login)</span>
+<span class="add">+ limit := httprate.LimitByIP(5, time.Minute)</span>
+<span class="add">+ r.With(limit).Post("/login", s.login)</span></pre></div></div>
+            <div class="item" data-at="4"><div><div class="step"><i><svg class="i"><use href="#i-term"/></svg></i><b>execute</b><code>go test ./auth</code><small>2.4s</small></div></div></div>
+            <div class="item" data-at="5"><div><div class="step" id="commit-step"><i><svg class="i"><use href="#i-term"/></svg></i><b>execute</b><code>git commit -am "Limit logins"</code><small></small></div></div></div>
+            <div class="item" data-at="6"><div><p class="answer"></p></div></div>
+          </div>
+          <div class="dock">
+            <div class="plan"><span></span><svg viewBox="0 0 120 12" aria-hidden="true"><path class="rest"/><path class="wave"/></svg></div>
+            <div class="composer"><span class="typed"></span><span class="ghost">Message Chaski</span><span class="send"><svg class="i"><use href="#i-up"/></svg></span></div>
+            <div class="ask" inert>
+              <div class="ask-head"><svg class="i"><use href="#i-hand"/></svg>Waiting for you</div>
+              <div class="ask-body">
+                <b>Changes Git history or discards work</b>
+                <pre>git commit -am "Limit logins"</pre>
+                <div class="row"><button class="btn line small" data-decide="deny">Decline</button><button class="btn small" data-decide="allow">Allow once</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="push"><span class="emblem" data-cookie></span><div><b>Rate limit the login route</b><span></span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="night" id="night" data-thread="right">
+    <svg class="stars" aria-hidden="true"></svg>
+    <div class="in">
+      <div class="head">
+        <h2>You go to bed. It doesn’t.</h2>
+        <p>Set a <code>/goal</code> and Chaski works round after round until it’s met or it needs you. Meanwhile subagents split up the work, and scheduled tasks fire on time.</p>
+      </div>
+      <div class="clock">
+        <div class="sky">
+          <svg class="arc" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 100"><path d="M0 75Q50 -60 100 75" vector-effect="non-scaling-stroke"/></svg>
+          <div class="moon" aria-hidden="true"></div>
+          <input type="range" min="0" max="540" value="0" step="1" aria-label="Time of night">
+        </div>
+        <div class="lanes"></div>
+        <div class="hours" aria-hidden="true"><span>10 pm</span><span>1 am</span><span>4 am</span><span>7 am</span></div>
+        <p class="log"><time></time><span></span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="files" data-thread="left">
+    <div class="in">
+      <div class="head">
+        <h2>Take it apart. It’s just files.</h2>
+        <p>The prompt, the tools, the plugins and what it remembers are plain files. Change them yourself, or ask Chaski to write its own next tool.</p>
+      </div>
+      <div class="explorer">
+        <div class="tree" role="tablist" aria-label="Files in the data folder" aria-orientation="vertical"></div>
+        <div class="pane" role="tabpanel" id="pane" tabindex="0"><p></p><pre><code></code></pre></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="more" data-thread="right">
+    <div class="in">
+      <div class="head">
+        <h2>Everything else is a search away.</h2>
+        <p>In the app, <kbd>Ctrl</kbd> <kbd>K</kbd> runs commands and searches every message you ever sent. Here it searches the feature list.</p>
+      </div>
+      <div class="palette">
+        <label><svg class="i"><use href="#i-search"/></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="results" aria-autocomplete="list" aria-label="Search features" placeholder="Try “phone”, “undo” or “git”" autocomplete="off" spellcheck="false"></label>
+        <div id="results" role="listbox" aria-label="Features"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="install" id="install" data-thread="right">
+    <div class="in">
+      <div class="head">
+        <h2>Bring it home.</h2>
+        <p>You’ll need Docker, and a LiteLLM or other OpenAI-compatible gateway for your models. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? <a href="https://github.com/hnasheralneam/chaski#install">The README has the steps.</a></p>
+      </div>
+      <ol class="steps">
+        <li><h3>Get the source</h3><pre><code>git clone https://github.com/hnasheralneam/chaski
+cd chaski</code></pre></li>
+        <li><h3>Point it at your models</h3><pre><code>LITELLM_BASE_URL=https://your-gateway
+LITELLM_MODEL=your-model
+LITELLM_API_KEY=your-key</code></pre><p>Save this as <code>.env</code> in the same folder.</p></li>
+        <li><h3>Start it</h3><pre><code>docker compose --profile app up -d</code></pre><p>The database, a browser and the pi coding agent come with it. Open <code>localhost:8085</code> and hand it something.</p></li>
+      </ol>
+      <footer>
+        <div>
+          <a href="https://github.com/hnasheralneam/chaski">Source on GitHub</a>
+          <a href="https://github.com/hnasheralneam/chaski/blob/main/ARCHITECTURE.md">How it’s built</a>
+        </div>
+        <div class="finish"><span>Delivered.</span><i id="finish"></i></div>
+      </footer>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,73 @@
+.run { background: var(--mist); padding-top: 0; padding-bottom: 60px; }
+.track { height: 520vh; }
+.stage { position: sticky; top: 0; height: 100svh; display: grid; grid-template-columns: 1fr minmax(0, 580px); align-items: center; gap: clamp(32px, 6vw, 96px); }
+.captions { display: grid; }
+.captions article { grid-area: 1 / 1; display: grid; gap: 20px; align-self: center; opacity: 0; visibility: hidden; transform: translateY(calc(var(--dir, 1) * 36px)); transition: opacity .25s, transform var(--spring), visibility 0s .25s; }
+.captions article.on { opacity: 1; visibility: visible; transform: none; transition-delay: .08s, .08s, 0s; }
+.captions p { font-size: 1.1rem; max-width: 44ch; }
+
+.window { position: relative; display: flex; flex-direction: column; height: min(650px, 80svh); border-radius: 32px; background: var(--paper); box-shadow: 0 30px 70px -30px rgb(0 67 63 / .45); font-size: 15px; }
+.win-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 24px; }
+.win-head span { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: 14px; }
+.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: 0 20px 12px; mask: linear-gradient(transparent, #000 36px); }
+.item { flex: none; display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .45s cubic-bezier(.38, 0, .22, 1), opacity .3s; }
+.item > div { min-height: 0; overflow: hidden; }
+.item.on { grid-template-rows: 1fr; opacity: 1; }
+.bubble { width: fit-content; max-width: 82%; margin: 0 0 14px auto; padding: 12px 18px; border-radius: 24px 24px 6px 24px; background: var(--mint); color: var(--deep); }
+.step { display: flex; align-items: center; gap: 10px; min-height: 42px; }
+.step i { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 14px; background: var(--high); color: var(--soft); transition: border-radius var(--quick), background-color .2s; }
+.step b { font-weight: 620; }
+.step code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 13px; }
+.step small { font-size: 13px; color: var(--soft); white-space: nowrap; }
+.step.waiting i { background: var(--marigold); color: var(--soil); border-radius: 9px; }
+.step.waiting small { color: #7A5900; }
+.window .add { color: var(--teal); } .window .del { color: #BA1A1A; }
+.diff { margin: 2px 0 8px 38px; padding: 12px 16px; border-radius: 16px; background: var(--low); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { padding: 10px 4px 8px; }
+
+.dock { position: relative; padding: 0 14px 14px; }
+.plan { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 34px; padding: 0 12px; font-size: 13.5px; color: var(--soft); opacity: 0; transition: opacity .3s; }
+.plan.on { opacity: 1; }
+.plan svg { width: 120px; height: 12px; fill: none; stroke-width: 4; stroke-linecap: round; }
+.plan .wave { stroke: var(--teal); } .plan .rest { stroke: #CFDEDA; }
+.composer { display: flex; align-items: center; min-height: 58px; padding: 9px 9px 9px 20px; border-radius: 29px; background: var(--low); line-height: 1.35; }
+.composer .ghost { flex: 1; color: #5c6664; }
+.composer .typed { flex: 1; } .composer .typed:empty { display: none; } .composer .typed:not(:empty) + .ghost { display: none; }
+.composer .typed::after { content: ''; display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; vertical-align: -.2em; background: var(--red); }
+.send { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 20px; background: var(--marigold); color: var(--soil); }
+.ask { position: absolute; inset: auto 14px 14px; overflow: hidden; border: 2px solid var(--marigold); border-radius: 28px; background: #E4F0EC; opacity: 0; visibility: hidden; transform: translateY(30px) scale(.97); transition: transform var(--spring), opacity .2s, visibility 0s .2s; }
+.ask.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.ask-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; background: var(--marigold); color: var(--soil); font-weight: 620; font-size: 14.5px; }
+.ask-body { display: grid; gap: 12px; padding: 16px; }
+.ask-body > b { font-size: 1.1rem; line-height: 1.25; }
+.ask pre { padding: 12px 16px; border-radius: 16px; background: var(--paper); white-space: pre-wrap; }
+.ask .row { justify-content: flex-end; }
+.push { position: absolute; right: -28px; top: 74px; display: flex; align-items: center; gap: 14px; width: min(330px, 92%); padding: 14px 18px; border-radius: 24px; background: var(--ink); color: #fff; line-height: 1.35; font-size: 14.5px; opacity: 0; visibility: hidden; transform: translateY(-60px) rotate(3deg); transition: transform var(--spring), opacity .2s, visibility 0s .2s; }
+.push.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.push div span { display: block; color: #cfdeda; }
+.push .emblem { --cookie: var(--marigold); --dot: var(--teal); color: var(--soil); }
+
+@media (max-width: 900px) {
+  .stage { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 18px; padding-block: 34px 22px; align-items: stretch; }
+  .captions article { align-self: start; gap: 8px; }
+  .captions p { font-size: .98rem; line-height: 1.45; }
+  .captions h2 { font-size: clamp(1.6rem, 7.4vw, 2.6rem); }
+  .window { height: auto; max-height: 620px; font-size: 14px; border-radius: 26px; }
+  .win-head { padding: 14px 18px; }
+  .feed { padding-inline: 14px; }
+  .diff { margin-left: 0; }
+  .push { right: -8px; top: 52px; }
+  .ask .row .btn { flex: 1; }
+}
+@media (max-width: 420px) { .ask .row .btn { padding: 0 10px; } }
+/* A phone on its side: text and window next to each other. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px; padding-block: 12px; }
+  .captions article { align-self: center; }
+  .captions h2 { font-size: 1.6rem; }
+  .captions p { font-size: .9rem; }
+  .window { height: 100%; }
+  .win-head { padding-block: 10px; }
+  .ask-body { gap: 8px; padding: 10px 14px; }
+  .ask pre { padding-block: 8px; }
+}
