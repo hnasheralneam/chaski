@@ -8,15 +8,42 @@ import (
 	"strings"
 
 	"chaski/internal/store"
+	"chaski/internal/wiki"
 )
 
-const maxInstructions = 24 << 10
+const (
+	maxInstructions = 24 << 10
+	// maxAboutUser keeps the page about the user from crowding out the work; it goes into every session.
+	maxAboutUser = 4 << 10
 
-// instructionFile is one AGENTS.md or CLAUDE.md that applies to a workspace.
+	userPage     = "user"
+	userPagePath = "wiki/" + userPage + ".md"
+)
+
+// instructionFile is one AGENTS.md or CLAUDE.md that applies to a workspace, or the wiki page about the user.
 type instructionFile struct{ path, version, text string }
 
 func (f instructionFile) String() string {
+	if f.path == userPagePath {
+		return fmt.Sprintf("[What you know about the user, from the wiki page %s, version %s. Follow the preferences that apply to the request, without mentioning them. "+
+			"What the user says in this conversation and the project instructions come first.]\n%s\n[End of the page %s]", userPage, f.version, f.text, userPage)
+	}
 	return fmt.Sprintf("[Project instructions from %s, version %s]\n%s\n[End of project instructions]", f.path, f.version, f.text)
+}
+
+// aboutUser is the wiki page with the user's lasting preferences. Told only its name, models rarely open it.
+func aboutUser(w *wiki.Manager) []instructionFile {
+	if w == nil {
+		return nil
+	}
+	text, err := w.Read(userPage)
+	if text = strings.TrimSpace(text); err != nil || text == "" {
+		return nil
+	}
+	if short := store.Truncate(text, maxAboutUser); len(short) < len(text) {
+		text = short + "\n… (shortened; wiki_read shows the rest)"
+	}
+	return []instructionFile{{userPagePath, shortHash(text), text}}
 }
 
 // projectInstructions reads AGENTS.md, or CLAUDE.md where there is none, from the workspace. With parents set it

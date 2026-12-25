@@ -59,7 +59,11 @@ func (a *SessionActor) userPayload(sess *store.Session, msg QueuedMessage, event
 }
 
 func (a *SessionActor) instructions(sess *store.Session) []instructionFile {
-	return projectInstructions(sess.WorkspacePath, sess.WorkspacePath != a.mgr.cfg.Workspace.Path)
+	files := projectInstructions(sess.WorkspacePath, sess.WorkspacePath != a.mgr.cfg.Workspace.Path)
+	if sess.ParentID != nil {
+		return files // a subagent works for the agent that started it, not for the user
+	}
+	return append(aboutUser(a.mgr.wiki), files...)
 }
 
 // aboutSession is the context a compaction puts next to its summary, since it replaces the messages that held it.

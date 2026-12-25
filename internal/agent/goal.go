@@ -31,6 +31,7 @@ const goalPrompt = "[The user set this goal. You get one round after another unt
 	"Go on from where the session stands: check the real state of files and results instead of trusting earlier messages, and make concrete progress. " +
 	"When the whole goal is achieved and you have verified it, call `goal` with status complete. " +
 	"If you cannot go on without the user, call it with status blocked and say what you need. " +
+	"That includes requirements or tests that contradict each other: say which ones, and do not get past them with code that only satisfies the check. " +
 	"Otherwise end your turn, also to wait for background work; the next round starts by itself.]"
 
 // GoalError explains why a goal command does not apply.
