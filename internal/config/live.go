@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,6 +25,7 @@ type Settings struct {
 	AutoTitleMode string                  `json:"auto_title_mode"`
 	MaxSteps      int                     `json:"max_steps"`
 	AutoContinue  bool                    `json:"auto_continue"`
+	MaxSubagents  int                     `json:"max_subagents"`
 	Threshold     float64                 `json:"compaction_threshold"`
 	KeepRecent    float64                 `json:"keep_recent"`
 	PruneMinBytes int                     `json:"prune_min_bytes"`
@@ -72,6 +74,7 @@ func (c *Config) settingsLocked() Settings {
 		AutoTitleMode: c.Sessions.AutoTitleMode,
 		MaxSteps:      c.Agent.MaxSteps,
 		AutoContinue:  c.Agent.AutoContinue,
+		MaxSubagents:  cmp.Or(c.Agent.MaxSubagents, DefaultMaxSubagents),
 		Threshold:     c.Compaction.Threshold,
 		KeepRecent:    c.Compaction.KeepRecent,
 		PruneMinBytes: c.Compaction.PruneMinBytes,
@@ -123,6 +126,7 @@ func (c *Config) applyLocked(old, next Settings) error {
 	c.Sessions.AutoTitleMode = next.AutoTitleMode
 	c.Agent.MaxSteps = next.MaxSteps
 	c.Agent.AutoContinue = next.AutoContinue
+	c.Agent.MaxSubagents = next.MaxSubagents
 	c.Compaction.Threshold = next.Threshold
 	c.Compaction.KeepRecent = next.KeepRecent
 	c.Compaction.PruneMinBytes = next.PruneMinBytes
@@ -171,6 +175,9 @@ func (s Settings) validate() error {
 	if s.MaxSteps < 1 || s.MaxSteps > 1000 {
 		return errors.New("steps per turn must be between 1 and 1000")
 	}
+	if s.MaxSubagents < 1 || s.MaxSubagents > 100 {
+		return errors.New("subagents at the same time must be between 1 and 100")
+	}
 	if !(s.Threshold >= 0.1 && s.Threshold <= 0.95) {
 		return errors.New("compaction threshold must be between 10% and 95%")
 	}
@@ -216,6 +223,7 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.AutoTitleMode != next.AutoTitleMode, "sessions", "auto_title_mode", next.AutoTitleMode},
 		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
 		{old.AutoContinue != next.AutoContinue, "agent", "auto_continue", next.AutoContinue},
+		{old.MaxSubagents != next.MaxSubagents, "agent", "max_subagents", next.MaxSubagents},
 		{old.Threshold != next.Threshold, "compaction", "threshold", next.Threshold},
 		{old.KeepRecent != next.KeepRecent, "compaction", "keep_recent", next.KeepRecent},
 		{old.PruneMinBytes != next.PruneMinBytes, "compaction", "prune_min_bytes", next.PruneMinBytes},

@@ -107,7 +107,7 @@ export function SettingsView({ version, onSaved, onError }: Props) {
     }
   };
 
-  const text = (label: string, key: 'maxSteps' | 'thresholdPct' | 'keepPct' | 'pruneBytes' | 'searxng' | 'firecrawl', helperText: string, type = 'number') => (
+  const text = (label: string, key: 'maxSteps' | 'maxSubagents' | 'thresholdPct' | 'keepPct' | 'pruneBytes' | 'searxng' | 'firecrawl', helperText: string, type = 'number') => (
     <TextField fullWidth size="small" type={type} label={label} value={draft[key]} helperText={helperText} onChange={(e) => set({ [key]: e.target.value })} />
   );
 
@@ -142,6 +142,7 @@ export function SettingsView({ version, onSaved, onError }: Props) {
               <MenuItem value="off">Never</MenuItem>
             </TextField>
             {text('Steps per turn', 'maxSteps', 'The agent stops after this many model calls.')}
+            {text('Subagents at the same time', 'maxSubagents', 'The others wait for their turn.')}
           </Stack>
           <Stack spacing={1.5} sx={{ mt: 2 }}>
             {toggle('Keep going while the plan is unfinished', 'autoContinue', 'At the step limit, Chaski goes on by itself if its plan moved and has items left, at most five times per message.')}

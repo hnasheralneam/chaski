@@ -90,6 +90,8 @@ type AgentConfig struct {
 	MaxSteps int `yaml:"max_steps"`
 	// AutoContinue goes on past MaxSteps while the plan has unfinished items and is moving.
 	AutoContinue bool `yaml:"auto_continue"`
+	// MaxSubagents limits how many subagents and coding agents work at the same time; the others wait.
+	MaxSubagents int `yaml:"max_subagents"`
 }
 
 type SessionsConfig struct {
@@ -125,6 +127,9 @@ type MemoryConfig struct {
 type UIConfig struct {
 	ShowThinking bool `yaml:"show_thinking"`
 }
+
+// DefaultMaxSubagents leaves room for people at a gateway that serves only a few requests at a time.
+const DefaultMaxSubagents = 4
 
 var secretEnv = []string{"DATABASE_URL", "LITELLM_API_KEY", "AUTH_TOKEN", "DISCORD_BOT_TOKEN", "FIRECRAWL_API_KEY"}
 
@@ -211,6 +216,9 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	}
 	if cfg.Agent.MaxSteps <= 0 {
 		cfg.Agent.MaxSteps = 100
+	}
+	if cfg.Agent.MaxSubagents <= 0 {
+		cfg.Agent.MaxSubagents = DefaultMaxSubagents
 	}
 	if cfg.Workspace.Path == "" {
 		cfg.Workspace.Path = "workspace"

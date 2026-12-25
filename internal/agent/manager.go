@@ -50,6 +50,7 @@ type Manager struct {
 	tools     *tools.Registry
 	wiki      *wiki.Manager
 	compactor Compactor
+	helpers   helperSlots
 
 	// Notify delivers notices outside the app, such as browser push. It must not block.
 	Notify func(Notice)
@@ -204,6 +205,7 @@ func (m *Manager) Shutdown() {
 	actors := m.actors
 	m.actors = make(map[uuid.UUID]*SessionActor)
 	m.mu.Unlock()
+	m.helpers.close()
 	var wg sync.WaitGroup
 	for _, a := range actors {
 		for _, q := range a.ListQueue() {
@@ -257,6 +259,7 @@ func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {
 }
 
 func (m *Manager) Stop(sessionID uuid.UUID) {
+	m.helpers.stop(sessionID)
 	m.mu.Lock()
 	a, ok := m.actors[sessionID]
 	m.mu.Unlock()
@@ -267,6 +270,7 @@ func (m *Manager) Stop(sessionID uuid.UUID) {
 
 // Delete ends everything a session has running: its turn, subagents, jobs, and browser.
 func (m *Manager) Delete(sessionID uuid.UUID) {
+	m.helpers.stop(sessionID)
 	m.mu.Lock()
 	a, ok := m.actors[sessionID]
 	if ok {

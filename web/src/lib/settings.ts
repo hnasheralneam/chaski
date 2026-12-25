@@ -15,6 +15,7 @@ export interface Settings {
   max_steps: number;
   /** Go on past max_steps while the plan has unfinished items. */
   auto_continue: boolean;
+  max_subagents: number;
   compaction_threshold: number;
   /** Share of the context the newest messages may take after compaction. */
   keep_recent: number;
@@ -66,6 +67,7 @@ export interface Draft {
   titles: Settings['auto_title_mode'];
   maxSteps: string;
   autoContinue: boolean;
+  maxSubagents: string;
   thresholdPct: string;
   keepPct: string;
   pruneBytes: string;
@@ -84,6 +86,7 @@ export const toDraft = (s: Settings): Draft => ({
   titles: s.auto_title_mode,
   maxSteps: String(s.max_steps),
   autoContinue: s.auto_continue,
+  maxSubagents: String(s.max_subagents),
   thresholdPct: String(Math.round(s.compaction_threshold * 1000) / 10),
   keepPct: String(Math.round(s.keep_recent * 1000) / 10),
   pruneBytes: String(s.prune_min_bytes),
@@ -125,6 +128,7 @@ export function toSettings(d: Draft): Settings {
     auto_title_mode: d.titles,
     max_steps: whole('Steps per turn', d.maxSteps),
     auto_continue: d.autoContinue,
+    max_subagents: whole('Subagents at the same time', d.maxSubagents),
     compaction_threshold: share('The compaction threshold', d.thresholdPct),
     keep_recent: share('Recent messages to keep', d.keepPct),
     prune_min_bytes: whole('Shorten tool results over', d.pruneBytes),

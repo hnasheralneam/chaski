@@ -51,19 +51,31 @@ func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subag
 	if err != nil {
 		return tools.Output{}, err
 	}
+	run := func(ctx context.Context) TurnResult {
+		ctx, done := m.helpers.start(ctx, child.ID)
+		defer done()
+		free, ok := m.helpers.take(ctx, m.maxHelpers)
+		if !ok {
+			return TurnResult{Status: TurnStopped}
+		}
+		defer free()
+		return m.Run(ctx, child.ID, a.Task, SourceAgent)
+	}
 	m.recordActivity(store.KindSubagentEvent, parent.ID, map[string]any{
 		"tool_call_id": ec.CallID, "status": "started", "session_id": child.ID,
 	})
 
 	if a.RunInBackground {
+		done := m.helpers.startBackground(parent.ID)
 		go func() {
-			res := m.Run(context.Background(), child.ID, a.Task, SourceAgent)
+			defer done()
+			res := run(context.Background())
 			m.childChanged(parent.ID)
 			m.wake(parent.ID, newMessage("[Subagent \""+child.Title+"\" finished]\n"+subagentReport(res), SourceSubagent, nil))
 		}()
 		return tools.Output{Text: "Subagent started in the background. Its report arrives as a message when it is done; do not wait for it."}, nil
 	}
-	res := m.Run(ctx, child.ID, a.Task, SourceAgent)
+	res := run(ctx)
 	m.childChanged(parent.ID)
 	if ctx.Err() != nil {
 		return tools.Output{Text: subagentReport(res)}, ctx.Err()

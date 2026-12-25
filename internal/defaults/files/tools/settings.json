@@ -16,6 +16,7 @@
           "auto_title_mode": { "type": "string", "enum": ["start", "completion", "off"], "description": "When sessions are named" },
           "max_steps": { "type": "integer", "description": "Model calls per turn, 1 to 1000" },
           "auto_continue": { "type": "boolean", "description": "Go on past max_steps while the plan has unfinished items and is moving" },
+          "max_subagents": { "type": "integer", "description": "Subagents and coding agents that work at the same time, 1 to 100; others wait" },
           "compaction_threshold": { "type": "number", "description": "Share of the context that triggers compaction, 0.1 to 0.95" },
           "keep_recent": { "type": "number", "description": "Share of the context that the newest messages may take after compaction, 0.01 to 0.4" },
           "prune_min_bytes": { "type": "integer", "description": "Compaction shortens tool results over this size, at least 256" },

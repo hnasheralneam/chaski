@@ -290,6 +290,9 @@ func (a *SessionActor) hasBackgroundWork() bool {
 			return true
 		}
 	}
+	if a.mgr.helpers.inBackground(a.sessionID) {
+		return true
+	}
 	children, _ := a.mgr.store.ChildSessions(context.Background(), a.sessionID)
 	return slices.ContainsFunc(children, func(c store.Session) bool { return c.Status != "idle" })
 }
