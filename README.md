@@ -41,7 +41,7 @@ Without a terminal, as in a setup script, give the answers ahead:
 curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | CHASKI_MODE=container CHASKI_PORT=8090 sh
 ```
 
-`CHASKI_MODE` is `container` or `direct`, `CHASKI_LAN=yes` lets other machines connect, `CHASKI_DATABASE_URL` is your own PostgreSQL, `CHASKI_START=yes` starts a direct installation, `CHASKI_DIR` is the folder (default: `~/chaski`), `CHASKI_INSTALL_DIR` is where a direct installation puts the program (default: `/usr/local/bin`), and `CHASKI_VERSION` is a release (default: `latest`).
+`CHASKI_MODE` is `container` or `direct`, `CHASKI_LAN=yes` lets other machines connect, `CHASKI_DESKTOP=yes` adds [a desktop](#a-desktop-for-the-agent), `CHASKI_DATABASE_URL` is your own PostgreSQL, `CHASKI_START=yes` starts a direct installation, `CHASKI_DIR` is the folder (default: `~/chaski`), `CHASKI_INSTALL_DIR` is where a direct installation puts the program (default: `/usr/local/bin`), and `CHASKI_VERSION` is a release (default: `latest`).
 
 ### Settings in `.env`
 
@@ -66,7 +66,19 @@ docker compose up -d   # PostgreSQL
 ./chaski
 ```
 
-`docker compose --profile app up -d` in this repository runs Chaski itself in a container too. `python3 test/install_test.py <image>` tests `install.sh`.
+`docker compose --profile app up -d` in this repository runs Chaski itself in a container too. `python3 test/install_test.py <image>` tests `install.sh`. The desktop's image is built from `desktop/`, and the page of its plugin with `npm ci && npm run build` in `desktop/viewer`.
+
+### A desktop for the agent
+
+Chaski can have a full Linux desktop (XFCE on Debian, with Firefox) in a container of its own. The agent sees the screen, clicks, types, and runs programs there; you watch on the **Desktop** page, or press **Take control**, which makes the agent wait. It needs Docker.
+
+The install script asks whether you want it, and `CHASKI_DESKTOP=yes` adds it to an existing installation. It is downloaded in the background while you set up Chaski; `desktop.log` in the installation's folder shows how that goes. Then approve the addresses of the Desktop plugin on the **Tools** page. By default each click waits for your approval; tick the box there to let the agent work on its own.
+
+- The desktop cannot reach the database or Chaski's data. The two share one folder: `/projects`, or `projects/` in the folder of a direct installation. The desktop does reach the internet and your network, and the agent can become root inside it.
+- Files in the desktop's home folder, such as Firefox logins, are kept. Programs the agent installs are gone after an upgrade.
+- Your browser connects to the desktop itself, on port 6080. If you open Chaski under another name or over HTTPS, set `DESKTOP_VIEW_URL` to an address that works there, such as `wss://desktop.example.com`; it needs WebSocket support in your proxy.
+- All sessions use the same desktop, so let one work on it at a time. There is no sound.
+- To remove it, take `desktop` out of `COMPOSE_PROFILES` in `.env` and run `docker compose rm -sf desktop` there.
 
 ### Upgrades
 

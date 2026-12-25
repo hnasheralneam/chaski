@@ -1,0 +1,18 @@
+<!-- Made by desktop/viewer/build.mjs; change the sources there. Contains noVNC (https://github.com/novnc/noVNC), MPL 2.0. -->
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; flex-wrap: wrap; }
+  #status { flex: 1; min-width: 160px; color: var(--muted); }
+  #screen { flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 16px; overflow: hidden; background: #000; }
+  body.mine #screen { outline: 3px solid var(--primary); }
+  #screen[hidden] { display: none; }
+  #empty { margin: auto; max-width: 460px; padding: 24px; text-align: center; color: var(--muted); }
+</style>
+<header>
+  <span id="status" role="status">Connecting…</span>
+  <button id="control" hidden>Take control</button>
+</header>
+<div id="screen" hidden></div>
+<div id="empty" hidden></div>
+<script type="module">/*SCRIPT*/</script>

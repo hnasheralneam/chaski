@@ -1,0 +1,9 @@
+{
+  "name": "desktop_ticket",
+  "description": "Lets the page connect to the live view once.",
+  "handler": "http",
+  "url": "${DESKTOP_URL}/ticket?key=${DESKTOP_TOKEN}",
+  "ui_only": true,
+  "timeout_sec": 10,
+  "parameters": { "type": "object", "properties": {} }
+}

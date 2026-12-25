@@ -2,13 +2,16 @@
 """Tests install.sh for real, with containers of its own that it removes at the end. Linux, Docker, and Pi are needed.
 
     docker build -t chaski-insttest:local .
-    python3 test/install_test.py chaski-insttest:local
+    python3 test/install_test.py chaski-insttest:local [desktop image]
 """
 import hashlib, http.server, json, os, pathlib, pty, re, select, shutil, signal, socket, subprocess, sys, tempfile
 import threading, time, traceback, fcntl, termios, urllib.request, functools
 from concurrent.futures import ThreadPoolExecutor
 
 IMAGE = sys.argv[1]
+# The desktop's own image if given. Any image that keeps running will do to test the script.
+DESKTOP = sys.argv[2] if len(sys.argv) > 2 else "postgres:17-alpine"
+REAL_DESKTOP = len(sys.argv) > 2
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "install.sh"
 ROOT = pathlib.Path(tempfile.mkdtemp(prefix="chaski-install-"))
 RUN = f"chaski-insttest-{os.getpid()}"
@@ -29,7 +32,7 @@ class Home:
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items() if not re.match(r"CHASKI_|LITELLM_|COMPOSE_|AUTH_TOKEN|DATABASE_URL", k)}
-        env.update(HOME=str(self.path), DOCKER_CONFIG=DOCKER_CONFIG, CHASKI_IMAGE=IMAGE, CHASKI_PROJECT=self.project,
+        env.update(HOME=str(self.path), DOCKER_CONFIG=DOCKER_CONFIG, CHASKI_IMAGE=IMAGE, CHASKI_DESKTOP_IMAGE=DESKTOP, CHASKI_PROJECT=self.project,
                    CHASKI_DOWNLOAD_URL=DOWNLOADS, CHASKI_INSTALL_DIR=str(self.path / "bin"), CHASKI_WAIT="60")
         env.update(extra)
         return {k: v for k, v in env.items() if v is not None}
@@ -152,13 +155,16 @@ def container_on_terminal():
         s.bind(("127.0.0.1", 19120))
         s.listen()
         code, out = h.typed([("Choose 1 or 2", "7"), ("Choose 1 or 2", ""), ("Port 19120 is in use", "nonsense"), ("number from 1", "19121"),
-                             ("other machines", "maybe"), ("Please answer", "yes")], CHASKI_PORT="19120")
+                             ("other machines", "maybe"), ("Please answer", "yes"), ("Add the desktop?", "")], CHASKI_PORT="19120")
     assert code == 0, out
     has(out, "Other machines can connect, without encryption")
     assert "http://localhost" not in out, out
     address = re.search(r"Open:\s+http://([\d.]+):19121", out)[1]
     assert "required" in urllib.request.urlopen(f"http://{address}:19121/api/auth/status").read().decode()
     h.sign_in(token_in(out))
+    # The answer is remembered.
+    code, out = h.typed([])
+    assert code == 0 and "desktop" not in out, out
 
 
 def container_fails():
@@ -167,6 +173,79 @@ def container_fails():
     code, out = h.piped(CHASKI_PORT="19130", CHASKI_IMAGE="postgres:17-alpine", CHASKI_WAIT="6")
     assert code == 1, out
     has(out, "Its latest messages", "POSTGRES_PASSWORD", "not answering on port 19130")
+
+
+def service_env(h, service, name):
+    found = sh("docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={h.project}", "--filter", f"label=com.docker.compose.service={service}").stdout.split()
+    return re.search(rf"^{name}=(.*)$", sh("docker", "exec", found[0], "env").stdout, re.M)[1] if found else None
+
+
+def desktop_runs(h, folder):
+    """Waits for what goes on in the background after the script has ended."""
+    log = folder / "desktop.log"
+    for _ in range(90):
+        if "The desktop is running." in log.read_text():
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(log.read_text())
+    settings = dict(line.split("=", 1) for line in (folder / ".env").read_text().splitlines() if "=" in line and line[0] != "#")
+    assert settings["COMPOSE_PROFILES"] == "desktop", settings
+    private(folder / ".env")
+    networks = sh("docker", "network", "inspect", f"{h.project}_desktop", "--format", "{{range .Containers}}{{.Name}} {{end}}").stdout
+    assert "desktop" in networks and "postgres" not in networks, networks
+    return settings
+
+
+def desktop():
+    h = Home("desktop", 19170)
+    # Added to an installation that has none, with a password so that the stand-in image keeps running.
+    code, out = h.piped(CHASKI_PORT="19170")
+    folder = h.path / "chaski"
+    assert code == 0 and not (folder / "desktop.log").exists(), out
+    if not REAL_DESKTOP:
+        (folder / "docker-compose.override.yml").write_text("services: {desktop: {environment: {POSTGRES_PASSWORD: x}}}\n")
+    before = (folder / ".env").read_text()
+    code, out = h.piped(CHASKI_DESKTOP="yes", DESKTOP_TOKEN="from-the-shell")
+    assert code == 0, out
+    has(out, "downloaded in the background", "approve the Desktop plugin's addresses")
+    settings = desktop_runs(h, folder)
+    assert (folder / ".env").read_text().startswith(before) and len(settings["DESKTOP_TOKEN"]) == 48
+    assert service_env(h, "chaski", "DESKTOP_TOKEN") == settings["DESKTOP_TOKEN"]
+    assert service_env(h, "chaski", "DESKTOP_URL") == "http://desktop:9000"
+    assert re.fullmatch(r"ws://localhost:\d+", settings["DESKTOP_VIEW_URL"]), settings
+    # An upgrade keeps it as it is.
+    kept = (folder / ".env").read_bytes()
+    code, out = h.piped()
+    assert code == 0 and (folder / ".env").read_bytes() == kept, out
+    desktop_runs(h, folder)
+
+
+def desktop_direct():
+    h = Home("deskdirect", 19180)
+    folder = h.path / "chaski"
+    code, out = h.piped(CHASKI_MODE="direct", CHASKI_PORT="19180")
+    assert code == 0, out
+    if not REAL_DESKTOP:
+        (folder / "docker-compose.override.yml").write_text("services: {desktop: {environment: {POSTGRES_PASSWORD: x}}}\n")
+    kept = (folder / "data/.env").read_text()
+    database = re.search(r'"127.0.0.1:\d+:5432"', (folder / "docker-compose.yml").read_text())[0]
+    code, out = h.piped(CHASKI_DESKTOP="yes")
+    assert code == 0 and database in (folder / "docker-compose.yml").read_text(), out
+    settings = desktop_runs(h, folder)
+    data = (folder / "data/.env").read_text()
+    private(folder / "data/.env")
+    assert data.startswith(kept) and f"DESKTOP_TOKEN={settings['DESKTOP_TOKEN']}\n" in data, data
+    assert f"DESKTOP_URL=http://127.0.0.1:{settings['DESKTOP_PORT']}\n" in data and "AUTH_TOKEN" not in (folder / ".env").read_text(), data
+    assert (folder / "projects").stat().st_uid == os.getuid()
+
+    # A compose file of someone else is left alone.
+    other = Home("deskother", 19181)
+    (other.path / "data").mkdir()
+    (other.path / "data/config.yaml").write_text("server: {}\n")
+    (other.path / "docker-compose.yml").write_text("services: {}\n")
+    code, out = other.piped(CHASKI_DESKTOP="yes")
+    assert code == 1 and "not from this script" in out and (other.path / "docker-compose.yml").read_text() == "services: {}\n", out
 
 
 def refusals():
@@ -206,7 +285,7 @@ def refusals():
 def direct():
     h = Home("direct", 19150)
     # On a terminal, with PostgreSQL in Docker, up to a running Chaski that Ctrl+C stops.
-    code, out = h.typed([("Choose 1 or 2", "2"), ("other machines", ""), ("Start it now", "")], until="chaski listening on", CHASKI_PORT="19150")
+    code, out = h.typed([("Choose 1 or 2", "2"), ("other machines", ""), ("Add the desktop?", "no"), ("Start it now", "")], until="chaski listening on", CHASKI_PORT="19150")
     has(out, "not a sandbox", "http://localhost:19150", "PostgreSQL will run in Docker")
     env = h.path / "chaski/data/.env"
     private(env)
@@ -308,6 +387,12 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 DOWNLOADS = "http://127.0.0.1:19199"
 
 
+def one_by_one():
+    """These take the first free port from the same one on, so they cannot run side by side."""
+    for test in (direct, desktop_direct, desktop):
+        test()
+
+
 def run(test):
     start = time.time()
     try:
@@ -320,7 +405,7 @@ def run(test):
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 try:
     with ThreadPoolExecutor() as pool:
-        results = list(pool.map(run, [container, container_on_terminal, container_fails, refusals, direct, cut_off]))
+        results = list(pool.map(run, [container, container_on_terminal, container_fails, refusals, one_by_one, cut_off]))
 finally:
     clean_up()
 print("\n".join(text for _, text in results))

@@ -15,6 +15,7 @@ import ListIcon from '@mui/icons-material/Checklist';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import GlobeIcon from '@mui/icons-material/Language';
 import BoltIcon from '@mui/icons-material/Bolt';
+import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 
 const ICONS: Record<string, typeof ExtensionIcon> = {
@@ -39,6 +40,8 @@ const ICONS: Record<string, typeof ExtensionIcon> = {
   globe: GlobeIcon,
   web: GlobeIcon,
   bolt: BoltIcon,
+  desktop: DesktopIcon,
+  monitor: DesktopIcon,
   tune: TuneIcon,
 };
 
