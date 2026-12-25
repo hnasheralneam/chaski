@@ -32,7 +32,8 @@ export function SetupPage({ config, onDone, onAuthChange }: Props) {
   const [model, setModel] = useState<DiscoveredModel | null>(null);
   const [adding, setAdding] = useState(false);
   const [showTokenForm, setShowTokenForm] = useState(false);
-  const step = !endpoint ? 1 : !model ? 2 : 3;
+  const [harness, setHarness] = useState(false);
+  const step = harness ? 4 : !endpoint ? 1 : !model ? 2 : 3;
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'auto', '&::before, &::after': { content: '""', flex: '1 0 24px' }, '& > *': { flexShrink: 0 } }}>
@@ -42,15 +43,15 @@ export function SetupPage({ config, onDone, onAuthChange }: Props) {
         <Typography color="text.secondary">Choose the model that does the thinking. You can change it or add more later in <Link href="#/settings">Settings</Link>.</Typography>
       </Stack>
       <Box component="section" aria-labelledby="setup-step" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', p: { xs: 2, md: 3 }, borderRadius: 7, bgcolor: m3Tokens.surfaceContainer }}>
-        <Typography variant="caption" color="text.secondary">Step {step} of 3</Typography>
+        <Typography variant="caption" color="text.secondary">Step {step} of 4</Typography>
         <Typography id="setup-step" component="h2" variant="h6" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>
-          {!endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : `Test ${model.id}`}
+          {harness ? 'Connect your own coding harness (optional)' : !endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : `Test ${model.id}`}
         </Typography>
         {!endpoint
           ? <Services config={config} onPick={(e) => { setOffered(undefined); setEndpoint(e); }} onAdd={() => setAdding(true)} />
           : !model
             ? <Models key={endpoint.id} endpoint={endpoint} initial={offered} onPick={setModel} onBack={() => setEndpoint(null)} />
-            : <Test endpoint={endpoint} model={model} onDone={onDone} onBack={() => setModel(null)} />}
+            : <Test endpoint={endpoint} model={model} onDone={onDone} onBack={() => setModel(null)} harness={harness} setHarness={setHarness} config={config} />}
       </Box>
       {!config.system.managed && (
         <Box component="section" aria-label="Protect access" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', mt: 2, p: { xs: 2, md: 2.5 }, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>
@@ -163,7 +164,17 @@ function Models({ endpoint, initial, onPick, onBack }: { endpoint: Endpoint; ini
   );
 }
 
-function Test({ endpoint, model, onDone, onBack }: { endpoint: Endpoint; model: DiscoveredModel; onDone: Props['onDone']; onBack: () => void }) {
+interface TestProps {
+  endpoint: Endpoint;
+  model: DiscoveredModel;
+  onDone: Props['onDone'];
+  onBack: () => void;
+  harness: boolean;
+  setHarness: (show: boolean) => void;
+  config: SettingsResponse;
+}
+
+function Test({ endpoint, model, onDone, onBack, harness, setHarness, config }: TestProps) {
   const [attempt, setAttempt] = useState(0);
   const [reply, setReply] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -188,12 +199,37 @@ function Test({ endpoint, model, onDone, onBack }: { endpoint: Endpoint; model: 
       const same = Object.entries(settings.models).find(([, m]) => m.endpoint === endpoint.id && m.model === model.id)?.[0];
       const alias = same ?? aliasFor(model.id, endpoint.id, (a) => Object.hasOwn(settings.models, a));
       const added = { endpoint: endpoint.id, model: model.id, context_window: listedContext(model), text_only: model.supports_vision === false };
-      onDone(await api.putSettings({ ...settings, models: same ? settings.models : { ...settings.models, [alias]: added }, default_alias: alias, pi_model_alias: alias }));
+      onDone(await api.putSettings({ ...settings, models: same ? settings.models : { ...settings.models, [alias]: added }, default_alias: alias, coding_agent_model_alias: alias }));
     } catch (e) {
       setError(message(e));
       setSaving(false);
     }
   };
+
+  if (harness) {
+    return (
+      <Stack spacing={2}>
+        <Typography>Install a coding CLI on the machine running Chaski and sign in as the account that runs Chaski. Make sure the command is on its PATH.</Typography>
+        <List>
+          {[
+            ['pi', 'Pi', 'https://pi.dev'],
+            ['claude_code', 'Claude Code', 'https://code.claude.com/docs/en/overview'],
+            ['codex', 'Codex', 'https://developers.openai.com/codex/cli/'],
+            ['vibe', 'Mistral Vibe', 'https://docs.mistral.ai/vibe/code/cli/work-with-cli'],
+            ['opencode', 'OpenCode', 'https://opencode.ai/docs/'],
+          ].map(([id, name, url]) => (
+            <ListItemButton key={id} component="a" href={url} target="_blank" rel="noreferrer">
+              <ListItemText primary={name} secondary={config.system.installed_harnesses?.includes(id) ? 'Detected' : 'Installation guide'} />
+            </ListItemButton>
+          ))}
+        </List>
+        <Typography>Try asking “Use OpenCode to fix the failing tests.” Pi is the default. You can connect a harness later.</Typography>
+        {error && <Typography role="alert" color="error">{error}</Typography>}
+        <Button onClick={() => setHarness(false)} disabled={saving}>Back</Button>
+        <Button variant="contained" loading={saving} onClick={save}>Finish setup</Button>
+      </Stack>
+    );
+  }
 
   return (
     <>
@@ -214,7 +250,7 @@ function Test({ endpoint, model, onDone, onBack }: { endpoint: Endpoint; model: 
         <Button onClick={onBack} disabled={saving}>Back</Button>
         <Box sx={{ flex: 1 }} />
         {reply !== null
-          ? <Button variant="contained" loading={saving} onClick={save}>Start</Button>
+          ? <Button variant="contained" onClick={() => setHarness(true)}>Continue</Button>
           : error && <Button variant="contained" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
       </Stack>
     </>

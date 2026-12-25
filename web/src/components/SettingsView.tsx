@@ -153,7 +153,11 @@ export function SettingsView({ plugins, version, onSaved, onError, onLogout, onC
             endpoints={endpoints} limits={limits} managed={system.managed ? { dashboard: (system.enterprise_url || system.relay_url) } : undefined} onEndpoints={setEndpoints}
             onLimits={(id, next) => setLimits((prev) => ({ ...prev, [id]: { ...prev[id], ...next } }))}
             onRemoved={dropEndpoint}
-            rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })}
+            gateways={<Stack>
+              <label><input type="checkbox" checked={draft.claudeGateway} onChange={(e) => set({ claudeGateway: e.target.checked })} /> Allow Claude Code to retry through the gateway after a login failure</label>
+              <label><input type="checkbox" checked={draft.codexGateway} onChange={(e) => set({ codexGateway: e.target.checked })} /> Allow Codex to retry through the gateway after a login failure</label>
+            </Stack>}
+            rows={draft.models} defaultAlias={draft.defaultAlias} codingAlias={draft.codingAlias} fallbacks={draft.fallbacks} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onCoding={(codingAlias) => set({ codingAlias })}
             onFallbacks={(fallbacks) => set({ fallbacks })}
           />
         </Section>

@@ -17,7 +17,8 @@ interface Props {
   limits: Limits;
   rows: ModelRow[];
   defaultAlias: string;
-  piAlias: string;
+  gateways: React.ReactNode;
+  codingAlias: string;
   fallbacks: string[];
   /** Set when Chaski Enterprise provides the models; its dashboard is where keys are added. */
   managed?: { dashboard?: string };
@@ -27,11 +28,11 @@ interface Props {
   onLimits: (endpoint: string, limits: Record<string, number>) => void;
   onRows: (rows: ModelRow[]) => void;
   onDefault: (alias: string) => void;
-  onPi: (alias: string) => void;
+  onCoding: (alias: string) => void;
   onFallbacks: (chain: string[]) => void;
 }
 
-export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, fallbacks, managed, onEndpoints, onRemoved, onLimits, onRows, onDefault, onPi, onFallbacks }: Props) {
+export function ModelSettings({ endpoints, limits, rows, defaultAlias, codingAlias, gateways, fallbacks, managed, onEndpoints, onRemoved, onLimits, onRows, onDefault, onCoding, onFallbacks }: Props) {
   const [editing, setEditing] = useState<Endpoint | 'new' | null>(null);
   const [browsing, setBrowsing] = useState<{ endpoint: Endpoint; models?: DiscoveredModel[] } | null>(null);
   const [removing, setRemoving] = useState<Endpoint | null>(null);
@@ -44,7 +45,7 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
   const relink = (from: string, to: string) => {
     if (!from) return;
     if (from === defaultAlias) onDefault(to);
-    if (from === piAlias) onPi(to);
+    if (from === codingAlias) onCoding(to);
     if (fallbacks.includes(from)) onFallbacks(fallbacks.map((a) => (a === from ? to : a)));
   };
 
@@ -59,7 +60,7 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
   const setModelName = (row: ModelRow, model: string) => {
     const others = rows.filter((r) => r.key !== row.key);
     const made = !row.alias || row.alias === freeAlias(row.model.trim(), row.endpoint, others);
-    const linked = [defaultAlias, piAlias, ...fallbacks].includes(row.alias);
+    const linked = [defaultAlias, codingAlias, ...fallbacks].includes(row.alias);
     const alias = !made ? row.alias : model.trim() ? freeAlias(model.trim(), row.endpoint, others) : linked ? row.alias : '';
     patch(row.key, { model, alias });
     if (alias) relink(row.alias, alias);
@@ -87,7 +88,7 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
 
   const lockReason = (alias: string) => {
     if (alias && alias === defaultAlias) return 'This is the default model';
-    if (alias && alias === piAlias) return 'The coding agent uses this model';
+    if (alias && alias === codingAlias) return 'The coding agent uses this model';
     return '';
   };
 
@@ -163,8 +164,10 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, piAlias, 
       </Box>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
         {picker('Default for new sessions', defaultAlias, onDefault)}
-        {picker('Coding agent (Pi)', piAlias, onPi)}
+        {picker('Coding agent model', codingAlias, onCoding)}
       </Stack>
+      <Typography variant="body2">Pi and gateway retries use the coding agent model. Other runs use each CLI’s default model.</Typography>
+      {gateways}
       <FallbackChain chain={fallbacks} models={rows.filter((r) => r.alias).map((r) => ({ alias: r.alias, label: labelFor(r) }))} onChange={onFallbacks} />
 
       {editing && (

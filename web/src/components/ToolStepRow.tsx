@@ -106,7 +106,7 @@ export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenS
           {change ? <DiffView diff={change.diff} /> : <StepInput step={step} />}
           {activity.length > 0 && (
             <Box component="pre" sx={{ ...blockSx, color: 'text.secondary', maxHeight: 180, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>
-              {activity.map((a) => [a.payload?.status || a.payload?.type, a.payload?.detail || a.payload?.tool || a.payload?.text].filter(Boolean).join('  ')).join('\n')}
+              {activity.map((a) => [a.payload?.harness, a.payload?.status || a.payload?.type, a.payload?.detail || a.payload?.tool || a.payload?.text].filter(Boolean).join('  ')).join('\n')}
             </Box>
           )}
           {step.result?.payload?.images?.length > 0 && <Box sx={{ p: 1.5, pb: 0 }}><Attachments items={step.result!.payload.images} size={200} /></Box>}

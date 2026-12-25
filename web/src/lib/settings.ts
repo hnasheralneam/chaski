@@ -24,7 +24,9 @@ export interface Settings {
   models: Record<string, { /** Empty for the main gateway. */ endpoint: string; model: string; /** 0 uses the limit the endpoint reports. */ context_window: number; text_only: boolean }>;
   /** Aliases to try, in order, when a session's model fails. */
   fallbacks: string[];
-  pi_model_alias: string;
+  coding_agent_model_alias: string;
+  claude_code_gateway: boolean;
+  codex_gateway: boolean;
   auto_title_mode: 'start' | 'completion' | 'off';
   max_steps: number;
   /** Go on past max_steps while the plan has unfinished items. */
@@ -86,6 +88,7 @@ export interface SystemInfo {
   enterprise_url?: string;
   relay_url?: string;
   team?: TeamStatus;
+  installed_harnesses?: string[];
   unavailable_tools: Record<string, string>;
   /** Why no chat can start: there is no usable default model. */
   model_problem?: string;
@@ -114,7 +117,9 @@ export interface Draft {
   models: ModelRow[];
   defaultAlias: string;
   fallbacks: string[];
-  piAlias: string;
+  codingAlias: string;
+  claudeGateway: boolean;
+  codexGateway: boolean;
   titles: Settings['auto_title_mode'];
   maxSteps: string;
   autoContinue: boolean;
@@ -133,7 +138,9 @@ export const toDraft = (s: Settings): Draft => ({
   models: Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b)).map(([alias, m], key) => ({ key, endpoint: m.endpoint, alias, model: m.model, contextWindow: m.context_window ? String(m.context_window) : '', textOnly: m.text_only })),
   defaultAlias: s.default_alias,
   fallbacks: s.fallbacks ?? [],
-  piAlias: s.pi_model_alias,
+  claudeGateway: s.claude_code_gateway,
+  codexGateway: s.codex_gateway,
+  codingAlias: s.coding_agent_model_alias,
   titles: s.auto_title_mode,
   maxSteps: String(s.max_steps),
   autoContinue: s.auto_continue,
@@ -175,7 +182,9 @@ export function toSettings(d: Draft): Settings {
     models,
     default_alias: d.defaultAlias.trim(),
     fallbacks: d.fallbacks.map((a) => a.trim()).filter((a) => Object.hasOwn(models, a)),
-    pi_model_alias: d.piAlias.trim(),
+    claude_code_gateway: d.claudeGateway,
+    codex_gateway: d.codexGateway,
+    coding_agent_model_alias: d.codingAlias.trim(),
     auto_title_mode: d.titles,
     max_steps: whole('Steps per turn', d.maxSteps),
     auto_continue: d.autoContinue,

@@ -112,7 +112,7 @@ export interface Approval {
   root_id: string;
   tool_call_id: string;
   tool: string;
-  /** What an MCP server says about the tool. */
+  /** Tool description or coding harness and gateway policy. */
   description?: string;
   /** The command, path, or arguments; empty for an MCP call without arguments. */
   subject: string;
