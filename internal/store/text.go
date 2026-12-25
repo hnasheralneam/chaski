@@ -48,3 +48,15 @@ func Truncate(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// CutMiddle shortens s to about its first head and last tail bytes, with note in place of what was between them.
+func CutMiddle(s string, head, tail int, note string) string {
+	if len(s) <= head+tail+len(note)+2 {
+		return s
+	}
+	from := len(s) - tail
+	for from < len(s) && !utf8.RuneStart(s[from]) {
+		from++
+	}
+	return Truncate(s, head) + "\n" + note + "\n" + s[from:]
+}

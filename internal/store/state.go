@@ -55,12 +55,12 @@ func InitState[T any](ctx context.Context, s *Store, key string, create func() (
 }
 
 // SessionsToReview lists sessions that went quiet before the given time with messages not yet checked for lasting facts.
-func (s *Store) SessionsToReview(ctx context.Context, quietSince time.Time) ([]Session, error) {
+func (s *Store) SessionsToReview(ctx context.Context, quietSince time.Time, skip []uuid.UUID) ([]Session, error) {
 	return s.listSessions(ctx, `SELECT `+sessionColumns+` FROM sessions s
-		WHERE NOT hidden AND status = 'idle' AND updated_at < $1 AND EXISTS (
+		WHERE NOT hidden AND status = 'idle' AND updated_at < $1 AND NOT (id = ANY(COALESCE($2::uuid[], '{}'))) AND EXISTS (
 			SELECT 1 FROM session_events e WHERE e.session_id = s.id AND e.seq > s.memory_seq
 			  AND e.kind = 'user/message' AND e.source IN ('web', 'discord'))
-		ORDER BY updated_at LIMIT 5`, quietSince)
+		ORDER BY updated_at LIMIT 5`, quietSince, skip)
 }
 
 // MarkReviewed records that messages up to seq were checked for lasting facts.
