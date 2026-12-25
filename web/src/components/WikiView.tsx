@@ -24,6 +24,7 @@ export function WikiView({ isMobile, onError }: Props) {
   const [shared, setShared] = useState<SharedSpace[]>([]);
   /** Where a new page goes: a space, or '' for a personal page. */
   const [newSpace, setNewSpace] = useState('');
+  const requestedSpace = useRef(location.hash.split('/')[2]);
   /** Of the open shared page; null for a personal or unsaved one. */
   const [info, setInfo] = useState<SharedPageInfo | null>(null);
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
@@ -47,6 +48,12 @@ export function WikiView({ isMobile, onError }: Props) {
       const r = await api.wikiList();
       setPages(r.pages || []);
       setShared(r.shared || []);
+      if (requestedSpace.current && r.shared?.some(s => s.slug === requestedSpace.current)) {
+        setNewSpace(requestedSpace.current);
+        const heading = 'wiki-space-' + requestedSpace.current;
+        requestAnimationFrame(() => document.getElementById(heading)?.scrollIntoView({ block: 'nearest' }));
+        requestedSpace.current = '';
+      }
       if (r.shared_error) onError(new Error(r.shared_error));
     } catch (e) {
       onError(e);
@@ -161,7 +168,7 @@ export function WikiView({ isMobile, onError }: Props) {
         )}
         {shared.map((s) => (
           <Box key={s.slug} component="li" sx={{ listStyle: 'none' }}>
-            <ListSubheader component="div" disableSticky sx={{ bgcolor: 'transparent', lineHeight: 2.6, mt: 1 }}>{s.name} · shared</ListSubheader>
+            <ListSubheader id={'wiki-space-' + s.slug} component="div" disableSticky sx={{ bgcolor: 'transparent', lineHeight: 2.6, mt: 1 }}>{s.name} · shared</ListSubheader>
             {s.pages.map((p) => (
               <ListItemButton key={p} selected={`${s.slug}/${p}` === slug} onClick={() => requestOpen(`${s.slug}/${p}`)} sx={{ minHeight: 42, px: 1.75 }}>
                 <ListItemText primary={p} slotProps={{ primary: { noWrap: true, variant: 'body2' } }} />

@@ -19,7 +19,7 @@ interface Props {
   defaultAlias: string;
   piAlias: string;
   fallbacks: string[];
-  /** Set when Chaski Relay provides the models; its dashboard is where keys are added. */
+  /** Set when Chaski Enterprise provides the models; its dashboard is where keys are added. */
   managed?: { dashboard?: string };
   onEndpoints: (endpoints: Endpoint[]) => void;
   /** An endpoint and its models are gone from the server. */

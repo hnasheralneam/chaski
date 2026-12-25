@@ -106,7 +106,7 @@ function Services({ config, onPick, onAdd }: { config: SettingsResponse; onPick:
   return (
     <>
       <Typography variant="body2" color="text.secondary">
-        {system.managed ? 'Your organization provides the models through Chaski Relay.' : 'Use a provider such as OpenAI, Anthropic, or OpenRouter with your own API key, or a server of your own such as Ollama.'}
+        {system.managed ? 'Your organization provides the models through Chaski Enterprise. If no models appear, ask your administrator to check your role and model access.' : 'Use a provider such as OpenAI, Anthropic, or OpenRouter with your own API key, or a server of your own such as Ollama.'}
       </Typography>
       {endpoints.length > 0 && (
         <List dense sx={{ mt: 1 }}>

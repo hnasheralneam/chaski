@@ -71,6 +71,17 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  async upgradeWorkspace() {
+    const signal = AbortSignal.timeout(120000);
+    await req('/console/api/my/instance/upgrade', { method: 'POST', signal });
+    while (!signal.aborted) {
+      const status = await req<{ ready: boolean; error?: string }>('/console/api/my/ready', { signal, cache: 'no-store' });
+      if (status.error) throw new Error(status.error);
+      if (status.ready) return;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    throw new Error('Workspace is still starting');
+  },
   authStatus: () => req<{ required: boolean; authorized: boolean }>('/api/auth/status'),
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
   logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),

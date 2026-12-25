@@ -50,6 +50,8 @@ export interface TeamUsageLimit {
 }
 
 export interface TeamStatus {
+  chat_url?: string;
+  spaces?: { slug: string; name: string }[];
   username: string;
   display_name?: string;
   is_admin?: boolean;

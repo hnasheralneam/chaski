@@ -150,7 +150,7 @@ export function SettingsView({ plugins, version, onSaved, onError, onLogout, onC
 
         <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>
           <ModelSettings
-            endpoints={endpoints} limits={limits} managed={system.managed ? { dashboard: system.relay_url } : undefined} onEndpoints={setEndpoints}
+            endpoints={endpoints} limits={limits} managed={system.managed ? { dashboard: (system.enterprise_url || system.relay_url) } : undefined} onEndpoints={setEndpoints}
             onLimits={(id, next) => setLimits((prev) => ({ ...prev, [id]: { ...prev[id], ...next } }))}
             onRemoved={dropEndpoint}
             rows={draft.models} defaultAlias={draft.defaultAlias} piAlias={draft.piAlias} fallbacks={draft.fallbacks} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onPi={(piAlias) => set({ piAlias })}
@@ -220,9 +220,9 @@ export function SettingsView({ plugins, version, onSaved, onError, onLogout, onC
               <Button variant="outlined" size="small" startIcon={<LogoutIcon />} onClick={onLogout}>
                 Sign out
               </Button>
-              {system.managed && system.relay_url && (
-                <Button variant="text" size="small" component="a" href={system.relay_url}>
-                  Open Relay dashboard
+              {system.managed && (system.enterprise_url || system.relay_url) && (
+                <Button variant="text" size="small" component="a" href={(system.enterprise_url || system.relay_url)}>
+                  Open Enterprise Console
                 </Button>
               )}
             </Stack>

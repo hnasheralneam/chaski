@@ -1,5 +1,6 @@
 import { activeEvents } from './lib/turns';
 import { GroupDraft } from './components/GroupDraft';
+import { TeamWelcome } from './components/TeamWelcome';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
@@ -219,13 +220,16 @@ export function App() {
   const canLogout = auth === 'ready' && (authRequired || Boolean(config?.system.managed));
   const relayUrl = config?.system.managed ? (config.system.enterprise_url || config.system.relay_url || undefined) : undefined;
   const team = config?.system.team;
+  const [upgrading, setUpgrading] = useState(false);
   const upgradeWorkspace = useCallback(async () => {
     try {
+      setUpgrading(true);
       setToast('Upgrading workspace…');
-      await fetch('/console/api/my/instance/upgrade', { method: 'POST' });
+      await api.upgradeWorkspace();
       window.location.reload();
     } catch (e) {
-      onError(e);
+      setUpgrading(false);
+      onError(new Error((e instanceof Error ? e.message : 'Upgrade failed') + ' · Retry from Account → Upgrade workspace.'));
     }
   }, [onError]);
   const logout = useCallback(async () => {
@@ -266,7 +270,7 @@ export function App() {
   return (
     <>
       <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
-        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgradeWorkspace} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
@@ -276,11 +280,13 @@ export function App() {
         )}
 
         <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
+          {upgrading && <Typography role="status" align="center">Waiting for the upgraded workspace…</Typography>}
           {!connected && (
             <Typography role="status" variant="caption" sx={{ py: 0.75, textAlign: 'center', bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
               Connection lost. Reconnecting…
             </Typography>
           )}
+          {view === 'chat' && !sessionId && config?.system.managed && <TeamWelcome key={team?.username} team={team} model={settingUp ? undefined : modelLabels[config.settings.default_alias] || modelLabels[models[0]]} />}
           {view === 'chat' && detail && detail.session.id === sessionId &&
             <GroupDraft key={sessionId} events={activeEvents(detail.events)} managed={!!config?.system.managed}
               ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
@@ -328,7 +334,7 @@ export function App() {
               )}
             </Suspense>
           )}
-          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 
