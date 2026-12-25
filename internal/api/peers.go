@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"chaski/internal/peer"
@@ -184,7 +185,8 @@ func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) 
 		writeStoreErr(w, err)
 		return
 	}
-	msgs, err := s.store.ListPeerMessages(r.Context(), id, 150)
+	source, _ := strconv.ParseInt(r.URL.Query().Get("source"), 10, 64)
+	msgs, err := s.store.ListPeerMessagesWithSource(r.Context(), id, 150, source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

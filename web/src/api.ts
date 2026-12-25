@@ -212,8 +212,8 @@ export const api = {
   peerChannels: (serverId: string) => req<{ channels: PeerChannel[]; members: PeerMember[] }>(`/api/peers/servers/${serverId}/channels`),
   peerCreateChannel: (serverId: string, body: { kind: 'channel' | 'dm'; name?: string; peer_member_id?: string }) =>
     req(`/api/peers/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(body) }),
-  peerMessages: (channelId: string) =>
-    req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages`),
+  peerMessages: (channelId: string, source?: number) =>
+    req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages${source ? "?source=" + source : ""}`),
   peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human', attachments?: PeerAttachment[]) =>
     req(`/api/peers/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify({ body, mode, attachments }) }),
   peerMarkRead: (channelId: string, seq?: number) =>

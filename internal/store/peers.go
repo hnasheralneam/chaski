@@ -309,15 +309,26 @@ func (s *Store) InsertPeerMessage(ctx context.Context, m PeerMessage) (PeerMessa
 }
 
 func (s *Store) ListPeerMessages(ctx context.Context, channelID uuid.UUID, limit int) ([]PeerMessage, error) {
+	return s.ListPeerMessagesWithSource(ctx, channelID, limit, 0)
+}
+
+// ListPeerMessagesWithSource includes an older linked message from the same channel.
+func (s *Store) ListPeerMessagesWithSource(ctx context.Context, channelID uuid.UUID, limit int, source int64) ([]PeerMessage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
+		WITH recent AS (
+			SELECT * FROM peer_messages WHERE channel_id = $1 ORDER BY remote_seq DESC LIMIT $2
+		)
 		SELECT id, channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, attachments_json, hop_count, context_epoch, created_at
 		FROM (
-			SELECT * FROM peer_messages WHERE channel_id = $1 ORDER BY remote_seq DESC LIMIT $2
+			SELECT * FROM recent
+			UNION ALL
+			SELECT * FROM peer_messages WHERE channel_id = $1 AND remote_seq = $3 AND $3 > 0
+				AND NOT EXISTS (SELECT 1 FROM recent WHERE remote_seq = $3)
 		) sub
-		ORDER BY remote_seq ASC`, channelID, limit)
+		ORDER BY remote_seq ASC`, channelID, limit, source)
 	if err != nil {
 		return nil, err
 	}

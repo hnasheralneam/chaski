@@ -1,3 +1,5 @@
+import { activeEvents } from './lib/turns';
+import { GroupDraft } from './components/GroupDraft';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, UnauthorizedError } from './api';
@@ -279,6 +281,9 @@ export function App() {
               Connection lost. Reconnecting…
             </Typography>
           )}
+          {view === 'chat' && detail && detail.session.id === sessionId &&
+            <GroupDraft key={sessionId} events={activeEvents(detail.events)} managed={!!config?.system.managed}
+              ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
           {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
           {view === 'chat' && !settingUp && (
             <ChatPage
@@ -304,7 +309,7 @@ export function App() {
           )}
           {view !== 'chat' && auth === 'ready' && (
             <Suspense fallback={<ViewFallback />}>
-              {view === 'groups' && <PeersView isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} typing={live.peerTyping} onStartChat={startPluginChat} onOpenWiki={() => navigate('wiki')} onToast={setToast} onError={onError} />}
+              {view === 'groups' && <PeersView key={location.hash} isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} typing={live.peerTyping} onStartChat={startPluginChat} onOpenWiki={() => navigate('wiki')} onToast={setToast} onError={onError} />}
               {view === 'tasks' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
