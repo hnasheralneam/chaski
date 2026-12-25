@@ -308,8 +308,11 @@ ENV
   unset AUTH_TOKEN CHASKI_BIND CHASKI_PORT LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
   write_compose_file container_compose_file
 
-  say "Downloading Chaski and PostgreSQL..."
-  if ! compose pull --quiet; then
+  say "Downloading Chaski and PostgreSQL, about 500 MB the first time. This can take a few minutes..."
+  quiet=--quiet
+  if [ -t 1 ] && [ -t 2 ]; then quiet=""; fi # Docker shows its progress on a terminal
+  # shellcheck disable=SC2086 # no option at all when empty
+  if ! compose pull $quiet; then
     docker image inspect "$IMAGE" </dev/null >/dev/null 2>&1 || die "could not download $IMAGE. Run this script again to retry."
     warn "Could not download everything; using the images that are here."
   fi
