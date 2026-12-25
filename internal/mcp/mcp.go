@@ -106,6 +106,18 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 		if !timeout.Stop() && err == nil {
 			err = errors.New("timed out")
 		}
+		var specs []config.ToolSpec
+		var remote map[string]string
+		if err == nil {
+			specs, remote = toolSpecs(name, listed)
+		}
+		var problem error
+		// Runs once the lock is free: the log asks for Secrets, which takes it.
+		defer func() {
+			if problem != nil {
+				log.Printf("mcp server %q: %v", name, problem)
+			}
+		}()
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if err != nil {
@@ -114,7 +126,7 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 			}
 			c.state, c.err = "failed", err
 			cancel()
-			log.Printf("mcp server %q: %v", name, err)
+			problem = err
 			return
 		}
 		if m.conns[name] != c {
@@ -122,7 +134,7 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 			return
 		}
 		c.session, c.state = session, "ready"
-		c.specs, c.remote = toolSpecs(name, listed)
+		c.specs, c.remote = specs, remote
 	}()
 	return done
 }
