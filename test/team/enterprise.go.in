@@ -1,0 +1,79 @@
+package relay
+
+import (
+	"context"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"testing"
+
+	chat "chaski-relay/pkg/relay"
+)
+
+// Run the real workspace client in its own module, using the same scoped
+// container credential it receives in production.
+func TestWorkspaceBridge(t *testing.T) {
+	for _, mode := range []string{"embedded", "external"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			st := testStore(t)
+			role := testRole(t, st, Role{Name: "engineering"})
+			user := testUser(t, st, "smoke-member", role.ID)
+			if _, err := st.SaveSpace(ctx, Space{Name: "Engineering", Slug: "eng", RoleIDs: []string{role.ID.String()}}); err != nil {
+				t.Fatal(err)
+			}
+			host := httptest.NewUnstartedServer(nil)
+			cfg := &Config{DataDir: t.TempDir(), InternalURL: "http://" + host.Listener.Addr().String()}
+			var externalStore *chat.Store
+			if mode == "external" {
+				db, err := chat.OpenStore(t.TempDir(), "External")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				externalStore = db
+				cfg.ChatAdminToken = RandomHex(24)
+				external := httptest.NewServer(chat.NewServer(db, "test", cfg.ChatAdminToken, "").Handler())
+				defer external.Close()
+				cfg.ChatServerURL = external.URL
+			}
+			bridge, err := OpenChatBridge(cfg, st, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close()
+			members := bridge.chatStore
+			if externalStore != nil {
+				members = externalStore
+			}
+			checkMembers := func(want int) {
+				t.Helper()
+				list, err := members.ListMembers()
+				if err != nil || len(list) != want {
+					t.Fatalf("expected %d active members, got %d: %v", want, len(list), err)
+				}
+			}
+			bridge.SyncAllRoleChannels(ctx)
+			host.Config.Handler = InternalHandlerWith(cfg, st, nil, bridge)
+			host.Start()
+			defer host.Close()
+			client := exec.Command("go", "test", "-count=1", "-run", "^TestEnterpriseWorkspace$", "./internal/peer")
+			client.Dir = os.Getenv("SMOKE_CHASKI")
+			client.Env = append(os.Environ(), "CHASKI_TEAM_URL="+host.URL)
+			client.Stdout = os.Stdout
+			client.Stderr = os.Stderr
+			if err := client.Run(); err != nil {
+				t.Fatal(err)
+			}
+			checkMembers(1)
+			if err := st.DeleteUser(ctx, user.ID); err != nil {
+				t.Fatal(err)
+			}
+			bridge.RevokeUser(ctx, user.Username)
+			checkMembers(0)
+			if status, _ := call(t, host.Config.Handler, user.Username, "GET", "/internal/team", nil); status != 401 {
+				t.Fatalf("deleted workspace still has team access: %d", status)
+			}
+		})
+	}
+}
