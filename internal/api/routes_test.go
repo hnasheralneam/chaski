@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,11 +60,18 @@ func newSite(t *testing.T, token string) *site {
 		t.Fatal(err)
 	}
 	bl := blobs.New(filepath.Join(ws, ".chaski", "blobs"), st)
-	cfg := &config.Config{
-		Server:    config.ServerConfig{AuthToken: token},
-		Workspace: config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"},
-		LiteLLM:   config.LiteLLMConfig{BaseURL: model.URL, DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m", ContextWindow: 9000}}},
+	// Settings routes persist changes to the file loaded at startup.
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("server: {}\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.AuthToken = token
+	cfg.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"}
+	cfg.LiteLLM = config.LiteLLMConfig{BaseURL: model.URL, DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m", ContextWindow: 9000}}}
 	client := llm.NewClient(model.URL, "")
 	mgr := agent.NewManager(cfg, st, client, tools.NewRegistry(cfg, st, w, bl), w)
 	mgr.SetCompactor(compaction.New(cfg, st, client))

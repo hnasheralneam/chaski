@@ -47,7 +47,8 @@ func (f *fakeDiscord) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.log = append(f.log, r.Method+" "+path+" "+string(body))
 	f.next++
 	id := fmt.Sprintf("n%d", f.next)
-	reply := map[string]any{"id": id, "channel_id": "thread"}
+	channel, _, _ := strings.Cut(strings.TrimPrefix(path, "channels/"), "/")
+	reply := map[string]any{"id": id, "channel_id": channel}
 	if strings.HasSuffix(path, "/threads") {
 		reply = map[string]any{"id": "thread-" + id, "parent_id": "home"}
 	} else if r.Method == http.MethodGet {
@@ -239,6 +240,7 @@ func TestApprovalButtons(t *testing.T) {
 	h.until("POST", "started from Web")
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if s, _ := h.st.GetSession(context.Background(), sess.ID); s.DiscordThreadID != nil {
+			sess = s
 			break
 		}
 		if time.Now().After(deadline) {
@@ -257,11 +259,11 @@ func TestApprovalButtons(t *testing.T) {
 			Type: discordgo.InteractionMessageComponent, Data: discordgo.MessageComponentInteractionData{CustomID: "approval:" + id.String() + ":allow"}}})
 	}
 	press(waiting[0].ID, "another-channel")
-	press(uuid.New(), "thread")
+	press(uuid.New(), *sess.DiscordThreadID)
 	if len(h.mgr.Approvals(sess.ID)) != 1 || h.fake.count("POST", "no longer waiting") != 2 {
 		t.Fatal("a button outside the thread was accepted")
 	}
-	press(waiting[0].ID, "thread")
+	press(waiting[0].ID, *sess.DiscordThreadID)
 	h.until("PATCH", "Allowed once.")
 	h.until("POST", "finished")
 }
