@@ -212,6 +212,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
           if (active) setStream({ ...(commitRef.current ?? NOTHING), retry: String(ev.data || '') });
           return;
         case 'approval':
+        case 'credential':
           queueList();
           if (active) queueDetail();
           return;

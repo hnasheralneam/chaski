@@ -112,7 +112,7 @@ func main() {
 		log.Printf("server log: %v", err)
 	}
 	log.SetOutput(serverLog)
-	for _, name := range []string{".env", "mcp.json", "endpoints.json"} {
+	for _, name := range []string{".env", "mcp.json", "endpoints.json", "credentials.json"} {
 		p := filepath.Join(cfg.Workspace.ConfigDir, name)
 		if mode, warn := config.CheckFilePermissions(p); warn {
 			logs.Info("WARNING: %s is readable by others (mode %04o); run chmod 600 %s", p, mode, p)

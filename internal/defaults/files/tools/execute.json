@@ -9,7 +9,8 @@
       "timeout_sec": { "type": "integer", "description": "Seconds to wait before moving the command to the background (default 60)" },
       "run_in_background": { "type": "boolean", "description": "Return at once; use for servers and long builds" },
       "job_id": { "type": "string", "description": "Background job to check" },
-      "kill": { "type": "boolean", "description": "With job_id: stop that job" }
+      "kill": { "type": "boolean", "description": "With job_id: stop that job" },
+      "credentials": { "type": "array", "items": { "type": "string" }, "description": "Names of saved credentials to put in the command's environment. Refer to them as $NAME and never print them" }
     },
     "required": []
   },

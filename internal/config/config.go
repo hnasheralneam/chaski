@@ -55,6 +55,9 @@ type Config struct {
 
 	endpoints     map[string]Endpoint       // by ID, guarded by sessionsMu
 	contextLimits map[string]map[string]int // reported by each endpoint, by its ID and the model name, guarded by sessionsMu
+
+	credentialsMu sync.RWMutex
+	credentials   map[string]Credential // by name
 }
 
 type ServerConfig struct {
@@ -312,6 +315,9 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 		if cfg.endpoints, err = loadEndpoints(filepath.Join(filepath.Dir(path), "endpoints.json")); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.credentials, err = loadCredentials(filepath.Join(filepath.Dir(path), "credentials.json")); err != nil {
+		return nil, err
 	}
 	return &cfg, nil
 }

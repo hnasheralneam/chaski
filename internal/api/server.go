@@ -126,6 +126,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/export", s.handleExport)
 	mux.HandleFunc("DELETE /api/sessions/{id}/jobs/{jid}", s.handleKillJob)
 	mux.HandleFunc("POST /api/approvals/{id}", s.handleDecide)
+	mux.HandleFunc("POST /api/approvals/{id}/credential", s.handleSaveCredential)
+	mux.HandleFunc("GET /api/credentials", s.handleCredentials)
+	mux.HandleFunc("DELETE /api/credentials/{name}", s.handleRemoveCredential)
 
 	mux.HandleFunc("POST /api/uploads", s.handleUpload)
 	mux.HandleFunc("GET /api/blobs/{sha}", s.handleBlob)

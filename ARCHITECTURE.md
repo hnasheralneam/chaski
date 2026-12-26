@@ -37,6 +37,7 @@ $CHASKI_HOME/
 ├── .env                # Optional local secrets (LITELLM_API_KEY, DISCORD_BOT_TOKEN, AUTH_TOKEN)
 ├── .defaults.json      # Hashes of the shipped prompt and tools, as last written
 ├── endpoints.json      # Added model endpoints with their API keys (0600), written by the Settings page
+├── credentials.json    # Logins the user saved for commands (0600), written when the user answers request_credential
 ├── config.yaml         # Server, Postgres DSN, LiteLLM aliases, Search, Pi, Discord, approvals, memory, ui
 ├── mcp.json            # Optional MCP servers, in the common `mcpServers` format
 ├── system_prompt.md    # Concise (< 450 tokens) static system prompt
@@ -122,6 +123,14 @@ Before a tool runs, the `approvals` rules in `config.yaml` are checked in order.
 
 - `ask` pauses the turn (`waiting`) until the user allows it once, allows that tool and reason for the rest of the session, or declines with an optional note. Requests show in the web UI and as Discord buttons; a subagent's requests show in its parent session.
 - Sessions with `approval = full` skip `ask` but still obey `deny`.
+
+### Credentials
+
+`request_credential` (`internal/agent/credential.go`) asks the user for named fields, each an environment variable. The values go through `POST /api/approvals/{id}/credential` into `credentials.json` (`internal/config/credentials.go`); events, the tool result, and the API carry only names. `execute` takes the names of saved credentials in `credentials` and puts their fields in the environment of that one command. This asks as "Uses the saved credential …", also when a rule allows the command; `deny` and full access work as usual. The per-turn context lists the saved names, and Settings > Credentials removes them.
+
+Fields marked secret are redacted from tool output when they have 8 characters or more. As elsewhere, this guards against accidents: commands run as the user that owns `credentials.json`, and a command that has a credential can send it anywhere.
+
+These requests are broadcast as `credential` events instead of `approval`, so only clients that can take a value safely show them. A subagent's requests show in its parent session.
 - Rules guard against mistakes, not against a hostile model: a command can be written to avoid a pattern.
 
 ### Images and files

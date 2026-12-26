@@ -88,6 +88,9 @@ func (a *SessionActor) volatileContext(sess *store.Session) string {
 	if sess.Approval == store.ApprovalPlan {
 		line += "\n[Mode: plan (read-only) — Explore with read, search, browser, and question tools. File writes, edits, and command execution are disabled. End your turn with a clear, actionable plan for the user to review before switching to execution mode.]"
 	}
+	if c := a.mgr.cfg.CredentialContext(); c != "" {
+		line += "\n" + c
+	}
 	if a.mgr.cfg.TeamContext != nil {
 		if t := a.mgr.cfg.TeamContext(); t != "" {
 			line += "\n" + t

@@ -8,6 +8,7 @@ import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { AccessTokenSetting } from './AccessTokenSetting';
 import { ApprovalRules } from './ApprovalRules';
+import { CredentialsSetting } from './CredentialsSetting';
 import { DiscordSetting } from './DiscordSetting';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
@@ -27,7 +28,7 @@ interface Props {
 }
 
 /** In the order they appear on the page. */
-const SECTIONS = ['Updates', 'Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
+const SECTIONS = ['Updates', 'Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Credentials', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
 type SectionTitle = (typeof SECTIONS)[number];
 
 function Section({ title, hint, children }: { title: SectionTitle; hint?: string; children: ReactNode }) {
@@ -211,6 +212,10 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
 
         <Section title="Permissions" hint="Checked from top to bottom; the first match decides, and anything else is allowed. Sessions with full access skip the questions but still obey Deny.">
           <ApprovalRules rules={draft.approvals} onChange={(approvals) => set({ approvals })} />
+        </Section>
+
+        <Section title="Credentials" hint="Logins you gave Chaski for its commands. The values stay on the server and are not shown to the model.">
+          <CredentialsSetting version={version} onError={onError} />
         </Section>
 
         <Section title="Compaction" hint="Older messages are summarized when a session nears its model's context limit.">

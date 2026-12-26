@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -170,10 +171,11 @@ func NewJobManager() *JobManager {
 	return &JobManager{jobs: make(map[string]*Job)}
 }
 
-// Start runs a command in its own process group.
-func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, onOutput func(string)) (*Job, error) {
+// Start runs a command in its own process group, with env on top of the server's environment.
+func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, env []string, onOutput func(string)) (*Job, error) {
 	cmd := exec.Command("bash", "-lc", command)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// A process left behind with "&" keeps the output pipe open; do not wait for it once the command itself exits.
 	cmd.WaitDelay = time.Second

@@ -84,6 +84,7 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 	reg.Register("coding_agent", tools.Typed(m.RunCodingAgent))
 	reg.Register(goalTool, tools.Typed(m.runGoalTool))
 	reg.Register(questionTool, tools.Typed(m.runQuestionTool))
+	reg.Register(credentialTool, tools.Typed(m.runCredentialTool))
 	reg.Jobs.OnChange = m.jobChanged
 	cfg.OnSettings = func() { m.Broadcast(StreamEvent{Type: "settings_updated"}) }
 	return m

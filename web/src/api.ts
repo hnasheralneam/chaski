@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
 
 export interface UpdateStatus {
   installed: string;
@@ -181,6 +181,10 @@ export const api = {
     req<Attachment>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
   decide: (id: string, decision: Decision, note = '', answers?: QuestionAnswer[]) =>
     req(`/api/approvals/${id}`, { method: 'POST', body: JSON.stringify({ decision, note, ...(answers ? { answers } : {}) }) }),
+  saveCredential: (id: string, values: Record<string, string>) =>
+    req(`/api/approvals/${id}/credential`, { method: 'POST', body: JSON.stringify({ values }) }),
+  credentials: () => req<{ credentials: SavedCredential[] }>('/api/credentials'),
+  removeCredential: (name: string) => req(`/api/credentials/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   killJob: (id: string, jobId: string) => req(`/api/sessions/${id}/jobs/${jobId}`, { method: 'DELETE' }),
   branch: (id: string, seq: number) => req<Session>(`/api/sessions/${id}/branch`, { method: 'POST', body: JSON.stringify({ seq }) }),
   changes: (id: string) => req<{ changes: FileChange[] }>(`/api/sessions/${id}/changes`),

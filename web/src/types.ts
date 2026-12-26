@@ -106,6 +106,20 @@ export interface QuestionAnswer {
   text?: string;
 }
 
+/** Values the agent asks the user to save. It never gets to see them. */
+export interface CredentialRequest {
+  name: string;
+  fields: { name: string; label?: string; secret: boolean }[];
+  /** One of this name is saved, and the fields change it. */
+  exists?: boolean;
+}
+
+export interface SavedCredential {
+  name: string;
+  fields: string[];
+  updated_at: string;
+}
+
 export interface Approval {
   id: string;
   session_id: string;
@@ -118,6 +132,7 @@ export interface Approval {
   subject: string;
   reason: string;
   questions?: QuestionPrompt[];
+  credential?: CredentialRequest;
   created_at: string;
 }
 

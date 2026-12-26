@@ -25,6 +25,9 @@ func (c *Config) Redact(text string) string {
 	for _, e := range c.Endpoints() {
 		redact(e.APIKey)
 	}
+	for _, secret := range c.credentialSecrets() {
+		redact(secret)
+	}
 	if c.ExtraSecrets != nil {
 		for _, secret := range c.ExtraSecrets() {
 			redact(secret)

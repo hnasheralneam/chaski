@@ -11,6 +11,7 @@ import { m3Tokens, segmented } from '../theme/m3';
 import type { Attachment, Session, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
 import { AsideCard, type AsideQuestion } from './AsideCard';
+import { CredentialCard } from './CredentialCard';
 import { QuestionCard } from './QuestionCard';
 import { ChatView } from './ChatView';
 import { Composer, type SendMode } from './Composer';
@@ -176,7 +177,16 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
             <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
           {approvals[0] && (
-            approvals[0].questions?.length ? (
+            approvals[0].credential ? (
+              <CredentialCard
+                key={approvals[0].id}
+                approval={approvals[0]}
+                more={approvals.length - 1}
+                asker={asker}
+                onSave={(values) => attempt(() => api.saveCredential(approvals[0].id, values))}
+                onDecline={() => attempt(() => api.decide(approvals[0].id, 'deny'))}
+              />
+            ) : approvals[0].questions?.length ? (
               <QuestionCard
                 key={approvals[0].id}
                 approval={approvals[0]}

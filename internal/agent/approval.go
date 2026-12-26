@@ -22,7 +22,7 @@ const (
 	DecisionAllow   = "allow"
 	DecisionSession = "session" // allow, and stop asking for this reason in this session
 	DecisionDeny    = "deny"
-	DecisionAnswer  = "answer" // answered a question tool prompt
+	DecisionAnswer  = "answer" // answered a question, or gave a credential
 )
 
 // planAllowedBuiltins are the built-in tools permitted while a session is in plan mode.
@@ -60,7 +60,9 @@ type Approval struct {
 	Subject     string           `json:"subject"`
 	Reason      string           `json:"reason"`
 	Questions   []QuestionPrompt `json:"questions,omitempty"`
-	CreatedAt   time.Time        `json:"created_at"`
+	// Credential asks for values to save instead of a decision.
+	Credential *CredentialRequest `json:"credential,omitempty"`
+	CreatedAt  time.Time          `json:"created_at"`
 
 	answer chan approvalAnswer
 }
@@ -221,7 +223,14 @@ func (m *Manager) Decide(id uuid.UUID, decision, note, source string) error {
 	default:
 		return fmt.Errorf("unknown decision %q", decision)
 	}
-	req := m.takeApproval(id)
+	m.approvalMu.Lock()
+	req := m.approvals[id]
+	if req != nil && decision != DecisionDeny && (req.IsQuestion() || req.Credential != nil) {
+		m.approvalMu.Unlock()
+		return errors.New("this request needs an answer, not permission")
+	}
+	delete(m.approvals, id)
+	m.approvalMu.Unlock()
 	if req == nil {
 		return ErrApprovalGone
 	}
@@ -230,8 +239,13 @@ func (m *Manager) Decide(id uuid.UUID, decision, note, source string) error {
 }
 
 func (m *Manager) broadcastApproval(req *Approval, status string) {
-	m.Broadcast(StreamEvent{Type: "approval", SessionID: req.RootID.String(), Status: status, Data: req})
+	// Clients that can take a credential safely listen for its own event.
+	event := "approval"
+	if req.Credential != nil {
+		event = "credential"
+	}
+	m.Broadcast(StreamEvent{Type: event, SessionID: req.RootID.String(), Status: status, Data: req})
 	if req.SessionID != req.RootID {
-		m.Broadcast(StreamEvent{Type: "approval", SessionID: req.SessionID.String(), Status: status})
+		m.Broadcast(StreamEvent{Type: event, SessionID: req.SessionID.String(), Status: status})
 	}
 }

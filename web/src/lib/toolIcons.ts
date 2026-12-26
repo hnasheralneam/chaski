@@ -3,6 +3,7 @@ import BrowserIcon from '@mui/icons-material/TravelExplore';
 import ChecklistIcon from '@mui/icons-material/ChecklistOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import FileIcon from '@mui/icons-material/DescriptionOutlined';
+import KeyIcon from '@mui/icons-material/KeyOutlined';
 import QuestionIcon from '@mui/icons-material/HelpOutlineOutlined';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
@@ -20,6 +21,7 @@ const ICONS: [RegExp, typeof ToolIcon][] = [
   [/agent/, AgentIcon],
   [/^(execute|job)/, TerminalIcon],
   [/^todo/, ChecklistIcon],
+  [/^request_credential$/, KeyIcon],
   [/^question$/, QuestionIcon],
   [/^schedule/, ScheduleIcon],
   [/^settings$/, SettingsIcon],

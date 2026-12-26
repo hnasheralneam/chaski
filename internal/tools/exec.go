@@ -37,6 +37,8 @@ type executeArgs struct {
 	RunInBackground bool   `json:"run_in_background"`
 	JobID           string `json:"job_id"`
 	Kill            bool   `json:"kill"`
+	// Credentials names saved credentials whose fields the command gets as environment variables.
+	Credentials []string `json:"credentials"`
 }
 
 // runExecute runs a command, or checks on one that runs in the background. A command that outlives its timeout
@@ -52,7 +54,11 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 	if a.Cwd != "" {
 		dir = resolvePath(ec.Workspace, a.Cwd)
 	}
-	job, err := r.Jobs.Start(ec.SessionID, dir, a.Command, ec.OnOutput)
+	env, err := r.cfg.CredentialEnv(a.Credentials)
+	if err != nil {
+		return Output{}, err
+	}
+	job, err := r.Jobs.Start(ec.SessionID, dir, a.Command, env, ec.OnOutput)
 	if err != nil {
 		return Output{}, err
 	}
