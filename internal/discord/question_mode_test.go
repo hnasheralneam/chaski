@@ -88,15 +88,7 @@ func TestDiscordModeAndQuestion(t *testing.T) {
 		},
 	})
 
-	// Wait for the assistant to finish with the answer.
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if h.fake.count("POST", "You picked Alpha") > 0 {
-			break
-		}
-	}
-	if h.fake.count("POST", "You picked Alpha") == 0 {
-		t.Fatalf("expected Discord thread to receive assistant reply; log=%v", h.fake.log)
-	}
+	h.until("POST", "You picked Alpha")
 
 	// Switch mode to full via !mode full.
 	h.say(*sess.DiscordThreadID, "m2", "!mode full")
@@ -107,7 +99,5 @@ func TestDiscordModeAndQuestion(t *testing.T) {
 	if updated.Approval != store.ApprovalFull {
 		t.Fatalf("approval after !mode full = %q, want full", updated.Approval)
 	}
-	if !strings.Contains(strings.Join(h.fake.log, "\n"), "Mode set to **full**") {
-		t.Fatal("expected mode confirmation in Discord")
-	}
+	h.until("POST", "Mode set to **full**")
 }
