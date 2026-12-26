@@ -39,7 +39,17 @@ jobs:
       - name: Test
         env:
           TEST_DATABASE_URL: postgres://chaski:chaski@localhost:5432/postgres?sslmode=disable
-        run: go test -race ./...
+        shell: bash
+        run: |
+          go test -race ./... | tee "$RUNNER_TEMP/go-test.log"
+      - name: Annotate failing Go tests
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/go-test.log" ]; then
+            awk '/^--- FAIL:/ {print "::error::" $0; detail=1; next}
+                 detail {print "::error::" substr($0, 1, 400); detail=0}
+                 /^FAIL[[:space:]]/ {print "::error::" $0}' "$RUNNER_TEMP/go-test.log"
+          fi
 
   web:
     runs-on: ubuntu-latest
