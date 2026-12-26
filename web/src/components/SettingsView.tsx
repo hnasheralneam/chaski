@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import LogoutIcon from '@mui/icons-material/Logout';
-import { api, UnauthorizedError } from '../api';
+import { api, type UpdateStatus, UnauthorizedError } from '../api';
 import { m3Tokens, mono } from '../theme/m3';
 import { rebase, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SystemInfo } from '../lib/settings';
 import type { PluginSummary } from '../types';
@@ -16,6 +16,7 @@ import { SectionedPage, sectionProps } from './SectionedPage';
 import { Loader } from './Shapes';
 
 interface Props {
+  updates?: UpdateStatus;
   plugins: PluginSummary[];
   /** Changes when the settings were changed anywhere. */
   version: number;
@@ -26,7 +27,7 @@ interface Props {
 }
 
 /** In the order they appear on the page. */
-const SECTIONS = ['Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
+const SECTIONS = ['Updates', 'Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
 type SectionTitle = (typeof SECTIONS)[number];
 
 function Section({ title, hint, children }: { title: SectionTitle; hint?: string; children: ReactNode }) {
@@ -66,7 +67,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ plugins, version, onSaved, onError, onLogout, onConfig }: Props) {
+export function SettingsView({ updates, plugins, version, onSaved, onError, onLogout, onConfig }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -144,8 +145,31 @@ export function SettingsView({ plugins, version, onSaved, onError, onLogout, onC
   );
 
   return (
-    <SectionedPage title="Settings" sections={SECTIONS} actions={actions} error={error}>
+    <SectionedPage title="Settings" sections={updates ? SECTIONS : SECTIONS.slice(1)} actions={actions} error={error}>
       <Box component="fieldset" disabled={saving} sx={{ minWidth: 0, m: 0, p: 0, border: 0 }}>
+        {updates && <Section title="Updates">
+          <Stack spacing={1}>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+              Installed {updates.installed} · {updates.channel === 'git' ? 'Git main' : 'Versioned releases'} · Automatic patches {updates.automatic ? 'on' : 'off'}
+            </Typography>
+            {updates.pin && <Typography variant="body2">Pinned to {updates.pin}. Set CHASKI_VERSION=latest when running the installer to unpin.</Typography>}
+            {updates.available ? <>
+              <Link href={`https://github.com/hnasheralneam/chaski/${updates.channel === 'git' ? 'commit/' : 'releases/tag/'}${updates.available}`} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
+                Available {updates.available}
+              </Link>
+              {updates.automatic && updates.patch && <Typography variant="body2">Next automatic patch is {updates.patch}.</Typography>}
+              <Typography variant="body2">{updates.channel === 'git'
+                ? 'Pull the main image and recreate the Chaski service, or rebuild the binary from main and restart.'
+                : 'Run install.sh with the same CHASKI_DIR to upgrade. Restart Chaski if you run it directly.'}</Typography>
+            </> : <Typography variant="body2">{{
+              current: 'Up to date', unknown: 'Unable to compare this build', disabled: 'Update checks disabled',
+              checking: updates.failed ? 'Waiting to retry' : 'Checking for updates…', available: '',
+            }[updates.state]}</Typography>}
+            {updates.checked && <Typography variant="caption">Last checked {new Date(updates.checked).toLocaleString()}</Typography>}
+            {updates.failed && <Typography variant="body2">The latest check failed. Chaski will retry automatically.</Typography>}
+            {updates.outcome && <Typography variant="body2">{updates.outcome}</Typography>}
+          </Stack>
+        </Section>}
         <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>
 
         <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>

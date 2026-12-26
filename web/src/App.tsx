@@ -3,7 +3,7 @@ import { GroupDraft } from './components/GroupDraft';
 import { TeamWelcome } from './components/TeamWelcome';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
-import { api, UnauthorizedError } from './api';
+import { api, type UpdateStatus, UnauthorizedError } from './api';
 import { modelChoices } from './lib/models';
 import type { SettingsResponse } from './lib/settings';
 import { clearDraft } from './lib/drafts';
@@ -220,6 +220,32 @@ export function App() {
   const canLogout = auth === 'ready' && (authRequired || Boolean(config?.system.managed));
   const relayUrl = config?.system.managed ? (config.system.enterprise_url || config.system.relay_url || undefined) : undefined;
   const team = config?.system.team;
+  const [updates, setUpdates] = useState<UpdateStatus>();
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem('chaski.dismissedBuild'); } catch { return null; }
+  });
+  const canSeeUpdates = auth === 'ready' && config && (!config.system.managed || (team?.username && team.is_admin));
+  useEffect(() => {
+    if (!canSeeUpdates) { setUpdates(undefined); return; }
+    let closed = false;
+    let timer: number;
+    async function refresh() {
+      try {
+        const status = await api.updates();
+        if (closed) return;
+        setUpdates(status);
+        timer = window.setTimeout(refresh, status.state === 'checking' && !status.failed ? 5000 : 300000);
+      } catch {
+        if (!closed) {
+          setUpdates(undefined);
+          timer = window.setTimeout(refresh, 60000);
+        }
+      }
+    }
+    refresh();
+    return () => { closed = true; clearTimeout(timer); };
+  }, [canSeeUpdates, view, live.settingsVersion]);
+  const availableBuild = canSeeUpdates ? updates?.available : undefined;
   const [upgrading, setUpgrading] = useState(false);
   const upgradeWorkspace = useCallback(async () => {
     try {
@@ -280,6 +306,15 @@ export function App() {
         )}
 
         <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
+          {availableBuild && availableBuild !== dismissed && view !== 'settings' && (
+            <Stack direction="row" alignItems="center" justifyContent="center" sx={{ bgcolor: m3Tokens.primaryContainer }}>
+              <Button onClick={() => navigate('settings')}>Chaski {updates?.channel === 'git' ? availableBuild.slice(0, 12) : availableBuild} available · View updates</Button>
+              <Button onClick={() => {
+                setDismissed(availableBuild);
+                try { localStorage.setItem('chaski.dismissedBuild', availableBuild); } catch { /* Session only. */ }
+              }}>Dismiss</Button>
+            </Stack>
+          )}
           {upgrading && <Typography role="status" align="center">Waiting for the upgraded workspace…</Typography>}
           {!connected && (
             <Typography role="status" variant="caption" sx={{ py: 0.75, textAlign: 'center', bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
@@ -320,7 +355,7 @@ export function App() {
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
               {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-              {view === 'settings' && <SettingsView plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
+              {view === 'settings' && <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
               {view === 'plugin' && pluginId && (
                 <PluginView
                   key={pluginId}

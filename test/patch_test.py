@@ -1,0 +1,128 @@
+"""Run the installer's generated host updater with local release and service fixtures."""
+import hashlib
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = (pathlib.Path(__file__).resolve().parents[1] / "install.sh").read_text().split("<<'PATCH'\n")[1].split("\nPATCH\n")[0]
+POLICY = "CHASKI_AUTO_PATCH=yes\nCHASKI_CHANNEL=release\nCHASKI_UPDATE_CHECKS=yes\nCHASKI_PIN=\n"
+
+
+class PatchTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        (self.root / "data").mkdir()
+        (self.root / "patch").write_text(SCRIPT)
+        (self.root / "data/.env").write_text(POLICY)
+        (self.root / ".env").write_text(POLICY)
+        self.program("chaski", 'echo v1.2.4')
+        self.program("systemctl", '''
+echo "$*" >>actions
+if [ "$2" = restart ] && [ -e fail ]; then rm fail; exit 1; fi
+''')
+        self.program("curl", '''
+case "$2" in
+  */SHA256SUMS)
+    sha256sum candidate | sed "s/candidate/chaski-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')/" >"$4" ;;
+  */chaski-linux-*) cp candidate "$4" ;;
+  *) echo '{"required":true}' ;;
+esac
+''')
+        self.program("candidate", 'echo chaski v1.2.4')
+        self.program("docker", '''
+echo "$*" >>actions
+case "$*" in
+  "compose exec -T chaski chaski --latest-patch") echo v1.2.4 ;;
+  "image inspect"*"chaski:1.2.4") echo ghcr.io/hnasheralneam/chaski@sha256:new ;;
+  "image inspect"*) echo ghcr.io/hnasheralneam/chaski@sha256:old ;;
+  "run "*) echo chaski v1.2.4 ;;
+  "compose ps"*) echo container ;;
+  "inspect "*) echo id ;;
+  "compose up"*) if [ -e fail ]; then rm fail; exit 1; fi ;;
+  "compose exec -T chaski chaski --version") echo chaski v1.2.4 ;;
+  "compose exec"*) cat >data/.update-result ;;
+esac
+''')
+
+    def program(self, name, body):
+        file = self.root / name
+        file.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        file.chmod(0o755)
+
+    def patch(self, mode="direct", want=0):
+        result = subprocess.run(["sh", "patch", mode, "test", "url", str(self.root / "chaski")],
+                                cwd=self.root, env=dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin"),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, want, result.stdout + result.stderr)
+
+    def test_installer_policy(self):
+        self.program("pi", "exit 0")
+        self.program("node", "echo 22")
+        self.program("systemctl", "exit 0")
+        self.program("curl", 'cp "${2#file://}" "$4"')
+        asset = self.root / ("chaski-linux-" + {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine])
+        asset.write_bytes((self.root / "candidate").read_bytes())
+        (self.root / "SHA256SUMS").write_text(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
+        folder = self.root / "installation"
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:" + os.environ["PATH"],
+                   CHASKI_MODE="direct", CHASKI_DATABASE_URL="postgres://localhost/chaski",
+                   CHASKI_DIR=str(folder), CHASKI_INSTALL_DIR=str(self.root / "bin"),
+                   CHASKI_DOWNLOAD_URL=self.root.as_uri(), CHASKI_START="no", CHASKI_DESKTOP="no",
+                   CHASKI_PORT="19251", CHASKI_VERSION="v1.2.4")
+        installer = pathlib.Path(__file__).resolve().parents[1] / "install.sh"
+        for version, expected in [("v1.2.4", "v1.2.4"), ("", "v1.2.4"), ("latest", "")]:
+            env["CHASKI_VERSION"] = version
+            result = subprocess.run(["sh", str(installer)], env=env, cwd=self.root, text=True,
+                                    capture_output=True, timeout=15, start_new_session=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            settings = (folder / "data/.env").read_text()
+            self.assertIn("CHASKI_AUTO_PATCH=no", settings)
+            self.assertIn(f"CHASKI_PIN={expected}\n", settings)
+
+    def test_direct(self):
+        self.patch()
+        self.assertEqual((self.root / "chaski").read_bytes(), (self.root / "candidate").read_bytes())
+
+    def test_download_failure(self):
+        (self.root / "candidate").unlink()
+        self.patch(want=1)
+        self.assertNotIn("restart", (self.root / "actions").read_text())
+
+    def test_direct_rollback(self):
+        old = (self.root / "chaski").read_bytes()
+        (self.root / "fail").touch()
+        self.patch(want=1)
+        self.assertEqual((self.root / "chaski").read_bytes(), old)
+        self.assertEqual((self.root / "actions").read_text().count("restart"), 2)
+
+    def test_compose(self):
+        self.patch("container")
+        self.assertIn("@sha256:new", (self.root / ".env").read_text())
+
+    def test_compose_rollback(self):
+        (self.root / "fail").touch()
+        self.patch("container", 1)
+        self.assertIn("@sha256:old", (self.root / ".env").read_text())
+
+    def test_disabled_or_pinned(self):
+        for setting in ("AUTO_PATCH=no", "PIN=v1.2.3", "CHANNEL=git", "UPDATE_CHECKS=no"):
+            name = setting.split("=")[0]
+            lines = [line for line in POLICY.splitlines() if not line.startswith(f"CHASKI_{name}=")]
+            (self.root / "data/.env").write_text("\n".join(lines + ["CHASKI_" + setting]) + "\n")
+            self.patch()
+            self.assertFalse((self.root / "actions").exists())
+
+    def test_lock(self):
+        import fcntl
+        with (self.root / ".patch.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.patch()
+            self.assertFalse((self.root / "actions").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

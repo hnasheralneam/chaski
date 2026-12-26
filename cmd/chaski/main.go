@@ -39,6 +39,7 @@ import (
 	"chaski/internal/store"
 	"chaski/internal/team"
 	"chaski/internal/tools"
+	"chaski/internal/updates"
 	"chaski/internal/wiki"
 	"chaski/web"
 )
@@ -66,7 +67,16 @@ func main() {
 	}
 	home := flag.String("home", "", "path to CHASKI_HOME directory holding config and agent data (default: $CHASKI_HOME or ./data)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	patch := flag.Bool("latest-patch", false, "print the newest available patch tag for this build")
 	flag.Parse()
+	if *patch {
+		tag, err := updates.LatestPatch(version)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(tag)
+		return
+	}
 	if *showVersion {
 		fmt.Println("chaski", version)
 		return
@@ -221,6 +231,7 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	srv := api.NewServer(ctx, api.Deps{
+		Updates: updates.New(ctx, homeDir, version),
 		Config: cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}

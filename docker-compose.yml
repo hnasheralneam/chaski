@@ -10,6 +10,10 @@ services:
         condition: service_healthy
     # Taken from an .env file next to this one.
     environment:
+      CHASKI_CHANNEL: "${CHASKI_CHANNEL:-}"
+      CHASKI_UPDATE_CHECKS: "${CHASKI_UPDATE_CHECKS:-yes}"
+      CHASKI_PIN: "${CHASKI_PIN:-}"
+      CHASKI_AUTO_PATCH: "${CHASKI_AUTO_PATCH:-no}"
       DATABASE_URL: postgres://chaski:chaski@postgres:5432/chaski?sslmode=disable
       LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
       LITELLM_MODEL: ${LITELLM_MODEL:-}

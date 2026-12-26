@@ -132,6 +132,28 @@ For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Pushing a tag such as `v0.1.0` runs the tests, then publishes binaries for Linux and macOS and the container image. The installer uses the latest release; every push to `main` updates only the image tagged `main`.
 
+### Update notices and automatic patches
+
+Settings → Updates shows the installed build, the last successful check, and a link to the newer build. Everyone with access sees the notice on a personal installation. On managed instances only signed-in Enterprise admins can see it. Dismissing the notice in a browser hides that build until a new one appears.
+
+The installer remembers these choices in `.env` (direct installs use `data/.env`). Set them when running the installer again to change policy.
+
+- `CHASKI_CHANNEL=release` follows stable versioned releases by default. `CHASKI_VERSION=v1.2.3` pins a release across installer runs. Set `CHASKI_VERSION=latest` to unpin.
+- `CHASKI_CHANNEL=git` follows the main branch. Compose pulls the main image. Direct installs build main from a fresh clone and need Git, Go and Node.js with npm as in the source build instructions. Run the installer again for each Git upgrade. For a manual source build, embed the revision with `go build -ldflags "-X main.version=$(git rev-parse HEAD)" -o chaski ./cmd/chaski`.
+- `CHASKI_UPDATE_CHECKS=yes` checks the public GitHub API at startup and daily. Git checks include the installed commit SHA. Set it to `no` to disable checks and automatic patches.
+- `CHASKI_AUTO_PATCH=yes` opts into daily patch installations on Linux with user systemd, curl and flock. The default is `no`. This works for managed and unmanaged instances installed with the official installer. The timer selects the highest stable patch on the installed major and minor line, even when a newer minor is available. Git builds and pinned releases require manual deployment.
+
+For example, to opt in on an existing installation, run the following from the source checkout with the same user and installation folder:
+
+```sh
+CHASKI_CHANNEL=release CHASKI_VERSION=latest CHASKI_AUTO_PATCH=yes sh install.sh
+```
+
+The host needs an active systemd user manager and access to Docker for Compose. For direct installs, stop the foreground process first. The installer creates a user service and uses `$CHASKI_DIR/bin/chaski` unless you set a writable `CHASKI_INSTALL_DIR`. Use a separate binary directory per automatic installation. The user timer runs between 04:00 and 04:45 local time and catches up after downtime. Use `systemctl --user list-timers 'chaski-*-patch.timer'` to find the unit, and `journalctl --user -u <unit>-patch.service` to inspect its logs. Rerun the installer with `CHASKI_AUTO_PATCH=no` to disable the timer.
+
+A patch restarts Chaski and may interrupt sessions. The updater checks the binary checksum or pins the downloaded container digest, then checks the local auth status endpoint. If startup fails it tries to restore the previous build. Patch releases must keep the database readable by the previous patch. Settings shows the last installation or failure.
+
+
 ## License
 
 [Business Source License 1.1](LICENSE). You may use Chaski, also in production, but not to offer a competing paid product. Each version becomes available under MPL 2.0 four years after it is published. This is source-available, not open source.

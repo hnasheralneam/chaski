@@ -12,6 +12,9 @@
 #   CHASKI_START         direct: yes starts Chaski at the end
 #   CHASKI_INSTALL_DIR   direct: where the program goes (default: /usr/local/bin)
 #   CHASKI_VERSION       a release such as v0.2.0 (default: latest)
+#   CHASKI_CHANNEL       release or git (main image)
+#   CHASKI_UPDATE_CHECKS yes (default) or no
+#   CHASKI_AUTO_PATCH    yes or no (default)
 # For testing and forks:
 #   CHASKI_REPO, CHASKI_IMAGE, CHASKI_DESKTOP_IMAGE, CHASKI_DOWNLOAD_URL (a folder with the binaries and SHA256SUMS), CHASKI_PROJECT (the name
 #   of the containers and volumes), CHASKI_WAIT (seconds to wait for the first answer)
@@ -226,7 +229,9 @@ desktop_on() {
 # choose_desktop sets ADD_DESKTOP. It asks once: an installation remembers the answer as COMPOSE_PROFILES.
 choose_desktop() {
   ADD_DESKTOP=no
-  DESKTOP_IMAGE="${CHASKI_DESKTOP_IMAGE:-ghcr.io/$REPO-desktop:${VERSION#v}}"
+  desktop_tag="${VERSION#v}"
+  if [ "$channel" = git ]; then desktop_tag=latest; fi
+  DESKTOP_IMAGE="${CHASKI_DESKTOP_IMAGE:-ghcr.io/$REPO-desktop:$desktop_tag}"
   if desktop_on; then return 0; fi
   if [ -z "${CHASKI_DESKTOP:-}" ]; then
     if [ "$TTY" = no ] || ! docker_works; then return 0; fi
@@ -305,12 +310,16 @@ $MARK
 name: $PROJECT
 services:
   chaski:
-    image: $IMAGE
+    image: \${CHASKI_PATCH_IMAGE:-$IMAGE}
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
+      CHASKI_CHANNEL: "\${CHASKI_CHANNEL:-release}"
+      CHASKI_UPDATE_CHECKS: "\${CHASKI_UPDATE_CHECKS:-yes}"
+      CHASKI_PIN: "\${CHASKI_PIN:-}"
+      CHASKI_AUTO_PATCH: "\${CHASKI_AUTO_PATCH:-no}"
       DATABASE_URL: postgres://chaski:chaski@postgres:5432/chaski?sslmode=disable
       AUTH_TOKEN: \${AUTH_TOKEN:?is missing from .env}
       LITELLM_BASE_URL: \${LITELLM_BASE_URL:-}
@@ -425,6 +434,7 @@ ENV
   # The caller's environment would win over .env.
   unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_VIEW_PORT DESKTOP_SIZE
   unset AUTH_TOKEN CHASKI_BIND CHASKI_PORT LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
+  save_updates
   write_compose_file container_compose_file
 
   say "Downloading Chaski and PostgreSQL, about 500 MB the first time. This can take a few minutes..."
@@ -450,6 +460,7 @@ ENV
   }
   say ""
   say "Chaski is running."
+  setup_updates
   finish "$(web_address "$BIND" "$PORT")" "$DIR/.env"
   say "Stop it with: cd $DIR && docker compose stop"
   PLUGIN=no
@@ -516,12 +527,31 @@ install_binary() {
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
   trap 'exit 130' INT TERM
+  if [ "$channel" = git ]; then
+    say "Building Chaski from main..."
+    git clone --depth 1 --branch main "https://github.com/$REPO.git" "$TMP_DIR/source" </dev/null
+    (
+      cd "$TMP_DIR/source"
+      revision="$(git rev-parse HEAD)"
+      (cd web && npm ci && npm run build)
+      go build -trimpath -ldflags "-X main.version=$revision" -o "$TMP_DIR/chaski" ./cmd/chaski
+    )
+  else
+    download_binary
+  fi
+  install_download
+}
+
+download_binary() {
   say "Downloading $base/$asset..."
   fetch "$base/$asset" "$TMP_DIR/chaski" || die "the download failed"
   fetch "$base/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || die "the download of the checksums failed"
   want="$(awk -v f="$asset" '$2 == f { print $1 }' "$TMP_DIR/SHA256SUMS")"
   if have sha256sum; then got="$(sha256sum "$TMP_DIR/chaski" | cut -d ' ' -f 1)"; else got="$(shasum -a 256 "$TMP_DIR/chaski" | cut -d ' ' -f 1)"; fi
   if [ -z "$want" ] || [ "$want" != "$got" ]; then die "the download does not match its published checksum"; fi
+}
+
+install_download() {
   chmod 755 "$TMP_DIR/chaski"
 
   bin_dir="${CHASKI_INSTALL_DIR:-/usr/local/bin}"
@@ -669,6 +699,7 @@ FIRECRAWL_API_KEY=
 ENV
     )
   fi
+  save_updates
   listen="$(env_value "$data/.env" CHASKI_LISTEN_ADDR)"
   listen="${listen:-127.0.0.1:8085}"
   PORT="${listen##*:}"
@@ -704,6 +735,11 @@ Then start Chaski with: $BIN --home $data"
   fi
   finish "$(web_address "$BIND" "$PORT")" "$data/.env"
   start_desktop
+  setup_updates
+  if [ -f "$units/$unit.service" ]; then
+    say "Chaski runs under systemctl --user status $unit.service"
+    return 0
+  fi
   say "Start it with: $BIN --home $data"
   # An upgraded Chaski may still be running, perhaps as a service.
   if [ -n "$INSTALLED" ] || { [ "$TTY" = no ] && [ -z "${CHASKI_START:-}" ]; }; then return 0; fi
@@ -713,6 +749,260 @@ Then start Chaski with: $BIN --home $data"
   fi
 }
 
+choose_updates() {
+  settings="$DIR/.env"
+  if [ "$MODE" = direct ]; then settings="$DIR/data/.env"; fi
+  channel="${CHASKI_CHANNEL:-$(env_value "$settings" CHASKI_CHANNEL)}"
+  if [ -z "$channel" ] && [ "$TTY" = yes ] && [ -z "${CHASKI_VERSION:-}${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ]; then
+    ask "Update channel (release or git)" release
+    channel="$REPLY"
+  fi
+  channel="${channel:-release}"
+  if [ "$VERSION" = main ]; then channel=git; fi
+  if [ -n "${CHASKI_VERSION:-}" ] && [ "$VERSION" != main ] && [ -z "${CHASKI_CHANNEL:-}" ]; then
+    channel=release
+  fi
+  case "$channel" in
+    release) ;;
+    git)
+      [ "$VERSION" = latest ] || [ "$VERSION" = main ] || die "A release pin requires CHASKI_CHANNEL=release."
+      if [ "$MODE" = direct ]; then
+        for tool in git go npm; do have "$tool" || die "Direct Git builds require $tool."; done
+      fi
+      VERSION=main ;;
+    *) die "CHASKI_CHANNEL must be release or git" ;;
+  esac
+  pin="$(env_value "$settings" CHASKI_PIN)"
+  if [ "$channel" = git ]; then
+    pin=""
+  elif [ -n "${CHASKI_VERSION:-}" ]; then
+    pin=""
+    if [ "$VERSION" != latest ] && [ "$VERSION" != main ]; then pin="$VERSION"; fi
+  elif [ -n "$pin" ] && [ "$channel" = release ]; then
+    VERSION="$pin"
+  fi
+  case "$pin" in *[!a-zA-Z0-9._-]*) die "Invalid CHASKI_VERSION." ;; esac
+  checks=no
+  check_choice="${CHASKI_UPDATE_CHECKS:-$(env_value "$settings" CHASKI_UPDATE_CHECKS)}"
+  if [ -n "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ]; then check_choice="${check_choice:-yes}"; fi
+  if yes_no "Check for Chaski updates daily?" yes "$check_choice" CHASKI_UPDATE_CHECKS; then checks=yes; fi
+  auto=no
+  unit="chaski-$(printf '%s' "$DIR" | cksum | cut -d ' ' -f1)"
+  units="${XDG_CONFIG_HOME:-${HOME:-$DIR}/.config}/systemd/user"
+  if [ "$MODE" = direct ] && [ -f "$DIR/.chaski-bin-dir" ]; then
+    CHASKI_INSTALL_DIR="${CHASKI_INSTALL_DIR:-$(cat "$DIR/.chaski-bin-dir")}"
+  fi
+  if [ "$checks" = yes ] && [ "$channel" = release ] && [ -z "$pin" ] &&
+     [ "$REPO" = hnasheralneam/chaski ] && [ -z "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ] &&
+     [ "$(uname -s)" = Linux ] && have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
+    if yes_no "Automatically install patches and restart Chaski using systemd?" no "${CHASKI_AUTO_PATCH:-$(env_value "$settings" CHASKI_AUTO_PATCH)}" CHASKI_AUTO_PATCH; then
+      auto=yes
+      have flock && have curl || die "Automatic patches require flock and curl."
+      if [ "$MODE" = direct ]; then have sha256sum || die "Direct patches require sha256sum."; fi
+      case "$DIR:$PATH" in *[\"\'\%\\]* ) die "Use simple installation and PATH names for systemd." ;; esac
+      if [ "$MODE" = direct ]; then
+        CHASKI_INSTALL_DIR="${CHASKI_INSTALL_DIR:-$DIR/bin}"
+        mkdir -p "$CHASKI_INSTALL_DIR"
+        [ -w "$CHASKI_INSTALL_DIR" ] || die "Automatic patches require a writable CHASKI_INSTALL_DIR."
+      fi
+    fi
+  elif [ "${CHASKI_AUTO_PATCH:-no}" = yes ]; then
+    die "Automatic patches require an unpinned official release, checks enabled and a Linux systemd user session."
+  fi
+  if [ -f "$units/$unit-patch.timer" ]; then
+    exec 8>"$DIR/.patch.lock"
+    flock -n 8 || die "A patch is in progress. Rerun the installer after it finishes."
+    if [ "$auto" = no ]; then systemctl --user disable --now "$unit-patch.timer"; fi
+  fi
+}
+
+save_updates() {
+  # Leave legacy .env files alone when all defaults apply.
+  if [ -n "$INSTALLED" ] && [ "$channel" = release ] && [ "$auto" = no ] &&
+     [ "$checks" = yes ] && [ -z "$pin" ] &&
+     ! grep -Eq '^CHASKI_(CHANNEL|UPDATE_CHECKS|AUTO_PATCH|PIN)=' "$settings"; then
+    return 0
+  fi
+  set_env "$settings" CHASKI_CHANNEL "$channel"
+  set_env "$settings" CHASKI_PIN "$pin"
+  set_env "$settings" CHASKI_UPDATE_CHECKS "$checks"
+  set_env "$settings" CHASKI_AUTO_PATCH "$auto"
+  unset CHASKI_CHANNEL CHASKI_PIN CHASKI_UPDATE_CHECKS CHASKI_AUTO_PATCH CHASKI_PATCH_IMAGE
+  if [ "$MODE" = container ] && grep -q '^CHASKI_PATCH_IMAGE=' "$settings"; then
+    set_env "$settings" CHASKI_PATCH_IMAGE ""
+  fi
+}
+
+setup_updates() {
+  if [ "$auto" = no ] && { [ "$MODE" != direct ] || [ ! -f "$units/$unit.service" ]; }; then
+    return 0
+  fi
+  mkdir -p "$units"
+  host="$BIND"
+  case "$host" in 0.0.0.0|'[::]'|'') host=127.0.0.1 ;; esac
+  if [ "$MODE" = direct ]; then
+    case "$BIN" in *[\"\'\%\\]* ) die "Use a simple binary path for systemd." ;; esac
+    printf '%s\n' "${BIN%/*}" >"$DIR/.chaski-bin-dir"
+    cat >"$units/$unit.service" <<UNIT
+[Service]
+WorkingDirectory=$DIR
+Environment="PATH=$PATH"
+ExecStart="$BIN" --home "$DIR/data"
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+UNIT
+  fi
+  if [ "$auto" = no ]; then
+    systemctl --user daemon-reload
+    systemctl --user restart "$unit.service"
+    return 0
+  fi
+  cat >"$units/$unit-patch.service" <<UNIT
+[Service]
+Type=oneshot
+WorkingDirectory=$DIR
+Environment="PATH=$PATH"
+ExecStart=/bin/sh .chaski-patch "$MODE" "$unit" "http://$host:$PORT/api/auth/status" "${BIN:-}"
+TimeoutStartSec=20min
+UNIT
+  cat >"$units/$unit-patch.timer" <<UNIT
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=45m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  cat >"$DIR/.chaski-patch" <<'PATCH'
+#!/bin/sh
+set -eu
+mode=$1
+unit=$2
+url=$3
+bin=$4
+exec 9>.patch.lock
+flock -n 9 || exit 0
+settings=.env
+if [ "$mode" = direct ]; then settings=data/.env; fi
+grep -qx CHASKI_AUTO_PATCH=yes "$settings" || exit 0
+grep -qx CHASKI_CHANNEL=release "$settings" || exit 0
+grep -qx CHASKI_UPDATE_CHECKS=yes "$settings" || exit 0
+grep -qx CHASKI_PIN= "$settings" || exit 0
+
+report() {
+  message="$(date -u +%FT%TZ) $*"
+  echo "$message"
+  if [ "$mode" = direct ]; then
+    echo "$message" >data/.update-result
+  else
+    echo "$message" | docker compose exec -T chaski sh -c 'cat >/data/.update-result'
+  fi
+}
+
+ready() {
+  i=0
+  while [ "$i" -lt 45 ]; do
+    if curl -fsS --max-time 2 "$url" | grep -q '"required"'; then return 0; fi
+    sleep 2
+    i=$((i+1))
+  done
+  return 1
+}
+
+restore() {
+  if [ "$mode" = direct ]; then
+    mv -f "$bin.previous" "$bin" && systemctl --user reset-failed "$unit.service" && systemctl --user restart "$unit.service"
+  else
+    cp "$tmp/previous" .env && docker compose up -d --no-deps --pull never chaski
+  fi
+}
+
+rollback=no
+finish_patch() {
+  trap - EXIT INT TERM
+  set +e
+  if [ "$rollback" = yes ]; then
+    if restore && ready; then report "Patch $tag failed. Restored previous build."
+    else report "Patch $tag failed. Check rollback in the journal."; fi
+  else
+    report "Patch check or download failed."
+  fi
+  if [ -n "${staged:-}" ]; then rm -f "$staged"; fi
+  rm -rf "$tmp"
+  exit 1
+}
+tmp="$(mktemp -d)"
+trap finish_patch EXIT
+trap 'exit 1' INT TERM
+if [ "$mode" = direct ]; then
+  systemctl --user is-active --quiet "$unit.service"
+  tag="$("$bin" --latest-patch)"
+else
+  tag="$(docker compose exec -T chaski chaski --latest-patch)"
+fi
+if [ -z "$tag" ]; then
+  trap - EXIT
+  rm -rf "$tmp"
+  exit 0
+fi
+echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+if [ "$mode" = direct ]; then
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) exit 1 ;; esac
+  asset="chaski-linux-$arch"
+  base="https://github.com/hnasheralneam/chaski/releases/download/$tag"
+  curl -fsSL "$base/$asset" -o "$tmp/$asset"
+  curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
+  want="$(awk -v f="$asset" '$2 == f {print $1}' "$tmp/SHA256SUMS")"
+  got="$(sha256sum "$tmp/$asset" | cut -d ' ' -f1)"
+  [ -n "$want" ] && [ "$want" = "$got" ] || exit 1
+  chmod 755 "$tmp/$asset"
+  [ "$("$tmp/$asset" --version)" = "chaski $tag" ]
+  staged="$(mktemp "$bin.XXXXXX")"
+  cp "$tmp/$asset" "$staged"
+  chmod 755 "$staged"
+  ln -f "$bin" "$bin.previous"
+  rollback=yes
+  mv -f "$staged" "$bin"
+  systemctl --user restart "$unit.service"
+else
+  image="ghcr.io/hnasheralneam/chaski:${tag#v}"
+  docker pull "$image"
+  digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
+  case "$digest" in ghcr.io/hnasheralneam/chaski@sha256:*) ;; *) exit 1 ;; esac
+  [ "$(docker run --rm "$digest" --version)" = "chaski $tag" ]
+  old_id="$(docker inspect --format '{{.Image}}' "$(docker compose ps -q chaski)")"
+  old="$(docker image inspect --format '{{index .RepoDigests 0}}' "$old_id")"
+  case "$old" in ghcr.io/*/chaski@sha256:*) ;; *) exit 1 ;; esac
+  cp .env "$tmp/previous"
+  set_image() {
+    sed '/^CHASKI_PATCH_IMAGE=/d' "$1" >"$tmp/env"
+    echo "CHASKI_PATCH_IMAGE=$2" >>"$tmp/env"
+    cat "$tmp/env" >"$1"
+  }
+  set_image "$tmp/previous" "$old"
+  rollback=yes
+  set_image .env "$digest"
+  docker compose up -d --no-deps --pull never chaski
+  [ "$(docker compose exec -T chaski chaski --version)" = "chaski $tag" ]
+fi
+ready
+rollback=no
+trap - EXIT INT TERM
+rm -rf "$tmp"
+report "Installed $tag."
+PATCH
+  systemctl --user daemon-reload
+  if [ "$MODE" = direct ]; then
+    systemctl --user enable "$unit.service"
+    systemctl --user restart "$unit.service"
+  fi
+  systemctl --user enable --now "$unit-patch.timer"
+  say "Automatic patches enabled. Check with systemctl --user status $unit-patch.timer"
+}
+
 main() {
   REPO="${CHASKI_REPO:-hnasheralneam/chaski}"
   VERSION="${CHASKI_VERSION:-latest}"
@@ -720,6 +1010,7 @@ main() {
   have curl || have wget || die "curl or wget is required"
   choose_folder
   choose_mode
+  choose_updates
   case "$MODE" in container) install_container ;; direct) install_direct ;; esac
 }
 

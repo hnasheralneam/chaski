@@ -1,0 +1,54 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"chaski/internal/config"
+	"chaski/internal/team"
+	"chaski/internal/updates"
+)
+
+func TestUpdateAccess(t *testing.T) {
+	t.Setenv("CHASKI_UPDATE_CHECKS", "no")
+	for _, tc := range []struct {
+		name    string
+		managed bool
+		info    team.Info
+		want    int
+	}{
+		{"unmanaged", false, team.Info{}, 200},
+		{"signed out", true, team.Info{}, 403},
+		{"member", true, team.Info{Username: "user"}, 403},
+		{"admin", true, team.Info{Username: "user", IsAdmin: true}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.Managed = tc.managed
+			if tc.info.Username != "" {
+				relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(tc.info) }))
+				defer relay.Close()
+				t.Setenv("CHASKI_TEAM_URL", relay.URL)
+				cfg.LiteLLM.APIKey = "token"
+			}
+			s := &Server{cfg: cfg, team: team.New(cfg), updates: updates.New(t.Context(), t.TempDir(), "dev")}
+			if s.team != nil {
+				synced := make(chan struct{}, 1)
+				s.team.Start(t.Context(), func(team.Info) { synced <- struct{}{} })
+				select {
+				case <-synced:
+				case <-time.After(2 * time.Second):
+					t.Fatal("team sync timed out")
+				}
+			}
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/api/updates", nil))
+			if w.Code != tc.want {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		})
+	}
+}

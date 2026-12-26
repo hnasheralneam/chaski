@@ -22,6 +22,7 @@ import (
 	"chaski/internal/schedule"
 	"chaski/internal/store"
 	"chaski/internal/team"
+	"chaski/internal/updates"
 	"chaski/internal/wiki"
 
 	"github.com/google/uuid"
@@ -30,6 +31,7 @@ import (
 
 // Deps are the services the API exposes. Push, Schedules, and MCP may be nil in tests.
 type Deps struct {
+	Updates   *updates.Checker
 	Config    *config.Config
 	Store     *store.Store
 	Agent     *agent.Manager
@@ -47,6 +49,7 @@ type Deps struct {
 }
 
 type Server struct {
+	updates   *updates.Checker
 	cfg       *config.Config
 	store     *store.Store
 	agent     *agent.Manager
@@ -68,6 +71,7 @@ type Server struct {
 
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
+		updates: d.Updates,
 		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, discord: d.Discord, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(), providers: &providers.List{},
@@ -79,6 +83,21 @@ func NewServer(ctx context.Context, d Deps) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /api/updates", func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.Server.Managed {
+			info := s.team.Info()
+			if info.Username == "" || !info.IsAdmin {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+		if s.updates == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, s.updates.Status())
+	})
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)

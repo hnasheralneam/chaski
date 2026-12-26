@@ -3,6 +3,19 @@ import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
 import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
 
+export interface UpdateStatus {
+  installed: string;
+  channel: string;
+  state: 'checking' | 'disabled' | 'unknown' | 'current' | 'available';
+  available?: string;
+  patch?: string;
+  checked?: string;
+  failed?: boolean;
+  automatic: boolean;
+  pin?: string;
+  outcome?: string;
+}
+
 export interface NewSession {
   model_alias?: string;
   workspace_path?: string;
@@ -147,6 +160,7 @@ export const api = {
   getPrompt: () => req<{ content: string }>('/api/config/system-prompt'),
   putPrompt: (content: string) => req('/api/config/system-prompt', { method: 'PUT', body: JSON.stringify({ content }) }),
   getTools: () => req<RequestHeader>('/api/config/tools'),
+  updates: () => req<UpdateStatus>('/api/updates'),
   getSettings: () => req<SettingsResponse>('/api/config/settings'),
   discoverModels: (endpoint: string) => req<{ models: DiscoveredModel[] | null }>(`/api/config/models/discover?endpoint=${encodeURIComponent(endpoint)}`),
   providers: () => req<{ providers: Provider[]; /** Why the public list could not be read. */ problem?: string }>('/api/config/providers'),
