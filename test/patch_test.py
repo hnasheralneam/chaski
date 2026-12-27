@@ -103,6 +103,15 @@ esac
         self.patch("container")
         self.assertIn("@sha256:new", (self.root / ".env").read_text())
 
+    def test_podman(self):
+        (self.root / ".env").write_text(POLICY + "CHASKI_ENGINE=podman\n")
+        (self.root / "docker").rename(self.root / "engine")
+        self.program("docker", "echo docker must not be used >&2; exit 1")
+        self.program("podman", 'exec ./engine "$@"')
+        self.program("compose", 'exec ./engine compose "$@"')
+        self.patch("container")
+        self.assertIn("@sha256:new", (self.root / ".env").read_text())
+
     def test_compose_rollback(self):
         (self.root / "fail").touch()
         self.patch("container", 1)
