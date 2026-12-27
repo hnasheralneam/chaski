@@ -4,7 +4,10 @@
 
 FROM debian:trixie-slim AS desktop
 # Packages are cached between builds, so one that was cut off goes on where it stopped.
-RUN --mount=type=cache,target=/var/cache/apt/archives --mount=type=cache,target=/var/lib/apt/lists \
+# Cache mounts are scoped per platform: without this, the amd64 and arm64 builds of the
+# same RUN step contend for the same cache directory and apt-get fails on its lock file.
+RUN --mount=type=cache,target=/var/cache/apt/archives,sharing=locked,id=apt-arch-$(dpkg --print-architecture) \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked,id=apt-lists-$(dpkg --print-architecture) \
     printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\n' >/etc/apt/apt.conf.d/80-retries \
     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar mousepad \
