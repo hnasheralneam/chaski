@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // DiscoveredModel describes a model an endpoint says it serves.
@@ -81,10 +82,9 @@ func (c *Client) DiscoverModels(ctx context.Context) ([]DiscoveredModel, error) 
 	}
 	// Only LiteLLM lists deployments; its /v1/models reports the largest one.
 	root, versioned := strings.CutSuffix(c.main.BaseURL, "/v1")
-	if versioned && c.getJSON(ctx, root+"/model/info", &info) == nil {
-		for _, m := range info.Data {
-			add(m.Name, m.Info.SupportsVision, m.Info.MaxInput, m.Info.Max)
-		}
+	url := c.main.BaseURL + "/models"
+	if isAnthropic(url) {
+		url += "?limit=1000" // it sends 20 at a time otherwise
 	}
 	var list struct {
 		Data []struct {
@@ -97,12 +97,21 @@ func (c *Client) DiscoverModels(ctx context.Context) ([]DiscoveredModel, error) 
 			} `json:"meta"`
 		} `json:"data"`
 	}
-	url := c.main.BaseURL + "/models"
-	if isAnthropic(url) {
-		url += "?limit=1000" // it sends 20 at a time otherwise
+	var infoErr, listErr error
+	var wg sync.WaitGroup
+	if versioned {
+		wg.Go(func() { infoErr = c.getJSON(ctx, root+"/model/info", &info) })
 	}
-	if err := c.getJSON(ctx, url, &list); err != nil && len(byID) == 0 {
-		return nil, err
+	wg.Go(func() { listErr = c.getJSON(ctx, url, &list) })
+	wg.Wait()
+
+	if versioned && infoErr == nil {
+		for _, m := range info.Data {
+			add(m.Name, m.Info.SupportsVision, m.Info.MaxInput, m.Info.Max)
+		}
+	}
+	if listErr != nil && len(byID) == 0 {
+		return nil, listErr
 	}
 	// Chaski Relay can stand in front of several services, of which only some describe their deployments.
 	described := maps.Clone(byID)

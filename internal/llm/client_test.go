@@ -70,9 +70,16 @@ func TestStreamChatReasoningTimingAccuracy(t *testing.T) {
 	if resp.Telemetry.ReasoningTokens != 10 {
 		t.Fatalf("expected reasoning_tokens=10, got %d", resp.Telemetry.ReasoningTokens)
 	}
-	// firstToken is stamped on reasoning_content, so ttft_ms must be well below the 120ms reasoning delay.
+	// firstToken is stamped on reasoning_content, so ttft_ms and ttft_reasoning_ms must be well below the 120ms reasoning delay,
+	// while ttft_content_ms captures the delay until visible content begins.
 	if resp.Telemetry.TTFTMs >= 80 {
 		t.Fatalf("expected ttft_ms < 80ms (not including reasoning), got %dms", resp.Telemetry.TTFTMs)
+	}
+	if resp.Telemetry.TTFTReasoningMs != resp.Telemetry.TTFTMs {
+		t.Fatalf("expected ttft_reasoning_ms (%d) == ttft_ms (%d)", resp.Telemetry.TTFTReasoningMs, resp.Telemetry.TTFTMs)
+	}
+	if resp.Telemetry.TTFTContentMs < 100 {
+		t.Fatalf("expected ttft_content_ms >= 100ms, got %dms", resp.Telemetry.TTFTContentMs)
 	}
 	// decode_ms covers firstToken -> lastToken (~120ms), excluding the trailing 40ms usage delay.
 	if resp.Telemetry.DecodeMs < 100 || resp.Telemetry.DecodeMs > 155 {

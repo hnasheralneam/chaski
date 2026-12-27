@@ -10,9 +10,18 @@ type localTimings struct {
 	PredictedPerSecond float64 `json:"predicted_per_second"`
 }
 
-func finalizeTelemetry(tel *Telemetry, tStart, firstToken, lastToken, tEnd time.Time) {
+func finalizeTelemetry(tel *Telemetry, tStart, tHeaders, firstToken, firstReasoning, firstContent, lastToken, tEnd time.Time) {
 	totalDur := tEnd.Sub(tStart)
 	tel.TotalMs = totalDur.Milliseconds()
+	if !tHeaders.IsZero() && !tHeaders.Before(tStart) {
+		tel.HeadersMs = tHeaders.Sub(tStart).Milliseconds()
+	}
+	if !firstReasoning.IsZero() && !firstReasoning.Before(tStart) {
+		tel.TTFTReasoningMs = firstReasoning.Sub(tStart).Milliseconds()
+	}
+	if !firstContent.IsZero() && !firstContent.Before(tStart) {
+		tel.TTFTContentMs = firstContent.Sub(tStart).Milliseconds()
+	}
 
 	var ttftDur, decodeDur time.Duration
 	if firstToken.IsZero() {
