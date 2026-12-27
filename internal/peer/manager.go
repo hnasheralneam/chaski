@@ -55,12 +55,46 @@ type Manager struct {
 // only when one is free, and are dropped with a log line otherwise.
 const maxPeerTurns = 4
 
+type channelResult struct {
+	ch  *store.PeerChannel
+	err error
+}
+
 type serverConn struct {
 	cancel  context.CancelFunc
 	sendCh  chan wireFrame
 	mu      sync.RWMutex
 	members []wireMember
 	token   string
+	waiters map[chan channelResult]struct{}
+}
+
+func (sc *serverConn) addWaiter() chan channelResult {
+	w := make(chan channelResult, 4)
+	sc.mu.Lock()
+	if sc.waiters == nil {
+		sc.waiters = make(map[chan channelResult]struct{})
+	}
+	sc.waiters[w] = struct{}{}
+	sc.mu.Unlock()
+	return w
+}
+
+func (sc *serverConn) removeWaiter(w chan channelResult) {
+	sc.mu.Lock()
+	delete(sc.waiters, w)
+	sc.mu.Unlock()
+}
+
+func (sc *serverConn) notifyWaiters(res channelResult) {
+	sc.mu.RLock()
+	for w := range sc.waiters {
+		select {
+		case w <- res:
+		default:
+		}
+	}
+	sc.mu.RUnlock()
 }
 
 func NewManager(parent context.Context, cfg *config.Config, st *store.Store, client ChatCompleter, w *wiki.Manager, broadcast func(agent.StreamEvent), notify func(agent.Notice)) (*Manager, error) {
@@ -139,26 +173,55 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 	}
 	_ = conn.Close()
 
-	srv, err := m.store.CreatePeerServer(ctx, store.PeerServer{
-		Name:              ready.ServerName,
-		URL:               baseURL,
-		Fingerprint:       ready.ServerFingerprint,
-		MemberID:          ready.MemberID,
-		DisplayName:       displayName,
-		Mode:              "auto_reply",
-		DefaultActivation: "mention_only",
-		ModelAlias:        "fast",
-		Enabled:           true,
-		DailyTurnLimit:    100,
-		Status:            "connecting",
-	})
+	// Resolve server-authoritative display name if the member is org-verified.
+	effectiveDisplay := displayName
+	for _, mem := range ready.Members {
+		if mem.ID == ready.MemberID && strings.TrimSpace(mem.DisplayName) != "" {
+			effectiveDisplay = mem.DisplayName
+			break
+		}
+	}
+
+	var srv store.PeerServer
+	existing, found, err := m.store.FindPeerServerByURLOrFingerprint(ctx, baseURL, ready.ServerFingerprint)
 	if err != nil {
 		return store.PeerServer{}, err
+	}
+	if found {
+		enabled := true
+		name := ready.ServerName
+		srv, err = m.store.UpdatePeerServer(ctx, existing.ID, store.PeerServerPatch{
+			Name:    &name,
+			Enabled: &enabled,
+		})
+		if err != nil {
+			return store.PeerServer{}, err
+		}
+		_ = m.store.UpdatePeerServerIdentity(ctx, srv.ID, ready.ServerName, ready.MemberID, effectiveDisplay)
+		srv.MemberID = ready.MemberID
+		srv.DisplayName = effectiveDisplay
+	} else {
+		srv, err = m.store.CreatePeerServer(ctx, store.PeerServer{
+			Name:              ready.ServerName,
+			URL:               baseURL,
+			Fingerprint:       ready.ServerFingerprint,
+			MemberID:          ready.MemberID,
+			DisplayName:       effectiveDisplay,
+			Mode:              "auto_reply",
+			DefaultActivation: "mention_only",
+			ModelAlias:        "fast",
+			Enabled:           true,
+			DailyTurnLimit:    100,
+			Status:            "connecting",
+		})
+		if err != nil {
+			return store.PeerServer{}, err
+		}
 	}
 	for _, ch := range ready.Channels {
 		_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 			ServerID: srv.ID, RemoteID: ch.ID, Kind: ch.Kind, Name: ch.Name,
-			PeerMemberID: ch.PeerID, PeerName: ch.PeerName,
+			RoleScope: ch.RoleScope, PeerMemberID: ch.PeerID, PeerName: ch.PeerName,
 		})
 	}
 	m.startConn(srv, "")
@@ -166,7 +229,7 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 	return srv, nil
 }
 
-// JoinManaged joins the organization's chat server, once: a user who leaves it is not brought back.
+// JoinManaged joins the organization's chat server, once: a user who leaves it is not brought back automatically.
 func (m *Manager) JoinManaged(ctx context.Context, address, displayName string, invite func(context.Context) (string, error)) error {
 	normalized, _, err := ParseInviteURI(address)
 	if err != nil {
@@ -188,6 +251,15 @@ func (m *Manager) JoinManaged(ctx context.Context, address, displayName string, 
 		return err == nil, err
 	})
 	return err
+}
+
+// RejoinManaged explicitly connects (or reconnects) the organization's chat server even if the user left it earlier.
+func (m *Manager) RejoinManaged(ctx context.Context, address, displayName string, invite func(context.Context) (string, error)) (store.PeerServer, error) {
+	link, err := invite(ctx)
+	if err != nil {
+		return store.PeerServer{}, err
+	}
+	return m.JoinServer(ctx, link, displayName)
 }
 
 func (m *Manager) UpdateServer(ctx context.Context, id uuid.UUID, patch store.PeerServerPatch) (store.PeerServer, error) {
@@ -280,11 +352,16 @@ func (m *Manager) MarkChannelRead(ctx context.Context, channelID uuid.UUID, seq 
 	if seq <= 0 {
 		seq = ch.LastSeq
 	}
-	if err := m.store.UpdatePeerChannel(ctx, channelID, nil, true); err != nil {
+	changed, err := m.store.MarkPeerChannelSeen(ctx, channelID, seq)
+	if err != nil {
 		return err
 	}
-	_ = m.SendFrame(ch.ServerID, wireFrame{Type: "channel.read", ChannelID: ch.RemoteID, Seq: seq})
-	m.emit("peer_status", map[string]any{"server_id": ch.ServerID})
+	if seq > 0 {
+		_ = m.SendFrame(ch.ServerID, wireFrame{Type: "channel.read", ChannelID: ch.RemoteID, Seq: seq})
+	}
+	if changed {
+		m.emit("peer_status", map[string]any{"server_id": ch.ServerID})
+	}
 	return nil
 }
 
@@ -361,12 +438,47 @@ func (m *Manager) DownloadAttachment(ctx context.Context, serverID uuid.UUID, at
 	return data, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), err
 }
 
-func (m *Manager) CreateChannel(ctx context.Context, serverID uuid.UUID, name string) error {
-	return m.SendFrame(serverID, wireFrame{Type: "channel.create", Name: name})
+func (m *Manager) sendAndAwaitChannel(ctx context.Context, serverID uuid.UUID, frame wireFrame, match func(store.PeerChannel) bool) (store.PeerChannel, error) {
+	m.mu.Lock()
+	sc := m.conns[serverID]
+	m.mu.Unlock()
+	if sc == nil {
+		return store.PeerChannel{}, errors.New("server is not connected")
+	}
+	w := sc.addWaiter()
+	defer sc.removeWaiter(w)
+	if err := m.SendFrame(serverID, frame); err != nil {
+		return store.PeerChannel{}, err
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case res := <-w:
+			if res.err != nil {
+				return store.PeerChannel{}, res.err
+			}
+			if res.ch != nil && match(*res.ch) {
+				return *res.ch, nil
+			}
+		case <-timer.C:
+			return store.PeerChannel{}, errors.New("timed out waiting for server response")
+		case <-ctx.Done():
+			return store.PeerChannel{}, ctx.Err()
+		}
+	}
 }
 
-func (m *Manager) OpenDM(ctx context.Context, serverID uuid.UUID, peerMemberID string) error {
-	return m.SendFrame(serverID, wireFrame{Type: "dm.open", PeerID: peerMemberID})
+func (m *Manager) CreateChannel(ctx context.Context, serverID uuid.UUID, name string) (store.PeerChannel, error) {
+	return m.sendAndAwaitChannel(ctx, serverID, wireFrame{Type: "channel.create", Name: name}, func(ch store.PeerChannel) bool {
+		return ch.Kind == "channel"
+	})
+}
+
+func (m *Manager) OpenDM(ctx context.Context, serverID uuid.UUID, peerMemberID string) (store.PeerChannel, error) {
+	return m.sendAndAwaitChannel(ctx, serverID, wireFrame{Type: "dm.open", PeerID: peerMemberID}, func(ch store.PeerChannel) bool {
+		return ch.Kind == "dm" && ch.PeerMemberID == peerMemberID
+	})
 }
 
 func (m *Manager) startConn(srv store.PeerServer, invite string) {
@@ -479,6 +591,26 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 		sc.members = ready.Members
 		sc.token = ready.SessionToken
 		sc.mu.Unlock()
+		// Sync server name and verified member display name from handshake.
+		syncDisplay := ""
+		for _, mem := range ready.Members {
+			if mem.ID == ready.MemberID && strings.TrimSpace(mem.DisplayName) != "" {
+				syncDisplay = mem.DisplayName
+				break
+			}
+		}
+		if (ready.ServerName != "" && ready.ServerName != srv.Name) || (syncDisplay != "" && syncDisplay != srv.DisplayName) || (ready.MemberID != "" && ready.MemberID != srv.MemberID) {
+			_ = m.store.UpdatePeerServerIdentity(ctx, serverID, ready.ServerName, ready.MemberID, syncDisplay)
+			if ready.ServerName != "" {
+				srv.Name = ready.ServerName
+			}
+			if syncDisplay != "" {
+				srv.DisplayName = syncDisplay
+			}
+			if ready.MemberID != "" {
+				srv.MemberID = ready.MemberID
+			}
+		}
 		_ = m.store.SetPeerServerStatus(ctx, serverID, "connected", "")
 		m.syncChannelsAndBackfill(ctx, srv, ready)
 		m.emit("peer_status", map[string]any{"server_id": serverID})
@@ -491,45 +623,71 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerServer, ready wireFrame) {
 	httpBase := wsToHTTP(srv.URL)
 	client := &http.Client{Timeout: 10 * time.Second}
+	keepIDs := make([]string, 0, len(ready.Channels))
 	for _, rc := range ready.Channels {
+		keepIDs = append(keepIDs, rc.ID)
 		ch, err := m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 			ServerID: srv.ID, RemoteID: rc.ID, Kind: rc.Kind, Name: rc.Name,
-			PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
+			RoleScope: rc.RoleScope, PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
 		})
 		if err != nil {
 			continue
 		}
-		req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/v1/channels/%s/messages?after=%d&limit=100", httpBase, rc.ID, ch.LastSeq), nil)
-		req.Header.Set("Authorization", "Bearer "+ready.SessionToken)
-		resp, err := client.Do(req)
-		if err != nil {
-			continue
-		}
-		var out struct {
-			Messages []wireMessage `json:"messages"`
-		}
-		if resp.StatusCode == 200 {
-			_ = json.NewDecoder(io.LimitReader(resp.Body, 11<<20)).Decode(&out)
-		}
-		resp.Body.Close()
-		for _, wm := range out.Messages {
-			_, _, _ = m.store.InsertPeerMessage(ctx, store.PeerMessage{
-				ChannelID: ch.ID, RemoteSeq: wm.Seq, SenderID: wm.SenderID, SenderName: wm.SenderName,
-				SenderType: wm.SenderType, IsSelf: wm.SenderID == srv.MemberID, Body: wm.Body,
-				Attachments: wireToStoreAttachments(wm.Attachments), HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
-			})
+		after := ch.LastSeq
+		for page := 0; page < 5; page++ {
+			req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/v1/channels/%s/messages?after=%d&limit=100", httpBase, rc.ID, after), nil)
+			req.Header.Set("Authorization", "Bearer "+ready.SessionToken)
+			resp, err := client.Do(req)
+			if err != nil {
+				break
+			}
+			var out struct {
+				Messages []wireMessage `json:"messages"`
+			}
+			if resp.StatusCode == 200 {
+				_ = json.NewDecoder(io.LimitReader(resp.Body, 11<<20)).Decode(&out)
+			}
+			resp.Body.Close()
+			for _, wm := range out.Messages {
+				_, _, _ = m.store.InsertPeerMessage(ctx, store.PeerMessage{
+					ChannelID: ch.ID, RemoteSeq: wm.Seq, SenderID: wm.SenderID, SenderName: wm.SenderName,
+					SenderType: wm.SenderType, IsSelf: wm.SenderID == srv.MemberID, Body: wm.Body,
+					Attachments: wireToStoreAttachments(wm.Attachments), HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
+				})
+				if wm.Seq > after {
+					after = wm.Seq
+				}
+			}
+			if len(out.Messages) < 100 {
+				break
+			}
 		}
 	}
+	_ = m.store.PrunePeerChannels(ctx, srv.ID, keepIDs)
 }
 
 func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *serverConn, conn *websocket.Conn) {
-	done := make(chan struct{})
+	const readTimeout = 75 * time.Second
+	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
+	defaultPing := conn.PingHandler()
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
+		return defaultPing(appData)
+	})
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(readTimeout))
+	})
+
+	stop := make(chan struct{})
+	writerDone := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(writerDone)
 		for {
 			select {
 			case <-ctx.Done():
 				_ = conn.Close()
+				return
+			case <-stop:
 				return
 			case f := <-sc.sendCh:
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -546,22 +704,48 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 		if err := conn.ReadJSON(&f); err != nil {
 			break
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 		switch f.Type {
+		case "error":
+			msg := strings.TrimSpace(f.ErrMessage)
+			if msg == "" {
+				msg = f.Code
+			}
+			sc.notifyWaiters(channelResult{err: errors.New(msg)})
+			m.emit("peer_error", map[string]any{"server_id": srv.ID, "code": f.Code, "error": msg})
+			if f.Code == "revoked" {
+				disabled := false
+				_, _ = m.store.UpdatePeerServer(ctx, srv.ID, store.PeerServerPatch{Enabled: &disabled})
+				_ = m.store.SetPeerServerStatus(ctx, srv.ID, "error", msg)
+				m.emit("peer_status", map[string]any{"server_id": srv.ID})
+				_ = conn.Close()
+			}
+		case "server.update":
+			if f.ServerName != "" {
+				_ = m.store.UpdatePeerServerIdentity(ctx, srv.ID, f.ServerName, "", "")
+				m.emit("peer_status", map[string]any{"server_id": srv.ID})
+			}
 		case "channel.new":
 			if f.Channel != nil {
-				_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
+				ch, err := m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 					ServerID: srv.ID, RemoteID: f.Channel.ID, Kind: f.Channel.Kind, Name: f.Channel.Name,
-					PeerMemberID: f.Channel.PeerID, PeerName: f.Channel.PeerName,
+					RoleScope: f.Channel.RoleScope, PeerMemberID: f.Channel.PeerID, PeerName: f.Channel.PeerName,
 				})
+				if err == nil {
+					sc.notifyWaiters(channelResult{ch: &ch})
+				}
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
 		case "channels.sync":
+			keepIDs := make([]string, 0, len(f.Channels))
 			for _, rc := range f.Channels {
+				keepIDs = append(keepIDs, rc.ID)
 				_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 					ServerID: srv.ID, RemoteID: rc.ID, Kind: rc.Kind, Name: rc.Name,
-					PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
+					RoleScope: rc.RoleScope, PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
 				})
 			}
+			_ = m.store.PrunePeerChannels(ctx, srv.ID, keepIDs)
 			m.emit("peer_status", map[string]any{"server_id": srv.ID})
 		case "member.new":
 			if f.Member != nil {
@@ -622,7 +806,9 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 			}
 		}
 	}
-	<-done
+	close(stop)
+	_ = conn.Close()
+	<-writerDone
 }
 
 func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID, wm wireMessage) {

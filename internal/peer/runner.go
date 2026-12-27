@@ -325,7 +325,7 @@ func tokenize(s string) []string {
 	return out
 }
 
-// InstructAgent lets the owner privately tell their agent to compose a reply in a channel.
+// InstructAgent lets the owner privately tell their agent to compose a reply in a channel asynchronously.
 func (m *Manager) InstructAgent(ctx context.Context, channelID uuid.UUID, instruction string) error {
 	ch, err := m.store.GetPeerChannel(ctx, channelID)
 	if err != nil {
@@ -335,5 +335,6 @@ func (m *Manager) InstructAgent(ctx context.Context, channelID uuid.UUID, instru
 	if err != nil {
 		return err
 	}
-	return m.RunPeerTurn(ctx, srv, ch, store.PeerMessage{}, "", instruction)
+	m.startTurn(srv, ch, store.PeerMessage{}, "", instruction)
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,28 +15,106 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
-const repo = "hnasheralneam/chaski"
-const base = "https://api.github.com/repos/" + repo
+const (
+	defaultRepo   = "hnasheralneam/chaski"
+	maxNotesBytes = 64 << 10
+	maxGitCommits = 20
+)
+
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+func resolveRepo() string {
+	r := strings.TrimSpace(os.Getenv("CHASKI_REPO"))
+	if r == "" {
+		return defaultRepo
+	}
+	if !repoPattern.MatchString(r) {
+		log.Printf("updates: invalid CHASKI_REPO %q, falling back to %s", r, defaultRepo)
+		return defaultRepo
+	}
+	return r
+}
+
+func apiBaseURL(repo string) string {
+	return "https://api.github.com/repos/" + repo
+}
+
+func releaseDownloadURL(repo, tag string) string {
+	return "https://github.com/" + repo + "/releases/download/" + tag
+}
+
+func detectMode() string {
+	if os.Getenv("CHASKI_CONTAINER") == "1" {
+		return "container"
+	}
+	for _, p := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(p); err == nil {
+			return "container"
+		}
+	}
+	return "direct"
+}
+
+func upgradeCommand(repo, channel, mode string) string {
+	if channel == "git" && mode == "container" {
+		return "docker compose pull && docker compose up -d"
+	}
+	return "curl -fsSL https://raw.githubusercontent.com/" + repo + "/main/install.sh | sh"
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	b := []byte(s[:maxBytes])
+	for len(b) > 0 && !utf8.Valid(b) {
+		b = b[:len(b)-1]
+	}
+	return string(b)
+}
 
 type Status struct {
-	Installed string `json:"installed"`
-	Channel   string `json:"channel"`
-	State     string `json:"state"`
-	Available string `json:"available,omitempty"`
-	Patch     string `json:"patch,omitempty"`
-	Checked   string `json:"checked,omitempty"`
-	Failed    bool   `json:"failed,omitempty"`
-	Automatic bool   `json:"automatic"`
-	Pin       string `json:"pin,omitempty"`
-	Outcome   string `json:"outcome,omitempty"`
+	Installed      string         `json:"installed"`
+	Channel        string         `json:"channel"`
+	State          string         `json:"state"`
+	Available      string         `json:"available,omitempty"`
+	Patch          string         `json:"patch,omitempty"`
+	Checked        string         `json:"checked,omitempty"`
+	Failed         bool           `json:"failed,omitempty"`
+	Automatic      bool           `json:"automatic"`
+	Pin            string         `json:"pin,omitempty"`
+	Outcome        string         `json:"outcome,omitempty"`
+	Repo           string         `json:"repo,omitempty"`
+	Mode           string         `json:"mode,omitempty"`
+	UpgradeCommand string         `json:"upgrade_command,omitempty"`
+	Notes          string         `json:"notes,omitempty"`
+	Upgrade        *UpgradeStatus `json:"upgrade,omitempty"`
 }
 
 type Checker struct {
-	mu     sync.RWMutex
-	status Status
-	home   string
+	mu      sync.RWMutex
+	checkMu sync.Mutex
+	status  Status
+	home    string
+	repo    string
+	baseURL string
+
+	activeFn  func() int
+	restartFn func(interrupt bool)
+
+	upgradeMu        sync.Mutex
+	upgradeCancel    context.CancelFunc
+	upgradeDone      chan struct{}
+	upgradeInterrupt chan struct{}
+
+	// Optional overrides for unit tests.
+	downloadURL  string
+	execPath     string
+	skipVerCheck bool
+	pollInterval time.Duration
 }
 
 var stable = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -49,7 +128,17 @@ func New(ctx context.Context, home, version string) *Checker {
 			channel = "git"
 		}
 	}
-	s := Status{Installed: version, Channel: channel, State: "checking", Pin: os.Getenv("CHASKI_PIN")}
+	repo := resolveRepo()
+	mode := detectMode()
+	s := Status{
+		Installed:      version,
+		Channel:        channel,
+		State:          "checking",
+		Pin:            os.Getenv("CHASKI_PIN"),
+		Repo:           repo,
+		Mode:           mode,
+		UpgradeCommand: upgradeCommand(repo, channel, mode),
+	}
 	switch {
 	case os.Getenv("CHASKI_UPDATE_CHECKS") == "no":
 		s.State = "disabled"
@@ -58,9 +147,9 @@ func New(ctx context.Context, home, version string) *Checker {
 	default:
 		s.State = "unknown"
 	}
-	c := &Checker{home: home, status: s}
+	c := &Checker{home: home, repo: repo, baseURL: apiBaseURL(repo), status: s}
 	if s.State == "checking" {
-		go c.run(ctx, s)
+		go c.run(ctx)
 	}
 	return c
 }
@@ -69,6 +158,10 @@ func New(ctx context.Context, home, version string) *Checker {
 func (c *Checker) Status() Status {
 	c.mu.RLock()
 	s := c.status
+	if s.Upgrade != nil {
+		u := *s.Upgrade
+		s.Upgrade = &u
+	}
 	c.mu.RUnlock()
 	path := filepath.Join(c.home, ".update-result")
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
@@ -82,24 +175,50 @@ func (c *Checker) Status() Status {
 	return s
 }
 
-func (c *Checker) run(ctx context.Context, s Status) {
+// CheckNow runs an immediate update check unless checks are disabled or the build cannot be compared.
+func (c *Checker) CheckNow(ctx context.Context) Status {
+	s, _ := c.performCheck(ctx)
+	return s
+}
+
+func (c *Checker) performCheck(ctx context.Context) (Status, bool) {
+	c.checkMu.Lock()
+	defer c.checkMu.Unlock()
+
+	c.mu.RLock()
+	s := c.status
+	c.mu.RUnlock()
+	if s.State == "disabled" || s.State == "unknown" {
+		return c.Status(), false
+	}
+
+	next, err := check(ctx, c.baseURL, s.Installed)
+	c.mu.Lock()
+	if err != nil {
+		c.status.Failed = true
+	} else {
+		c.status.Failed = false
+		c.status.State = next.State
+		c.status.Available = next.Available
+		c.status.Patch = next.Patch
+		c.status.Notes = next.Notes
+		c.status.Checked = time.Now().UTC().Format(time.RFC3339)
+	}
+	c.mu.Unlock()
+	return c.Status(), err == nil
+}
+
+func (c *Checker) run(ctx context.Context) {
 	retry := time.Minute
 	for {
-		next, err := check(ctx, base, s.Installed)
+		_, ok := c.performCheck(ctx)
 		delay := 24 * time.Hour
-		if err != nil {
-			s.Failed = true
+		if !ok {
 			delay = retry
 			retry = min(retry*2, 6*time.Hour)
 		} else {
 			retry = time.Minute
-			s.Failed = false
-			s.State, s.Available, s.Patch = next.State, next.Available, next.Patch
-			s.Checked = time.Now().UTC().Format(time.RFC3339)
 		}
-		c.mu.Lock()
-		c.status = s
-		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
@@ -126,6 +245,7 @@ func get(ctx context.Context, url string, dst any) (bool, error) {
 
 type release struct {
 	Tag        string `json:"tag_name"`
+	Body       string `json:"body"`
 	Draft      bool   `json:"draft"`
 	Prerelease bool   `json:"prerelease"`
 }
@@ -156,9 +276,15 @@ func check(parent context.Context, url, installed string) (Status, error) {
 		var result struct {
 			Status     string
 			BaseCommit struct{ SHA string } `json:"base_commit"`
+			Commits    []struct {
+				SHA    string `json:"sha"`
+				Commit struct {
+					Message string `json:"message"`
+				} `json:"commit"`
+			} `json:"commits"`
 		}
 		// Compare from main so the response identifies the exact main revision checked.
-		_, err := get(ctx, url+"/compare/main..."+installed+"?per_page=1", &result)
+		_, err := get(ctx, url+"/compare/main..."+installed+"?per_page=20", &result)
 		if err != nil {
 			return s, err
 		}
@@ -168,6 +294,24 @@ func check(parent context.Context, url, installed string) (Status, error) {
 				return s, fmt.Errorf("missing main revision")
 			}
 			s.Available = result.BaseCommit.SHA
+			var lines []string
+			for i, cm := range result.Commits {
+				if i >= maxGitCommits {
+					break
+				}
+				title := strings.TrimSpace(strings.SplitN(cm.Commit.Message, "\n", 2)[0])
+				if title == "" {
+					continue
+				}
+				if len(cm.SHA) >= 7 {
+					lines = append(lines, "- `"+cm.SHA[:7]+"` "+title)
+				} else {
+					lines = append(lines, "- "+title)
+				}
+			}
+			if len(lines) > 0 {
+				s.Notes = truncateUTF8(strings.Join(lines, "\n"), maxNotesBytes)
+			}
 		case "identical":
 		default:
 			s.State = "unknown"
@@ -189,6 +333,7 @@ func check(parent context.Context, url, installed string) (Status, error) {
 				}
 				if newer(r.Tag, s.Available) {
 					s.Available = r.Tag
+					s.Notes = truncateUTF8(r.Body, maxNotesBytes)
 				}
 				if strings.HasPrefix(r.Tag, line) && newer(r.Tag, s.Patch) {
 					s.Patch = r.Tag
@@ -210,7 +355,7 @@ func LatestPatch(installed string) (string, error) {
 	if !stable.MatchString(installed) {
 		return "", fmt.Errorf("expected a stable release, got %q", installed)
 	}
-	s, err := check(context.Background(), base, installed)
+	s, err := check(context.Background(), apiBaseURL(resolveRepo()), installed)
 	if err != nil {
 		return "", err
 	}

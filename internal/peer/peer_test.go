@@ -18,6 +18,7 @@ import (
 	"chaski/internal/store/storetest"
 	"chaski/internal/wiki"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -46,6 +47,13 @@ type fakeRelay struct {
 	fp      string
 	up      websocket.Upgrader
 	members []wireMember
+
+	// script, when set, decides the challenge and ready fingerprints per connection (1-based) and whether the
+	// relay drops the connection right after ready. It lets tests model a server that changes identity between
+	// connections, or between its challenge and ready frames.
+	script   func(conn int, hello wireFrame) (challengeFP, readyFP string, closeAfter bool)
+	connects int
+	auths    int
 }
 
 func newFakeRelay() *fakeRelay {
@@ -76,11 +84,24 @@ func (f *fakeRelay) handleWS(w http.ResponseWriter, r *http.Request) {
 	if err := conn.ReadJSON(&hello); err != nil {
 		return
 	}
-	_ = conn.WriteJSON(wireFrame{Type: "challenge", Nonce: "n1", ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: f.fp})
+	f.mu.Lock()
+	f.connects++
+	n := f.connects
+	script := f.script
+	challengeFP, readyFP := f.fp, f.fp
+	f.mu.Unlock()
+	closeAfter := false
+	if script != nil {
+		challengeFP, readyFP, closeAfter = script(n, hello)
+	}
+	_ = conn.WriteJSON(wireFrame{Type: "challenge", Nonce: "n1", ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: challengeFP})
 	var auth wireFrame
 	if err := conn.ReadJSON(&auth); err != nil {
 		return
 	}
+	f.mu.Lock()
+	f.auths++
+	f.mu.Unlock()
 	pubBytes, _ := decodeKey(hello.PubKey)
 	memberID := PeerID(ed25519.PublicKey(pubBytes))
 	f.mu.Lock()
@@ -90,10 +111,13 @@ func (f *fakeRelay) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	_ = conn.WriteJSON(wireFrame{
 		Type: "ready", MemberID: memberID, SessionToken: "tok",
-		ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: f.fp,
+		ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: readyFP,
 		Channels: []wireChannel{{ID: "general", Kind: "channel", Name: "general"}},
 		Members:  members,
 	})
+	if closeAfter {
+		return
+	}
 	for {
 		var frame wireFrame
 		if err := conn.ReadJSON(&frame); err != nil {
@@ -103,6 +127,12 @@ func (f *fakeRelay) handleWS(w http.ResponseWriter, r *http.Request) {
 		f.sent = append(f.sent, frame)
 		f.mu.Unlock()
 	}
+}
+
+func (f *fakeRelay) state() (connects, auths, sent int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connects, f.auths, len(f.sent)
 }
 
 func TestParseInviteURI(t *testing.T) {
@@ -141,6 +171,136 @@ func TestHandshakePinsTheServerFingerprint(t *testing.T) {
 	if ready.ServerFingerprint != relay.fp {
 		t.Fatalf("fingerprint = %q, want %q", ready.ServerFingerprint, relay.fp)
 	}
+
+	// A server that agrees with its stored fingerprint in the challenge and then changes it in ready is refused.
+	relay.script = func(int, wireFrame) (string, string, bool) { return relay.fp, "different-server", false }
+	if _, _, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", relay.fp); err == nil {
+		t.Fatal("a server that changed identity between challenge and ready was accepted")
+	}
+	if connects, auths, sent := relay.state(); connects != 3 || auths != 2 || sent != 0 {
+		t.Fatalf("challenge/ready mismatch: connects=%d auths=%d application frames=%d", connects, auths, sent)
+	}
+}
+
+// newReconnectManager gives a manager one enabled server pinned to relay.fp.
+func newReconnectManager(t *testing.T, relay *fakeRelay) (*Manager, *store.Store, store.PeerServer) {
+	t.Helper()
+	st := storetest.New(t)
+	tmp := t.TempDir()
+	cfg := &config.Config{Workspace: config.WorkspaceConfig{ConfigDir: tmp, Path: tmp}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	mgr, err := NewManager(ctx, cfg, st, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Shutdown)
+	srv, err := st.CreatePeerServer(ctx, store.PeerServer{
+		Name: "Test Club", URL: relay.wsURL(), Fingerprint: relay.fp, MemberID: "member",
+		DisplayName: "Alice", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mgr, st, srv
+}
+
+func waitPeerServer(t *testing.T, st *store.Store, id uuid.UUID, want, errContains string) store.PeerServer {
+	t.Helper()
+	ctx := context.Background()
+	var last store.PeerServer
+	var lastErr error
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		last, lastErr = st.GetPeerServer(ctx, id)
+		if lastErr == nil && last.Status == want && strings.Contains(last.LastError, errContains) {
+			return last
+		}
+	}
+	t.Fatalf("peer server never reached status %q with error containing %q: %+v (err=%v)", want, errContains, last, lastErr)
+	return store.PeerServer{}
+}
+
+// TestConnLoopRefusesChangedFingerprintAfterReconnect makes the relay drop the first authenticated connection and
+// present a different identity on the next one. The reconnect loop must refuse it, record why, and send nothing.
+func TestConnLoopRefusesChangedFingerprintAfterReconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		script    func(n int, fp string) (string, string, bool)
+		wantError string
+		wantAuths int
+	}{
+		{
+			"changed at reconnect",
+			func(n int, fp string) (string, string, bool) {
+				if n == 1 {
+					return fp, fp, true
+				}
+				return "attacker-server", "attacker-server", false
+			},
+			"server fingerprint changed",
+			1,
+		},
+		{
+			"changed between challenge and ready",
+			func(n int, fp string) (string, string, bool) {
+				if n == 1 {
+					return fp, fp, true
+				}
+				return fp, "attacker-server", false
+			},
+			"server identity changed during the handshake",
+			2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relay := newFakeRelay()
+			defer relay.close()
+			fp := relay.fp
+			relay.script = func(n int, _ wireFrame) (string, string, bool) { return tc.script(n, fp) }
+			mgr, st, srv := newReconnectManager(t, relay)
+
+			if err := mgr.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waitPeerServer(t, st, srv.ID, "error", tc.wantError)
+			connects, auths, sent := relay.state()
+			if connects != 2 {
+				t.Fatalf("relay connections = %d, want 2", connects)
+			}
+			if auths != tc.wantAuths {
+				t.Fatalf("auth frames = %d, want %d", auths, tc.wantAuths)
+			}
+			if sent != 0 {
+				t.Fatalf("manager sent %d application frames after a fingerprint mismatch", sent)
+			}
+		})
+	}
+}
+
+// TestConnLoopReconnectsWhenFingerprintMatches proves the pin does not prevent an ordinary reconnect: a dropped
+// connection to the same server re-establishes and reports connected again.
+func TestConnLoopReconnectsWhenFingerprintMatches(t *testing.T) {
+	relay := newFakeRelay()
+	defer relay.close()
+	fp := relay.fp
+	relay.script = func(n int, _ wireFrame) (string, string, bool) { return fp, fp, n == 1 }
+	mgr, st, srv := newReconnectManager(t, relay)
+
+	if err := mgr.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitPeerServer(t, st, srv.ID, "connected", "")
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if connects, _, _ := relay.state(); connects >= 2 {
+			// The second connection must stay open and still be the connected server in the store.
+			srv, err := st.GetPeerServer(context.Background(), srv.ID)
+			if err == nil && srv.Status == "connected" && srv.LastError == "" {
+				return
+			}
+		}
+	}
+	connects, auths, _ := relay.state()
+	t.Fatalf("manager did not reconnect with the same fingerprint: connects=%d auths=%d", connects, auths)
 }
 
 func TestPeerIsolationGrantsAndRevocation(t *testing.T) {
