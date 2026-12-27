@@ -223,10 +223,10 @@ chaski-relay serve --name "Cycling Club" --public-url https://chat.example.com</
     <div class="in">
       <div class="head">
         <h2>Bring it home.</h2>
-        <p>You’ll need Docker, and an API key for a model service or a model server of your own. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? The same script does that too, and <a href="https://github.com/hnasheralneam/chaski#install">the README has the details.</a></p>
+        <p>You’ll need an API key for a model service or a model server of your own. On Linux the installer sets up Podman for you; on a Mac, get Docker Desktop first. Chaski runs real commands, so this gives it a container of its own. Rather use a VM? The same script does that too, and <a href="https://github.com/hnasheralneam/chaski#install">the README has the details.</a></p>
       </div>
       <ol class="steps">
-        <li><h3>Run the installer</h3><pre data-copy><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh</code></pre><p>It asks a few questions and starts Chaski. The database, a browser and the pi coding agent come with it.</p></li>
+        <li><h3>Run the installer</h3><pre data-copy><code>curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh</code></pre><p>It shows its plan, installs what is missing, and starts Chaski. The database, a browser and the pi coding agent come with it.</p></li>
         <li><h3>Open it</h3><p>The script prints an address and a sign-in token. That page works on your laptop, and on your phone if you let other machines connect.</p></li>
         <li><h3>Choose a model</h3><p>Connect OpenAI, Anthropic, OpenRouter, or your own server such as Ollama. Chaski tests the model, then you hand it something.</p></li>
       </ol>
