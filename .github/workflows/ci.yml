@@ -167,7 +167,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: hnasheralneam/chaski-relay
-          ref: 3820d4c7aae5e88f8396e8e0871e498ad06f5cd0
+          ref: a19c1c55844c8bbadea999a5e2ab9af97daa4e94
           path: chaski-relay
       - uses: actions/setup-go@v5
         with:
