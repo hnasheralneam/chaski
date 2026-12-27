@@ -184,7 +184,7 @@ func (l *lab) count(kind string) (n int) {
 func good(int, string) (string, int) { return "SUMMARY of what was done.", http.StatusOK }
 
 func about() Context {
-	return Context{Text: "[Context: today] RULES", Hash: "h1", Instructions: map[string]string{"/w/AGENTS.md": "v1"}}
+	return Context{Text: "[Context: today] RULES", Hash: "h1", Instructions: map[string]string{"/w/wiki/user.md": "v1"}}
 }
 
 func has(t *testing.T, text string, parts ...string) {
@@ -219,7 +219,7 @@ func TestCheckpointInTheMiddleOfATurn(t *testing.T) {
 	if last := s.Messages[2]; last.Content != before.Messages[len(before.Messages)-1].Content {
 		t.Fatalf("a result nobody has read must stay as it was: %+v", last)
 	}
-	if s.LastContextHash != "h1" || !s.Given[store.InstructionKey("/w/AGENTS.md", "v1")] {
+	if s.LastContextHash != "h1" || !s.Given[store.InstructionKey("/w/wiki/user.md", "v1")] {
 		t.Fatalf("the checkpoint must count as having given its context: %+v", s)
 	}
 	live, _ := l.st.LiveEvents(t.Context(), l.sess.ID)

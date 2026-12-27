@@ -104,3 +104,34 @@ func TestCredentialTool(t *testing.T) {
 		t.Fatalf("event types = %v", kinds)
 	}
 }
+
+func TestCredentialKeepsWhitespace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, cfg, func(n int, r wireReq) string {
+		if n == 1 {
+			return call("request_credential", `{"name":"mail","reason":"To send mail","fields":[{"name":"MAIL_PASS","secret":true}]}`)
+		}
+		return text("done")
+	})
+	h.mgr.Queue(h.sess.ID, "send mail", SourceWeb)
+	req := h.approval()
+	const secret = "  pass word \t"
+	if err := h.mgr.SaveCredential(req.ID, map[string]string{"MAIL_PASS": secret}, SourceWeb); err != nil {
+		t.Fatal(err)
+	}
+	env, err := cfg.CredentialEnv([]string{"mail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env) != 1 || env[0] != "MAIL_PASS="+secret {
+		t.Fatalf("saved credential = %q, want the value exactly as entered", env)
+	}
+	h.waitFor(store.KindAssistantMessage, "done")
+}

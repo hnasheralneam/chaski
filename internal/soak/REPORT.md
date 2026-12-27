@@ -1,5 +1,7 @@
 # Chaski soak test, 2026-12-25
 
+> Project instruction files (`AGENTS.md`/`CLAUDE.md`) were removed after these runs. The rules probes now exercise the wiki page `user`.
+
 First run at 351de1d (RESULTS-before.txt); after the fixes at 5d3aca7 plus those changes (RESULTS-after.txt). "Mock" means a scripted model with the real agent, store, tools, and
 compactor. "Live" means qwen4-35b-a3b with file, wiki, and search tools only.
 

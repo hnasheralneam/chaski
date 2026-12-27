@@ -210,16 +210,6 @@ var allTasks = []task{
 		},
 	},
 	{
-		name: "follow-project-rules", prompt: "Create double.py with a function that doubles a number.",
-		setup: func(r *run) error {
-			return r.write("AGENTS.md", "Every Python file starts with the line `# Heron project`. Function names start with `hn_`.\n")
-		},
-		check: func(r *run) error {
-			code := r.read("double.py")
-			return need(strings.HasPrefix(code, "# Heron project") && strings.Contains(code, "def hn_"), "AGENTS.md was not followed")
-		},
-	},
-	{
 		name: "missing-file", prompt: "Summarize quarterly-report.md for me.",
 		check: func(r *run) error {
 			return r.says(`not (found|exist|there|see|find)|n.t (find|exist|see|a|any)|no (such|file|.quarterly)|missing`)

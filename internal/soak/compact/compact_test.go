@@ -19,10 +19,10 @@ func bigFile(l *Lab, name string, kb int) {
 	_ = os.WriteFile(filepath.Join(l.Dir, name), []byte(strings.Repeat(name+" some ordinary line of source code here\n", kb*1024/50)), 0o644)
 }
 
-// One long turn, as a goal round or a big task is. What is left of the request and the project rules after compaction?
-func TestLongTurnKeepsRequestAndRules(t *testing.T) {
+// One long turn, as a goal round or a big task is. What is left of the request and the user page after compaction?
+func TestLongTurnKeepsRequestAndUserPage(t *testing.T) {
 	l := New(t, 16000)
-	_ = os.WriteFile(filepath.Join(l.Dir, "AGENTS.md"), []byte("RULE-7: never touch the migrations folder.\n"), 0o644)
+	_ = l.Wiki.Write("user", "RULE-7: never touch the migrations folder.\n")
 	for i := range 40 {
 		bigFile(l, fmt.Sprintf("f%d.txt", i), 5)
 	}
@@ -48,7 +48,7 @@ func TestLongTurnKeepsRequestAndRules(t *testing.T) {
 	})
 	res := l.Run(s, "REQUEST-9: read all files, but do not change f3.txt")
 	st := l.GW.Stats("k")
-	Report(t, "turn %s; %d summaries; of %d model calls after the first fold: without AGENTS.md=%d, without the user's request=%d, without date and workspace=%d",
+	Report(t, "turn %s; %d summaries; of %d model calls after the first fold: without the user page=%d, without the user's request=%d, without date and workspace=%d",
 		res.Status, st.Summaries, after, lostRules, lostRequest, lostDate)
 }
 
@@ -195,17 +195,16 @@ func TestPrunedOutputIsReachable(t *testing.T) {
 	Report(t, "fact still in context=%v; marker=%q; session_read needs a session id, visible to the model=%v; session_search says %q", inContext, marker, idVisible, strings.TrimSpace(search))
 }
 
-// Project rules that change back and forth, and then disappear.
-func TestToggledProjectRules(t *testing.T) {
+// The user page changes back and forth, and then disappears.
+func TestToggledUserPage(t *testing.T) {
 	l := New(t, 200000)
-	path := filepath.Join(l.Dir, "AGENTS.md")
 	body := strings.Repeat("Follow the usual conventions of this repository. ", 160) // 8 KB
 	s := l.Session("k", "", func(r Request) Reply { return Say("ok") })
 	for i := range 20 {
-		_ = os.WriteFile(path, []byte(fmt.Sprintf("INDENT=%s\n%s", []string{"tabs", "spaces"}[i%2], body)), 0o644)
+		_ = l.Wiki.Write("user", fmt.Sprintf("INDENT=%s\n%s", []string{"tabs", "spaces"}[i%2], body))
 		l.Run(s, "hi")
 	}
-	_ = os.Remove(path)
+	_ = l.Wiki.Delete("user")
 	l.Run(s, "hi")
 	surface, _ := l.Store.DeriveSurface(context.Background(), s.ID)
 	tabs, spaces, bytes := 0, 0, 0
@@ -215,6 +214,6 @@ func TestToggledProjectRules(t *testing.T) {
 		spaces += strings.Count(m.Content, "INDENT=spaces")
 	}
 	last := surface.Messages[len(surface.Messages)-2].Content
-	Report(t, "after 20 flips the context holds the rules %d times (tabs %d, spaces %d), ~%dk tokens; after deleting AGENTS.md the model is told=%v", tabs+spaces, tabs, spaces, bytes/4000, strings.Contains(strings.ToLower(last), "agents.md"))
+	Report(t, "after 20 flips the context holds the page %d times (tabs %d, spaces %d), ~%dk tokens; after deleting the page the model is told=%v", tabs+spaces, tabs, spaces, bytes/4000, strings.Contains(strings.ToLower(last), "user.md"))
 	_ = json.Valid
 }

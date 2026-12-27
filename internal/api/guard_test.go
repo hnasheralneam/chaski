@@ -26,6 +26,12 @@ func TestGuard(t *testing.T) {
 		{"GET", "chat.example.com", "", "same-origin", "secret", 204},
 		{"GET", "[::1]:8085", "", "", "", 204},
 		{"GET", "box.tail1.ts.net", "", "", "", 204},
+		{"GET", "10.0.0.5:8085", "", "", "", 204},
+		{"GET", "192.168.1.5:8085", "", "", "", 204},
+		{"GET", "100.80.1.5:8085", "", "", "", 204},
+		{"GET", "8.8.8.8:8085", "", "", "", 403},
+		{"GET", "[2001:db8::1]:8085", "", "", "", 403},
+		{"GET", "8.8.8.8:8085", "", "", "secret", 204},
 	} {
 		s.cfg.Server.AuthToken = tc.token
 		r := httptest.NewRequest(tc.method, "/api/sessions", nil)

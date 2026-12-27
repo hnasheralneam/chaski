@@ -15,7 +15,7 @@ The installer shows a one-screen summary before making changes, installs missing
 - **Modes**: `container` (default; includes PostgreSQL, Pi, and a browser) or `direct` (for use inside a VM; runs as a systemd user service on Linux or via `~/chaski/start.sh`).
 - **Desktop**: add `--desktop` (or `CHASKI_DESKTOP=yes`) to give the agent a sandboxed XFCE/Firefox container on port `6080` (runs in Podman or Docker too). Approve the Desktop plugin on the **Tools** page.
 
-> **Security:** Chaski runs commands with the rights of its own user, including unattended `/goal` and scheduled tasks. Run it in a **virtual machine** (or a container if you have no VM). Approval rules catch mistakes; they are not a sandbox.
+> **Security:** Chaski runs commands with the rights of its own user, including unattended `/goal` and scheduled tasks. Run it in a **virtual machine** (or a container if you have no VM). In the container image the agent runs as the unprivileged `chaski` user. Approval rules catch mistakes; they are not a sandbox.
 
 Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` (`container`|`direct`), `CHASKI_LAN=yes`, `CHASKI_DESKTOP=yes`, `CHASKI_DATABASE_URL`, `CHASKI_DIR` (default `~/chaski`), `CHASKI_CHANNEL` (`release`|`git`), `CHASKI_VERSION` (default `latest`), `CHASKI_UPDATE_CHECKS` (`yes`|`no`), `CHASKI_AUTO_PATCH` (`yes`|`no`).
 
@@ -73,7 +73,7 @@ TEST_DATABASE_URL='postgres://chaski:chaski@localhost:5432/postgres?sslmode=disa
 cd web && npm test   # Node.js 22.18+
 ```
 
-For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
+For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md). For the testing plan across Chaski, the relay, and Enterprise, see [TESTING.md](TESTING.md). For the relay protocol and the chat-platform adapter design, see [PROTOCOL-AND-ADAPTERS.md](PROTOCOL-AND-ADAPTERS.md).
 
 ## Releases & Updates
 

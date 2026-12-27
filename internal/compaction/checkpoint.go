@@ -8,7 +8,7 @@ import (
 	"chaski/internal/store"
 )
 
-// Context is what the model is told besides the conversation: the date, the workspace, the project instructions. A
+// Context is what the model is told besides the conversation: the date, the workspace, the user page. A
 // checkpoint replaces the messages that carried it, so it brings a fresh copy.
 type Context struct {
 	Text         string
@@ -21,7 +21,7 @@ const summaryPrompt = "Summarize the conversation above into a concise, factual 
 	"Preserve every fact the user stated, also those mentioned once in passing or \"for later\", with exact names and values; key decisions; file paths; tool findings; what was tried and failed; open tasks and the next step. " +
 	"If something changed, keep only its latest value. " +
 	"If the conversation starts with an earlier checkpoint, carry over every fact in its summary unless a later message changed it. " +
-	"Leave out project instructions and the task list; they are attached separately. " +
+	"Leave out the user page and the task list; they are attached separately. " +
 	"Reply with the checkpoint text only; do not call tools."
 
 // What a text may cost inside the recent messages of a checkpoint, in bytes.

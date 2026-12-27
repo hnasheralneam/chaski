@@ -110,7 +110,7 @@ func (m *Manager) SaveCredential(id uuid.UUID, values map[string]string, source 
 	}
 	var fields []config.CredentialField
 	for _, f := range req.Credential.Fields {
-		fields = append(fields, config.CredentialField{Name: f.Name, Value: strings.TrimSpace(values[f.Name]), Secret: f.Secret})
+		fields = append(fields, config.CredentialField{Name: f.Name, Value: values[f.Name], Secret: f.Secret})
 	}
 	if err := m.cfg.SaveCredential(req.Credential.Name, fields); err != nil {
 		return err

@@ -36,14 +36,14 @@ esac
         self.program("docker", '''
 echo "$*" >>actions
 case "$*" in
-  "compose exec -T chaski chaski --latest-patch") echo v1.2.4 ;;
+  "compose exec -T --user chaski chaski chaski --latest-patch") echo v1.2.4 ;;
   "image inspect"*"chaski:1.2.4") echo ghcr.io/hnasheralneam/chaski@sha256:new ;;
   "image inspect"*) echo ghcr.io/hnasheralneam/chaski@sha256:old ;;
   "run "*) echo chaski v1.2.4 ;;
   "compose ps"*) echo container ;;
   "inspect "*) echo id ;;
   "compose up"*) if [ -e fail ]; then rm fail; exit 1; fi ;;
-  "compose exec -T chaski chaski --version") echo chaski v1.2.4 ;;
+  "compose exec -T --user chaski chaski chaski --version") echo chaski v1.2.4 ;;
   "compose exec"*) cat >data/.update-result ;;
 esac
 ''')

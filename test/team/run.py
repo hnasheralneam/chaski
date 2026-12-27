@@ -1,6 +1,6 @@
 """Run with TEST_DATABASE_URL pointing at a disposable PostgreSQL admin database.
 
-Uses the sibling chaski-enterprise and chaski-relay checkouts. The Go overlay
+Uses the sibling chaski-enterprise checkout (its vendored chaski-relay supplies the relay). The Go overlay
 adds a test to Enterprise's existing test package without editing its checkout.
 """
 import json

@@ -116,6 +116,33 @@ func TestParseInviteURI(t *testing.T) {
 	}
 }
 
+func TestHandshakePinsTheServerFingerprint(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{Workspace: config.WorkspaceConfig{ConfigDir: tmp, Path: tmp}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr, err := NewManager(ctx, cfg, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Shutdown()
+
+	relay := newFakeRelay()
+	defer relay.close()
+
+	if _, _, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", "some-other-server"); err == nil {
+		t.Fatal("a server whose fingerprint changed was accepted")
+	}
+	conn, ready, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", relay.fp)
+	if err != nil {
+		t.Fatalf("handshake with the stored fingerprint: %v", err)
+	}
+	defer conn.Close()
+	if ready.ServerFingerprint != relay.fp {
+		t.Fatalf("fingerprint = %q, want %q", ready.ServerFingerprint, relay.fp)
+	}
+}
+
 func TestPeerIsolationGrantsAndRevocation(t *testing.T) {
 	st := storetest.New(t)
 	tmp := t.TempDir()

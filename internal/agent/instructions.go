@@ -2,8 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -12,7 +10,6 @@ import (
 )
 
 const (
-	maxInstructions = 24 << 10
 	// maxAboutUser keeps the page about the user from crowding out the work; it goes into every session.
 	maxAboutUser = 4 << 10
 
@@ -20,15 +17,12 @@ const (
 	userPagePath = "wiki/" + userPage + ".md"
 )
 
-// instructionFile is one AGENTS.md or CLAUDE.md that applies to a workspace, or the wiki page about the user.
+// instructionFile is the wiki page about the user, as the model was last told it.
 type instructionFile struct{ path, version, text string }
 
 func (f instructionFile) String() string {
-	if f.path == userPagePath {
-		return fmt.Sprintf("[What you know about the user, from the wiki page %s, version %s. Follow the preferences that apply to the request, without mentioning them. "+
-			"What the user says in this conversation and the project instructions come first.]\n%s\n[End of the page %s]", userPage, f.version, f.text, userPage)
-	}
-	return fmt.Sprintf("[Project instructions from %s, version %s]\n%s\n[End of project instructions]", f.path, f.version, f.text)
+	return fmt.Sprintf("[What you know about the user, from the wiki page %s, version %s. Follow the preferences that apply to the request, without mentioning them. "+
+		"What the user says in this conversation comes first.]\n%s\n[End of the page %s]", userPage, f.version, f.text, userPage)
 }
 
 // aboutUser is the wiki page with the user's lasting preferences. Told only its name, models rarely open it.
@@ -46,44 +40,6 @@ func aboutUser(w *wiki.Manager) []instructionFile {
 	return []instructionFile{{userPagePath, shortHash(text), text}}
 }
 
-// projectInstructions reads AGENTS.md, or CLAUDE.md where there is none, from the workspace. With parents set it
-// also reads the folders above, up to the repository root, outermost first.
-func projectInstructions(workspace string, parents bool) []instructionFile {
-	dirs := []string{workspace}
-	if parents {
-		for dir := workspace; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-				for d := workspace; d != dir; {
-					d = filepath.Dir(d)
-					dirs = append([]string{d}, dirs...)
-				}
-				break
-			}
-		}
-	}
-	var out []instructionFile
-	budget := maxInstructions
-	for _, dir := range dirs {
-		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-			raw, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				continue
-			}
-			text := strings.TrimSpace(string(raw))
-			if text != "" && budget > 0 {
-				short := store.Truncate(text, budget)
-				if len(short) < len(text) {
-					short += "\n… (shortened; read the file for the rest)"
-				}
-				budget -= len(short)
-				out = append(out, instructionFile{filepath.Join(dir, name), shortHash(short), short})
-			}
-			break
-		}
-	}
-	return out
-}
-
 func versionsOf(files []instructionFile) map[string]string {
 	out := make(map[string]string, len(files))
 	for _, f := range files {
@@ -92,8 +48,8 @@ func versionsOf(files []instructionFile) map[string]string {
 	return out
 }
 
-// instructionNews tells the model what changed in the project instructions since it was last told: the text of new and
-// changed files, a pointer for one that is back at a version still in the conversation, and which files are gone.
+// instructionNews tells the model what changed in the user page since it was last told: the text when it is new or
+// changed, a pointer for a version still in the conversation, and when the page is gone.
 func instructionNews(files []instructionFile, surface *store.Surface) []string {
 	var news []string
 	for _, f := range files {

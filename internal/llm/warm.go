@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -40,8 +39,8 @@ var publicCloudHosts = map[string]bool{
 	"api.cohere.com":                    true,
 }
 
-// isWarmableEndpoint reports whether e points at a self-hosted, local, or custom gateway
-// (not a public metered cloud provider) where pre-warming the KV cache is safe and cuts TTFT.
+// isWarmableEndpoint reports whether e points at an endpoint this machine can reach locally or privately. Warming
+// sends an extra model request, so it is never done for a public, potentially metered service.
 func isWarmableEndpoint(e config.Endpoint) bool {
 	if e.Provider != "" || e.BaseURL == "" {
 		return false
@@ -50,35 +49,32 @@ func isWarmableEndpoint(e config.Endpoint) bool {
 	if err != nil {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
 	if host == "" || publicCloudHosts[host] {
 		return false
 	}
-	if host == "localhost" || !strings.Contains(host, ".") ||
+	addr, err := netip.ParseAddr(host)
+	if err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
+			return true
+		}
+		if addr.Is4() {
+			b := addr.As4()
+			if b[0] == 100 && b[1] >= 64 && b[1] <= 127 { // Tailscale and other carrier-grade NAT networks
+				return true
+			}
+		}
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || !strings.Contains(host, ".") ||
 		strings.HasSuffix(host, ".local") ||
 		strings.HasSuffix(host, ".internal") ||
 		strings.HasSuffix(host, ".lan") ||
 		strings.HasSuffix(host, ".home") {
 		return true
 	}
-	addr, err := netip.ParseAddr(host)
-	if err == nil {
-		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() {
-			return true
-		}
-		if addr.Is4() {
-			b := addr.As4()
-			if b[0] == 100 && b[1] >= 64 && b[1] <= 127 {
-				return true
-			}
-		}
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return true
-	}
-	// Custom domain (e.g. a self-hosted LiteLLM gateway like litellm.dawgsec.com) with no public Provider ID.
-	return true
+	return false
 }
 
 // WarmPrefix primes the endpoint's KV cache with the frozen system prompt and tool schemas so the

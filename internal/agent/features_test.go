@@ -3,8 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +160,7 @@ func TestBackgroundJobWakesSession(t *testing.T) {
 	}
 }
 
-func TestInstructionsImagesAndRepeats(t *testing.T) {
+func TestImagesAndRepeats(t *testing.T) {
 	h := newHarness(t, &config.Config{}, func(n int, r wireReq) string {
 		if n <= 3 {
 			return call("wiki_list", `{}`)
@@ -170,22 +168,12 @@ func TestInstructionsImagesAndRepeats(t *testing.T) {
 		return text("ok")
 	})
 	ctx := context.Background()
-	repo := t.TempDir()
-	sub := filepath.Join(repo, "app")
-	_ = os.MkdirAll(sub, 0o755)
-	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	_ = os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("Use tabs."), 0o644)
-	_ = os.WriteFile(filepath.Join(sub, "CLAUDE.md"), []byte("Run make."), 0o644)
-	sess, err := h.st.CreateSession(ctx, store.NewSession{WorkspacePath: sub, Header: h.sess.RequestHeader})
+	sess, err := h.st.CreateSession(ctx, store.NewSession{WorkspacePath: t.TempDir(), Header: h.sess.RequestHeader})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.mgr.Run(ctx, sess.ID, "hi", "web")
 	h.mgr.Run(ctx, sess.ID, "again", "web")
-	first, last := h.reqs[0].last().Content, h.reqs[4].last().Content
-	if strings.Contains(first, "Use tabs.") || strings.Contains(first, "Run make.") || last != "again" {
-		t.Fatalf("project instructions must not be eagerly injected on turn 1:\n%s\n---\n%s", first, last)
-	}
 	if c := h.reqs[3].last().Content; !strings.Contains(c, "same call 3 times") {
 		t.Fatalf("a repeated call needs a reminder: %q", c)
 	}

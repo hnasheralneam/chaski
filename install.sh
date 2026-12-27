@@ -1156,7 +1156,7 @@ container_compose_file() {
   if [ "$ENGINE" = podman ]; then # its health checks need systemd, and it restarts what fails without a pause
     after=service_started
     wait_first="
-    entrypoint: [sh, -c, 'trap exit TERM; sleep 1; until nc -z postgres 5432; do sleep 1; done; exec chaski --home /data']
+    entrypoint: [tini, -g, --, sh, -c, 'trap exit TERM; sleep 1; until nc -z postgres 5432; do sleep 1; done; exec /usr/local/bin/chaski-entrypoint.sh chaski --home /data']
     command: []"
   fi
   cat <<YAML
@@ -1297,7 +1297,7 @@ install_container() {
   start_at_boot
   if [ "$AUTO" = yes ]; then write_patcher; fi
   PLUGIN=no
-  if adding_desktop && compose exec -T chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
+  if adding_desktop && compose exec -T --user chaski chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
   rm -f "$DIR/.installing"
   finish "Chaski is running."
   if [ "$ENGINE" = podman ]; then
@@ -1639,7 +1639,7 @@ report() {
   if [ "$mode" = direct ]; then
     echo "$message" >data/.update-result
   else
-    echo "$message" | docker compose exec -T chaski sh -c 'cat >/data/.update-result'
+    echo "$message" | docker compose exec -T --user chaski chaski sh -c 'cat >/data/.update-result'
   fi
 }
 
@@ -1682,7 +1682,7 @@ if [ "$mode" = direct ]; then
   systemctl --user is-active --quiet "$unit.service"
   tag="$("$bin" --latest-patch)"
 else
-  tag="$(docker compose exec -T chaski chaski --latest-patch)"
+  tag="$(docker compose exec -T --user chaski chaski chaski --latest-patch)"
 fi
 if [ -z "$tag" ]; then
   trap - EXIT
@@ -1727,7 +1727,7 @@ else
   rollback=yes
   set_image .env "$digest"
   docker compose up -d --no-deps --pull never chaski
-  [ "$(docker compose exec -T chaski chaski --version)" = "chaski $tag" ]
+  [ "$(docker compose exec -T --user chaski chaski chaski --version)" = "chaski $tag" ]
 fi
 ready
 rollback=no

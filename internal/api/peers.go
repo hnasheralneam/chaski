@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -340,13 +342,46 @@ func (s *Server) handlePeerDownloadAttachment(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	if ct != "" {
-		w.Header().Set("Content-Type", ct)
+	writePeerAttachment(w, ct, disp, data)
+}
+
+// peerAttachmentTypes are the only content types safe to display inline in the browser. A peer chooses the file and
+// its type: an HTML or SVG document opened under Chaski's origin would run with the user's session.
+var peerAttachmentTypes = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/avif": true,
+}
+
+// writePeerAttachment sends an attachment with headers that keep a peer-supplied file from becoming a document on
+// Chaski's origin. Safe raster images remain inline; everything else is a download with an inert content type.
+func writePeerAttachment(w http.ResponseWriter, contentType, disposition string, data []byte) {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	safe := peerAttachmentTypes[ct]
+	name := "download"
+	if _, params, err := mime.ParseMediaType(disposition); err == nil {
+		if f := params["filename"]; f != "" {
+			name = f
+		}
 	}
-	if disp != "" {
-		w.Header().Set("Content-Disposition", disp)
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return -1
+		}
+		return r
+	}, name)
+	if name == "" || name == "." || name == ".." {
+		name = "download"
 	}
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if safe {
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Disposition", cmp.Or(mime.FormatMediaType("inline", map[string]string{"filename": name}), "inline"))
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", cmp.Or(mime.FormatMediaType("attachment", map[string]string{"filename": name}), "attachment"))
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

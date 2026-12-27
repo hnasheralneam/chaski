@@ -133,7 +133,7 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 	if displayName == "" {
 		displayName = "Chaski"
 	}
-	conn, ready, err := m.handshake(ctx, baseURL, displayName, inviteCode)
+	conn, ready, err := m.handshake(ctx, baseURL, displayName, inviteCode, "")
 	if err != nil {
 		return store.PeerServer{}, err
 	}
@@ -388,7 +388,7 @@ func (m *Manager) stopConn(id uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCode string) (*websocket.Conn, wireFrame, error) {
+func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCode, expectedFingerprint string) (*websocket.Conn, wireFrame, error) {
 	wsURL := strings.TrimRight(baseURL, "/") + "/v1/ws"
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
@@ -415,6 +415,14 @@ func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCod
 		conn.Close()
 		return nil, wireFrame{}, fmt.Errorf("unexpected handshake frame: %s", ch.Type)
 	}
+	if ch.ServerFingerprint == "" {
+		conn.Close()
+		return nil, wireFrame{}, errors.New("server did not identify itself")
+	}
+	if expectedFingerprint != "" && ch.ServerFingerprint != expectedFingerprint {
+		conn.Close()
+		return nil, wireFrame{}, fmt.Errorf("server fingerprint changed: expected %s, got %s", expectedFingerprint, ch.ServerFingerprint)
+	}
 	sig := m.identity.SignChallenge(ch.Nonce, ch.ServerFingerprint)
 	if err := conn.WriteJSON(wireFrame{Type: "auth", Signature: sig}); err != nil {
 		conn.Close()
@@ -433,6 +441,10 @@ func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCod
 		conn.Close()
 		return nil, wireFrame{}, fmt.Errorf("expected ready, got %s", ready.Type)
 	}
+	if ready.ServerFingerprint != ch.ServerFingerprint || ready.ServerID != ch.ServerID {
+		conn.Close()
+		return nil, wireFrame{}, errors.New("server identity changed during the handshake")
+	}
 	_ = conn.SetReadDeadline(time.Time{})
 	return conn, ready, nil
 }
@@ -450,7 +462,7 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 		_ = m.store.SetPeerServerStatus(ctx, serverID, "connecting", "")
 		m.emit("peer_status", map[string]any{"server_id": serverID})
 
-		conn, ready, err := m.handshake(ctx, srv.URL, srv.DisplayName, invite)
+		conn, ready, err := m.handshake(ctx, srv.URL, srv.DisplayName, invite, srv.Fingerprint)
 		if err != nil {
 			_ = m.store.SetPeerServerStatus(ctx, serverID, "error", err.Error())
 			m.emit("peer_status", map[string]any{"server_id": serverID})

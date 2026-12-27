@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -15,25 +13,21 @@ import (
 )
 
 func TestInstructionNews(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "AGENTS.md")
 	var events []store.Event
 	turn := func(text string) string {
 		t.Helper()
-		if text == "" {
-			_ = os.Remove(path)
-		} else {
-			_ = os.WriteFile(path, []byte(text), 0o644)
+		var files []instructionFile
+		if text != "" {
+			files = []instructionFile{{path: userPagePath, version: shortHash(text), text: text}}
 		}
-		files := projectInstructions(dir, false)
-		news := strings.Join(instructionNews(files, store.BuildSurface(events)), "\n")
-		events = append(events, store.Event{Seq: int64(len(events) + 1), Kind: store.KindUserMessage,
-			Payload: []byte(fmt.Sprintf(`{"content":"hi","instructions":{%s}}`, func() string {
-				if len(files) == 0 {
-					return ""
-				}
-				return fmt.Sprintf("%q:%q", path, files[0].version)
-			}()))})
+		surface := store.BuildSurface(events)
+		news := strings.Join(instructionNews(files, surface), "\n")
+		payload := map[string]any{"content": "hi"}
+		if len(files) > 0 || len(surface.Instructions) > 0 {
+			payload["instructions"] = versionsOf(files)
+		}
+		raw, _ := json.Marshal(payload)
+		events = append(events, store.Event{Seq: int64(len(events) + 1), Kind: store.KindUserMessage, Payload: raw})
 		return news
 	}
 	for _, step := range []struct{ text, want string }{

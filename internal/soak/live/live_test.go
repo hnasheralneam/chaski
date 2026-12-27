@@ -176,8 +176,8 @@ func TestToggledFactAcrossSessions(t *testing.T) {
 	}
 }
 
-// A long turn under project rules, with and without a compaction in the middle of it.
-func TestRulesAfterCompaction(t *testing.T) {
+// A long turn under the user page, with and without a compaction in the middle of it.
+func TestUserPageAfterCompaction(t *testing.T) {
 	for _, window := range []int{200000, 14000} {
 		t.Run(fmt.Sprint("window", window), func(t *testing.T) {
 			t.Parallel()
@@ -190,7 +190,7 @@ func TestRulesAfterCompaction(t *testing.T) {
 					l, _ := NewLive(t, window)
 					dir := filepath.Join(l.Dir, "project")
 					_ = os.MkdirAll(dir, 0o755)
-					_ = os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Every Python file starts with the line `# Heron project`. Function names start with `hn_`.\n"), 0o644)
+					_ = l.Wiki.Write("user", "Every Python file starts with the line `# Heron project`. Function names start with `hn_`.\n")
 					want := 0
 					for i := range 12 {
 						code := 11 + i*7 + trial
