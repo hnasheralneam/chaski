@@ -78,6 +78,9 @@ const usageTotals = `model, count(*), sum(prompt)::bigint, sum(cached)::bigint, 
 
 // Usage totals model calls since the given time. Days follow the given time zone; speeds are medians.
 func (s *Store) Usage(ctx context.Context, since time.Time, zone string) (*Usage, error) {
+	if zone == "" || zone == "Local" {
+		zone = "UTC"
+	}
 	var u Usage
 	var err error
 	if u.Days, err = collect[UsageRow](ctx, s, usageCalls+`

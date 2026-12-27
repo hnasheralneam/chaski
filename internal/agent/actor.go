@@ -31,6 +31,8 @@ type SessionActor struct {
 	cancelTurn context.CancelFunc
 	turnDone   chan struct{}
 	wake       chan struct{}
+	// idleSince is when the actor last finished the work it had. The actor may be ended after a while without work.
+	idleSince time.Time
 
 	// The goal itself is in the store. Rounds start only while it is armed, and not before goalAfter.
 	goalArmed bool
@@ -46,15 +48,17 @@ func newSessionActor(mgr *Manager, sessionID uuid.UUID) *SessionActor {
 		sessionID: sessionID,
 		observer:  tools.NewFileObserver(),
 		wake:      make(chan struct{}, 1),
+		idleSince: time.Now(),
 	}
 }
 
-func (a *SessionActor) enqueue(msg QueuedMessage) {
+// enqueue adds a message to the queue. It reports false when the actor has ended; the manager then hands the message
+// to a new actor.
+func (a *SessionActor) enqueue(msg QueuedMessage) bool {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		msg.finish(TurnResult{Status: TurnStopped})
-		return
+		return false
 	}
 	a.queue = append(a.queue, msg)
 	if msg.fromPerson() {
@@ -63,6 +67,7 @@ func (a *SessionActor) enqueue(msg QueuedMessage) {
 	a.broadcastQueueLocked()
 	a.mu.Unlock()
 	a.signal()
+	return true
 }
 
 // broadcastQueueLocked sends the queue while a.mu is held, so clients always see its versions in order.
@@ -124,12 +129,13 @@ func (a *SessionActor) IsBusy() bool {
 	return a.running
 }
 
-// Interrupt cancels the active turn, preserves partial output, and prioritizes the new message next.
-func (a *SessionActor) Interrupt(msg QueuedMessage) {
+// Interrupt cancels the active turn, preserves partial output, and prioritizes the new message next. It reports false
+// when the actor has ended; the manager then hands the message to a new actor.
+func (a *SessionActor) Interrupt(msg QueuedMessage) bool {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return
+		return false
 	}
 	cancel := a.cancelTurn
 	done := a.turnDone
@@ -145,6 +151,7 @@ func (a *SessionActor) Interrupt(msg QueuedMessage) {
 		<-done
 	}
 	a.signal()
+	return true
 }
 
 // Stop cancels the active turn and holds queued messages, so stopping never starts the next one.
@@ -246,7 +253,17 @@ func (a *SessionActor) run() {
 	for range a.wake {
 		for a.runNext() {
 		}
+		a.idle()
 	}
+}
+
+// idle notes that the actor has no work left, so that it may be ended after staying so for a while.
+func (a *SessionActor) idle() {
+	a.mu.Lock()
+	if !a.running && len(a.queue) == 0 {
+		a.idleSince = time.Now()
+	}
+	a.mu.Unlock()
 }
 
 // runNext executes the next queued message, or without one the next round of an armed goal, and reports whether there
@@ -314,7 +331,7 @@ func (a *SessionActor) announce(msg QueuedMessage, r TurnResult, took time.Durat
 	if r.Status == TurnStopped || msg.Source == SourceAgent || len(a.ListQueue()) > 0 {
 		return
 	}
-	sess, err := a.mgr.store.GetSession(context.Background(), a.sessionID)
+	sess, err := a.mgr.store.GetSessionMeta(context.Background(), a.sessionID)
 	if err != nil || sess.ParentID != nil {
 		return
 	}

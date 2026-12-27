@@ -28,7 +28,7 @@ type ApprovalRule struct {
 	Reason  string `yaml:"reason,omitempty" json:"reason"`
 }
 
-const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|(mcp|endpoints)\.json\b|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
+const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|(mcp|endpoints|credentials)\.json\b|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
 
 // DefaultApprovals apply when config.yaml has no approvals list.
 func DefaultApprovals() []ApprovalRule {
@@ -95,7 +95,34 @@ func CallSubject(args json.RawMessage) string {
 
 // CheckApproval returns the action for a tool call and why. The first matching user rule wins; without one, calls are
 // allowed, except changes to Chaski's own configuration or settings and MCP tools not marked read-only, which ask.
+//
+// Handing a saved credential to a command always asks, whatever a rule allows. It has its own reason, so that allowing
+// one credential for a session covers neither other credentials nor other reasons to ask.
 func (c *Config) CheckApproval(spec ToolSpec, args json.RawMessage) (action, reason string) {
+	action, reason = c.checkRules(spec, args)
+	names := usedCredentials(spec, args)
+	if len(names) == 0 || action == ActionDeny {
+		return action, reason
+	}
+	use := "Uses the saved credential " + strings.Join(names, ", ")
+	if action == ActionAsk && reason != "" {
+		use += ". " + reason
+	}
+	return ActionAsk, use
+}
+
+func usedCredentials(spec ToolSpec, args json.RawMessage) []string {
+	var a struct {
+		Credentials []string `json:"credentials"`
+	}
+	if spec.Name != "execute" || spec.Handler != "builtin" || json.Unmarshal(args, &a) != nil {
+		return nil
+	}
+	slices.Sort(a.Credentials)
+	return slices.Compact(a.Credentials)
+}
+
+func (c *Config) checkRules(spec ToolSpec, args json.RawMessage) (action, reason string) {
 	c.sessionsMu.RLock()
 	rules := c.approvalsLocked()
 	c.sessionsMu.RUnlock()

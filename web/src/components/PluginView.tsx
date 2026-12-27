@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api, UnauthorizedError } from '../api';
 import { pluginDoc, themeVars } from '../lib/pluginDoc';
@@ -16,6 +18,12 @@ interface Props {
   /** The frame has the keyboard while it is focused, so it passes on the palette shortcut. */
   onPalette: () => void;
   onError: (e: unknown) => void;
+  /** Tighter header chrome for side panels and bottom sheets. */
+  embedded?: boolean;
+  /** Opens the plugin's full page when shown embedded. */
+  onExpand?: () => void;
+  /** Closes the embedded panel. */
+  onClose?: () => void;
 }
 
 interface Frame { id: string; doc: string }
@@ -24,7 +32,7 @@ interface Frame { id: string; doc: string }
 const newFrameId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 
 /** Shows one plugin's page. Give it the plugin as its key, so that a page never talks to another plugin's actions. */
-export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, onError }: Props) {
+export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, onError, embedded, onExpand, onClose }: Props) {
   const scheme = useScheme();
   const colors = useColors()[scheme];
   const theme = useRef({ scheme, colors });
@@ -111,8 +119,8 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ px: 2.5, py: 1.25, borderBottom: `1px solid ${m3Tokens.outlineVariant}`, flexShrink: 0 }}>
-        <Typography component="h1" variant="subtitle1" fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap>{plugin?.name || title || pluginId}</Typography>
+      <Stack direction="row" alignItems="center" spacing={embedded ? 0.75 : 1.5} sx={{ px: embedded ? 1.5 : 2.5, py: embedded ? 0.75 : 1.25, borderBottom: `1px solid ${m3Tokens.outlineVariant}`, flexShrink: 0 }}>
+        <Typography component={embedded ? 'h2' : 'h1'} variant={embedded ? 'subtitle2' : 'subtitle1'} fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap>{plugin?.name || title || pluginId}</Typography>
         {missing.length > 0 && (
           <Tooltip title={`Set ${missing.join(', ')} in .env`}>
             <Chip size="small" color="warning" variant="outlined" label={`Missing env: ${missing.join(', ')}`} sx={{ maxWidth: '55%' }} />
@@ -123,11 +131,25 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
             <Chip component="a" href="#/tools" clickable size="small" color="warning" variant="outlined" label="Needs approval" />
           </Tooltip>
         )}
+        {onExpand && (
+          <Tooltip title="Open full view">
+            <IconButton size="small" aria-label="Open full view" onClick={onExpand}>
+              <OpenInFullIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Tooltip>
+        )}
         <Tooltip title="Reload plugin">
           <IconButton size="small" aria-label="Reload plugin" onClick={() => void load()}>
             <RefreshIcon fontSize="small" />
           </IconButton>
         </Tooltip>
+        {onClose && (
+          <Tooltip title="Close">
+            <IconButton size="small" aria-label="Close" onClick={onClose}>
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
 
       {problem ? (
@@ -145,6 +167,7 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
           ref={frameRef}
           title={title}
           sandbox="allow-scripts allow-forms"
+          allow="clipboard-write"
           srcDoc={frame.doc}
           onLoad={sendTheme}
           sx={{ flex: 1, width: '100%', minHeight: 0, border: 0, bgcolor: m3Tokens.surface }}

@@ -39,6 +39,10 @@ type Client struct {
 
 	effortMu sync.Mutex
 	efforts  map[modelKey][]string // efforts each picky model accepts, learned from its refusals
+
+	warmMu   sync.Mutex
+	warmedAt map[warmKey]time.Time // last warmup completion per (endpoint, model, header, effort)
+	warming  map[warmKey]bool      // in-flight warmups to coalesce concurrent opens
 }
 
 // NewClient returns a client for a gateway, whose address does not include the version.
@@ -48,9 +52,13 @@ func NewClient(gatewayURL, apiKey string) *Client {
 
 // NewEndpointClient returns a client whose requests go to e unless they name another endpoint.
 func NewEndpointClient(e config.Endpoint) *Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 16
+	tr.IdleConnTimeout = 5 * time.Minute
 	return &Client{
 		main: e,
-		http: &http.Client{},
+		http: &http.Client{Transport: tr},
 
 		retryDelays: []time.Duration{time.Second, 3 * time.Second},
 		busyDelays:  []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second},
@@ -188,6 +196,7 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 	if err != nil {
 		return nil, fail(connError{err})
 	}
+	tHeaders := time.Now()
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
@@ -197,16 +206,17 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 
 	var contentBuf, reasoningBuf strings.Builder
 	toolMap := make(map[int]*store.WireToolCall)
-	var firstToken, lastToken, toolNews time.Time
+	var firstToken, firstReasoning, firstContent, lastToken, toolNews time.Time
 	toolBytes := 0
 	var tel Telemetry
 
-	stampToken := func() {
+	stampToken := func() time.Time {
 		now := time.Now()
 		if firstToken.IsZero() {
 			firstToken = now
 		}
 		lastToken = now
+		return now
 	}
 
 	sc := bufio.NewScanner(resp.Body)
@@ -258,12 +268,18 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 		}
 		delta := chunk.Choices[0].Delta
 		if r := cmp.Or(delta.ReasoningContent, delta.Reasoning); r != "" {
-			stampToken()
+			now := stampToken()
+			if firstReasoning.IsZero() {
+				firstReasoning = now
+			}
 			reasoningBuf.WriteString(r)
 			onDelta(StreamDelta{ReasoningDelta: r})
 		}
 		if delta.Content != "" {
-			stampToken()
+			now := stampToken()
+			if firstContent.IsZero() {
+				firstContent = now
+			}
 			contentBuf.WriteString(delta.Content)
 			onDelta(StreamDelta{ContentDelta: delta.Content})
 		}
@@ -304,7 +320,7 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 	}
 
 	tEnd := time.Now()
-	finalizeTelemetry(&tel, tStart, firstToken, lastToken, tEnd)
+	finalizeTelemetry(&tel, tStart, tHeaders, firstToken, firstReasoning, firstContent, lastToken, tEnd)
 
 	indices := make([]int, 0, len(toolMap))
 	for idx := range toolMap {

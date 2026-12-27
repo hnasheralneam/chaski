@@ -1,13 +1,19 @@
 {
   "name": "web_search",
-  "description": "Search the web via SearXNG and return top results with title, url, and snippet.",
+  "description": "Search the web via SearXNG.",
   "parameters": {
     "type": "object",
     "properties": {
-      "query": { "type": "string", "description": "Search query" },
-      "limit": { "type": "integer", "description": "Maximum results to return (default 5)" }
+      "query": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer"
+      }
     },
-    "required": ["query"]
+    "required": [
+      "query"
+    ]
   },
   "handler": "builtin"
 }

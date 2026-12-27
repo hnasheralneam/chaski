@@ -2,30 +2,136 @@
 # Installs or upgrades Chaski, in a container or directly on this machine:
 #   curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
 #
-# Questions are asked on the terminal. Answers can also be given ahead, which is needed where there is no terminal:
-#   CHASKI_MODE          container or direct
-#   CHASKI_DIR           the folder to install to (default: ~/chaski)
-#   CHASKI_PORT          the port to listen on (default: 8085)
-#   CHASKI_LAN           yes lets other machines open Chaski (default: no)
-#   CHASKI_DESKTOP       yes adds a desktop for the agent, in a container of its own (default: no)
-#   CHASKI_DATABASE_URL  direct: use this PostgreSQL instead of one in Docker
-#   CHASKI_START         direct: yes starts Chaski at the end
-#   CHASKI_INSTALL_DIR   direct: where the program goes (default: /usr/local/bin)
-#   CHASKI_VERSION       a release such as v0.2.0 (default: latest)
-#   CHASKI_CHANNEL       release or git (main image)
-#   CHASKI_UPDATE_CHECKS yes (default) or no
-#   CHASKI_AUTO_PATCH    yes or no (default)
+# It shows what it is going to do, installs what is missing, and picks up where it stopped when it is run again.
+# Options go after "sh -s --", as in: curl ... | sh -s -- --yes --port 8090. See usage() below, or --help.
 # For testing and forks:
 #   CHASKI_REPO, CHASKI_IMAGE, CHASKI_DESKTOP_IMAGE, CHASKI_DOWNLOAD_URL (a folder with the binaries and SHA256SUMS), CHASKI_PROJECT (the name
-#   of the containers and volumes), CHASKI_WAIT (seconds to wait for the first answer)
+#   of the containers and volumes), CHASKI_WAIT (seconds to wait for the first answer), CHASKI_PI_URL (a folder with Pi and SHA256SUMS), CHASKI_COMPOSE_URL
 set -eu
+
+usage() {
+  cat <<'USAGE'
+Installs or upgrades Chaski.
+
+  curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh -s -- [options]
+
+Option                 Variable               Meaning
+  -y, --yes            CHASKI_YES=yes         ask nothing: take the defaults, and install missing programs
+  --container          CHASKI_MODE=container  run in a container (default)
+  --direct             CHASKI_MODE=direct     run directly on this machine; only for virtual machines
+  --dir FOLDER         CHASKI_DIR             where to install (default: ~/chaski)
+  --port PORT          CHASKI_PORT            the port to listen on (default: 8085)
+  --lan                CHASKI_LAN=yes         let other machines open Chaski
+  --desktop            CHASKI_DESKTOP=yes     add a desktop for the agent, also to an existing installation
+  --database URL       CHASKI_DATABASE_URL    direct: use this PostgreSQL instead of one in a container
+  --engine ENGINE      CHASKI_ENGINE          podman (default on Linux) or docker, for a new installation
+  --start HOW          CHASKI_START           direct: service (in the background), yes (in this terminal), or no
+  --bin-dir FOLDER     CHASKI_INSTALL_DIR     direct: where the program goes
+  --version VERSION    CHASKI_VERSION         a release such as v0.2.0, or latest
+  --channel CHANNEL    CHASKI_CHANNEL         release (default), or git for the newest build of main
+  --auto-patch         CHASKI_AUTO_PATCH=yes  install patch releases every night (Linux with systemd)
+                       CHASKI_UPDATE_CHECKS   no turns off the daily check for updates
+  -h, --help                                  show this
+USAGE
+}
 
 MARK="# Written by Chaski's install.sh, which replaces this file on upgrades. Put changes in docker-compose.override.yml."
 
+# --- Output ------------------------------------------------------------------
+
+have() { command -v "$1" >/dev/null 2>&1; }
 say() { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-have() { command -v "$1" >/dev/null 2>&1; }
+die() { stop_spinner; printf '\n%serror:%s %s\n' "$RED" "$OFF" "$*" >&2; exit 1; }
+
+BOLD="" DIM="" RED="" GREEN="" YELLOW="" OFF="" FANCY=no
+OK_MARK="ok:" BAD_MARK="failed:" NOTE_MARK="note:"
+set_style() {
+  [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] || return 0
+  FANCY=yes
+  if [ -z "${NO_COLOR:-}" ]; then
+    esc="$(printf '\033')"
+    BOLD="${esc}[1m" DIM="${esc}[2m" RED="${esc}[31m" GREEN="${esc}[32m" YELLOW="${esc}[33m" OFF="${esc}[0m"
+  fi
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*|*utf-8*|*UTF8*) OK_MARK="✓" BAD_MARK="✗" NOTE_MARK="!" ;; esac
+}
+ok() { say "  $GREEN$OK_MARK$OFF $*"; }
+note() { say "  $YELLOW$NOTE_MARK$OFF $*"; }
+
+SPINNER=""
+start_spinner() {
+  if [ "$FANCY" = no ]; then say "  $1..."; return 0; fi
+  (
+    trap 'exit 0' TERM
+    trap '' INT
+    began="$(date +%s)"
+    while kill -0 "$$" 2>/dev/null; do
+      took=$(($(date +%s) - began))
+      if [ "$took" -ge 5 ]; then took=" (${took}s)"; else took=""; fi
+      for frame in '|' '/' '-' "\\"; do
+        printf '\r  %s %s%s' "$frame" "$1" "$took"
+        sleep 0.2 2>/dev/null || sleep 1
+      done
+    done
+  ) &
+  SPINNER=$!
+}
+stop_spinner() {
+  [ -n "$SPINNER" ] || return 0
+  kill "$SPINNER" 2>/dev/null || true
+  wait "$SPINNER" 2>/dev/null || true
+  SPINNER=""
+  printf '\r\033[K'
+}
+
+# must LABEL COMMAND...: runs a step. If it fails, says why, and tries again as often as the user likes.
+# Steps return 1 rather than exit, and may set WHY. SHOW=yes lets one write to the terminal, else that goes to the log.
+WHY="" SHOW=no
+must() {
+  label="$1"
+  shift
+  while :; do
+    WHY=""
+    if [ "$SHOW" = yes ]; then
+      say "  $label..."
+      if "$@"; then ok "$label"; return 0; fi
+      warn "  $RED$BAD_MARK$OFF $label"
+    else
+      printf '\n== %s\n' "$label" >>"$LOG"
+      logged="$(($(wc -l <"$LOG")))"
+      start_spinner "$label"
+      if "$@" >>"$LOG" 2>&1 </dev/null; then stop_spinner; ok "$label"; return 0; fi
+      stop_spinner
+      warn "  $RED$BAD_MARK$OFF $label"
+      sed "1,${logged}d" "$LOG" | tail -n 40 | sed 's/^/    /' >&2
+    fi
+    if [ -n "$WHY" ]; then warn "  $WHY"; fi
+    if [ "$ASKING" = no ]; then
+      KEEP_LOG=yes
+      die "$label: this did not work. Run this script again to continue from here. Full log: $LOG"
+    fi
+    ask "  Press Enter to try again, or q to stop:" ""
+    case "$REPLY" in q|Q|quit|n|no) quit ;; esac
+  done
+}
+
+quit() {
+  say ""
+  if [ -f "${DIR:-/nonexistent}/.installing" ]; then
+    say "Stopped. Your choices are saved: run this script again to continue."
+  else
+    say "Stopped. Chaski was not installed."
+  fi
+  exit 1
+}
+
+LOG="" TMP_DIR="" KEEP_LOG=no
+clean_up() {
+  stop_spinner
+  if [ -n "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
+  if [ -n "$LOG" ] && [ "$KEEP_LOG" = no ]; then rm -f "$LOG"; fi
+}
 
 # --- Questions ---------------------------------------------------------------
 
@@ -36,52 +142,59 @@ if (: </dev/tty >/dev/tty) 2>/dev/null; then TTY=yes; fi
 # ask QUESTION DEFAULT sets REPLY.
 ask() {
   if [ -n "$2" ]; then printf '%s [%s] ' "$1" "$2" >/dev/tty; else printf '%s ' "$1" >/dev/tty; fi
-  IFS= read -r REPLY </dev/tty || die "no answer"
+  IFS= read -r REPLY </dev/tty || quit
   REPLY="${REPLY:-$2}"
 }
 
-# yes_no QUESTION DEFAULT VALUE NAME: answers with VALUE if it is set, else asks, else takes DEFAULT.
-yes_no() {
-  answer="$3"
-  while :; do
-    if [ -z "$answer" ]; then
-      if [ "$TTY" = no ]; then answer="$2"; else ask "$1 (yes/no)" "$2"; answer="$REPLY"; fi
-    fi
-    case "$answer" in
-      y|Y|yes|Yes|YES|true|1) return 0 ;;
-      n|N|no|No|NO|false|0) return 1 ;;
-    esac
-    [ -z "$3" ] || die "$4 must be yes or no, not \"$3\""
-    warn "Please answer yes or no."
-    answer=""
-  done
+# is_yes VALUE NAME
+is_yes() {
+  case "$1" in
+    y|Y|yes|Yes|YES|true|1) return 0 ;;
+    n|N|no|No|NO|false|0|'') return 1 ;;
+  esac
+  die "$2 must be yes or no, not \"$1\""
 }
+yes_or_no() { if is_yes "$1" "$2"; then printf yes; else printf no; fi; }
 
 # --- Helpers -----------------------------------------------------------------
 
 fetch() { # fetch URL FILE
-  if have curl; then curl -fsSL "$1" -o "$2" </dev/null; else wget -qO "$2" "$1" </dev/null; fi
+  if have curl; then curl -fsSL "$1" -o "$2" --retry 2 --connect-timeout 20 </dev/null; else wget -qO "$2" "$1" </dev/null; fi
 }
 
 fetch_quietly() { # prints the page, if it answers soon
   if have curl; then curl -fsS --max-time 3 "$1" </dev/null 2>/dev/null; else wget -qO- -T 3 -t 1 "$1" </dev/null 2>/dev/null; fi
 }
 
-docker_works() {
-  have docker && docker info </dev/null >/dev/null 2>&1 && docker compose version </dev/null >/dev/null 2>&1
+checksum() {
+  if have sha256sum; then sha256sum "$1" | cut -d ' ' -f 1; else shasum -a 256 "$1" | cut -d ' ' -f 1; fi
 }
 
-compose() { (cd "$DIR" && docker compose "$@" </dev/null); }
+# fetch_checked URL_OF_FOLDER FILE SUMS_FILE TARGET
+fetch_checked() {
+  fetch "$1/$2" "$4" || { WHY="Could not download $1/$2"; return 1; }
+  fetch "$1/$3" "$TMP_DIR/sums" || { WHY="Could not download $1/$3"; return 1; }
+  want="$(awk -v f="$2" '$2 == f || $2 == "*" f { print $1 }' "$TMP_DIR/sums")"
+  if [ -z "$want" ] || [ "$want" != "$(checksum "$4")" ]; then
+    rm -f "$4"
+    WHY="The download does not match its published checksum, so it was thrown away."
+    return 1
+  fi
+}
 
 valid_port() {
   case "$1" in ''|*[!0-9]*|0*|??????*) return 1 ;; esac
   [ "$1" -le 65535 ]
 }
 
+port_reserved() { # ports that only root may use
+  [ "$(id -u)" != 0 ] && [ "$ENGINE" = podman ] && [ "$1" -lt "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)" ]
+}
+
 port_busy() {
   if have ss; then
     [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
-  elif have lsof; then
+  elif have lsof && lsof -v 2>&1 </dev/null | grep -q revision; then # BusyBox has one that ignores all options
     lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
   elif have curl; then
     code=0
@@ -94,7 +207,7 @@ port_busy() {
 
 free_port() { # prints the first free port from $1 on
   p="$1"
-  while port_busy "$p"; do p=$((p + 1)); done
+  while [ "$p" -lt $(($1 + 200)) ] && port_busy "$p"; do p=$((p + 1)); done
   printf '%s' "$p"
 }
 
@@ -109,6 +222,23 @@ env_value() { # env_value FILE NAME: the first entry counts, as in Chaski
   sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" | sed -n '1{s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//;p;}'
 }
 
+# set_env FILE NAME VALUE replaces an entry or adds it.
+set_env() {
+  if grep -q "^$2=" "$1"; then
+    changed="$(NAME="$2" VALUE="$3" awk 'index($0, ENVIRON["NAME"] "=") == 1 { print ENVIRON["NAME"] "=" ENVIRON["VALUE"]; next } { print }' "$1")"
+    printf '%s\n' "$changed" >"$1" # writing in place keeps the permissions
+  else
+    if [ -n "$(tail -c 1 "$1")" ]; then echo >>"$1"; fi
+    printf '%s\n' "$2=$3" >>"$1"
+  fi
+}
+
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+short() { # a path as people write it
+  case "$1" in "${HOME:-/nonexistent}"/*) printf '~%s' "${1#"$HOME"}" ;; *) printf '%s' "$1" ;; esac
+}
+
 machine_address() {
   addr=""
   if have ip; then addr="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | sed -n 1p)"; fi
@@ -120,168 +250,885 @@ machine_address() {
 web_address() { # web_address LISTENING_HOST PORT
   case "$1" in
     127.*|localhost|::1) printf 'http://localhost:%s' "$2" ;;
-    0.0.0.0|::|'') printf 'http://%s:%s' "$(machine_address)" "$2" ;;
+    0.0.0.0|::|'[::]'|'') printf 'http://%s:%s' "$(machine_address)" "$2" ;;
     *) printf 'http://%s:%s' "$1" "$2" ;;
   esac
 }
 
-# --- What to install ---------------------------------------------------------
+local_address() { # where this script reaches Chaski
+  case "$BIND" in 0.0.0.0|::|'[::]'|'') printf 'http://127.0.0.1:%s' "$PORT" ;; *) printf 'http://%s:%s' "$BIND" "$PORT" ;; esac
+}
 
-choose_folder() {
-  DIR="${CHASKI_DIR:-}"
-  if [ -z "$DIR" ]; then
-    [ -n "${HOME:-}" ] || die "HOME is not set. Set CHASKI_DIR to the folder to install to."
-    DIR="$HOME/chaski"
-    # Earlier versions were started with --home ./data from any folder.
-    if [ -z "$(installed_mode)" ] && [ "${CHASKI_MODE:-}" != container ] && [ -f "$PWD/data/config.yaml" ]; then
-      DIR="$PWD"
-      say "Found an installation in $DIR/data."
+wait_for_chaski() {
+  limit="${CHASKI_WAIT:-90}"
+  waited=0 answers=0
+  while [ "$waited" -lt "$limit" ]; do
+    case "$(fetch_quietly "$(local_address)/api/auth/status" || true)" in *'"required"'*) answers=$((answers + 1)) ;; *) answers=0 ;; esac
+    if [ "$answers" -ge 2 ]; then return 0; fi # twice, as an old container may be about to stop
+    sleep 1
+    waited=$((waited + 1))
+  done
+  "$@" || true # shows the latest messages
+  WHY="Chaski is not answering on port $PORT. Its latest messages are above."
+  return 1
+}
+
+# --- Podman and Docker -------------------------------------------------------
+
+# New installations on Linux use Podman, without root where possible. Macs use Docker Desktop, and installations that
+# were made with Docker stay there, as that is where their data is.
+COMPOSE_VERSION=v2.36.2
+DOCKER_SUDO=no
+dk() {
+  if [ "$ENGINE" = podman ]; then podman "$@"
+  elif [ "$DOCKER_SUDO" = yes ]; then as_root docker "$@"
+  else docker "$@"
+  fi
+}
+compose() {
+  if [ "$ENGINE" = podman ]; then "$DIR/compose" "$@" </dev/null; else (cd "$DIR" && dk compose "$@" </dev/null); fi
+}
+
+choose_engine() { # needs SETTINGS and STATE
+  recorded="$(env_value "$SETTINGS" CHASKI_ENGINE)"
+  if [ -z "$recorded" ] && [ "$STATE" != fresh ] && [ -f "$DIR/docker-compose.yml" ]; then recorded=docker; fi
+  ENGINE="${CHASKI_ENGINE:-$recorded}"
+  if [ -z "$ENGINE" ]; then ENGINE=podman; if [ "$OS" = darwin ]; then ENGINE=docker; fi; fi
+  case "$ENGINE" in podman|docker) ;; *) die "CHASKI_ENGINE must be podman or docker, not \"$ENGINE\"" ;; esac
+  if [ "$ENGINE" = podman ] && [ "$OS" = darwin ]; then die "on a Mac, Chaski needs CHASKI_ENGINE=docker."; fi
+  if [ "$STATE" = upgrade ] && [ -n "$recorded" ] && [ "$ENGINE" != "$recorded" ]; then
+    die "$DIR runs on $recorded, and its data is there. Set CHASKI_DIR to another folder for a new installation on $ENGINE."
+  fi
+  ENGINE_NAME=Podman COMPOSE_SAY="./compose"
+  if [ "$ENGINE" = docker ]; then ENGINE_NAME=Docker COMPOSE_SAY="docker compose"; fi
+  look_at_engine
+}
+
+# look_at_engine sets READY to ok or to what is wrong.
+look_at_engine() {
+  if ! have "$ENGINE"; then READY=missing; return 0; fi
+  if [ "$ENGINE" = podman ]; then
+    major="$(podman --version 2>/dev/null </dev/null | sed -n 's/^[^0-9]*\([0-9]*\)\..*/\1/p')"
+    if [ "${major:-0}" -lt 4 ]; then READY=old
+    elif [ "$(id -u)" = 0 ]; then READY=ok
+    elif ! have newuidmap; then READY=missing
+    elif ! grep -Eq "^($(id -un)|$(id -u)):" /etc/subuid 2>/dev/null || ! grep -Eq "^($(id -un)|$(id -u)):" /etc/subgid 2>/dev/null; then READY=ids
+    else READY=ok
+    fi
+    return 0
+  fi
+  if said="$(dk info 2>&1 </dev/null)"; then
+    if dk compose version >/dev/null 2>&1 </dev/null; then READY=ok; else READY=compose; fi
+    return 0
+  fi
+  case "$said" in *"ermission denied"*) READY=denied ;; *) READY=stopped ;; esac
+}
+engine_works() { [ "$READY" = ok ]; }
+engine_problem() {
+  case "$READY" in
+    missing) printf '%s is not installed' "$ENGINE_NAME" ;;
+    old) printf 'Podman here is older than 4.0' ;;
+    ids) printf 'your user has no range of user IDs for containers' ;;
+    compose) printf 'Docker has no Compose plugin' ;;
+    stopped) printf 'Docker is not running' ;;
+    denied) printf 'your user is not allowed to use Docker' ;;
+  esac
+}
+
+podman_packages() {
+  case "$MANAGER" in
+    apt-get) printf 'podman uidmap slirp4netns' ;;
+    pacman|zypper) printf 'podman aardvark-dns' ;;
+    apk) printf 'podman shadow-uidmap' ;;
+    *) printf 'podman' ;;
+  esac
+}
+
+add_ids() { # a range of IDs behind all others
+  next="$(cat /etc/subuid /etc/subgid 2>/dev/null | awk -F: 'BEGIN { m = 100000 } $2 + $3 > m { m = $2 + $3 } END { printf "%d", m }')"
+  user="$(id -un)"
+  if have usermod; then as_root usermod --add-subuids "$next-$((next + 65535))" --add-subgids "$next-$((next + 65535))" "$user"
+  else
+    printf '%s\n' "$user:$next:65536" | as_root tee -a /etc/subuid && printf '%s\n' "$user:$next:65536" | as_root tee -a /etc/subgid
+  fi && podman system migrate && return 0
+  WHY="See https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md"
+  return 1
+}
+
+try_podman() {
+  podman info && return 0
+  WHY="Podman does not work here yet. Its message is above."
+  return 1
+}
+
+# write_compose_command makes ./compose: Compose for Chaski's folder, on Podman.
+write_compose_command() {
+  cat >"$DIR/compose" <<COMMAND
+#!/bin/sh
+# Written by Chaski's install.sh: Compose for this folder, on Podman. For example: ./compose ps
+set -eu
+cd $(quoted "$DIR")
+COMMAND
+  cat >>"$DIR/compose" <<'COMMAND'
+socket="$(podman info --format '{{.Host.RemoteSocket.Path}}' 2>/dev/null)"
+socket="${socket#unix://}"
+scope=--user
+if [ "$(id -u)" = 0 ]; then scope=--system; fi
+answers() { podman --remote --url "unix://$socket" version >/dev/null 2>&1; }
+if ! systemctl $scope start podman.socket >/dev/null 2>&1 || ! answers; then
+  # No systemd: Podman listens for as long as it is needed, apart from where others expect it.
+  socket="${socket%/*}/chaski.sock"
+  mkdir -p "${socket%/*}"
+fi
+if ! answers; then
+  apart=""
+  if command -v setsid >/dev/null 2>&1; then apart=setsid; fi
+  # From /, as it serves other folders too, and this one may be deleted meanwhile.
+  # The redirections are for all of it, or whoever reads the output of this command would wait for the service to end.
+  (cd / && exec nohup $apart podman system service --time 60 "unix://$socket") >/dev/null 2>&1 </dev/null 3>&- 4>&- 8>&- &
+  tries=0
+  until answers; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 20 ]; then echo "Podman does not answer on $socket" >&2; exit 1; fi
+    sleep 0.5 2>/dev/null || sleep 1
+  done
+fi
+unset DOCKER_CONTEXT
+export DOCKER_HOST="unix://$socket"
+exec ./runtime/docker-compose "$@"
+COMMAND
+  chmod 755 "$DIR/compose"
+}
+
+get_compose() {
+  case "$ARCH" in amd64) asset=docker-compose-linux-x86_64 want=9040bd35b2cc0783ce6c5de491de7e52e24d4137dbfc5de8a524f718fc23556c ;;
+    *) asset=docker-compose-linux-aarch64 want=d1148609319706a57b755ff0f61d604a63a8cf57adb24c17535baa766ff14b4f ;; esac
+  mkdir -p "$DIR/runtime"
+  if [ -f "$DIR/runtime/docker-compose" ] && [ "$(checksum "$DIR/runtime/docker-compose")" = "$want" ]; then return 0; fi
+  from="${CHASKI_COMPOSE_URL:-https://github.com/docker/compose/releases/download/$COMPOSE_VERSION}"
+  fetch "$from/$asset" "$TMP_DIR/docker-compose" || { WHY="Could not download $from/$asset"; return 1; }
+  if [ "$(checksum "$TMP_DIR/docker-compose")" != "$want" ]; then WHY="The download does not match its checksum, so it was thrown away."; return 1; fi
+  chmod 755 "$TMP_DIR/docker-compose" && mv -f "$TMP_DIR/docker-compose" "$DIR/runtime/docker-compose"
+}
+
+# set_up_compose comes once the folder is there.
+set_up_compose() {
+  [ "$ENGINE" = podman ] && uses_engine || return 0
+  must "Download Compose" get_compose
+  if [ -z "$(env_value "$SETTINGS" CHASKI_ENGINE)" ]; then set_env "$SETTINGS" CHASKI_ENGINE podman; fi
+  write_compose_command
+}
+
+# start_at_boot does what Docker's service would: Podman has none. Without lingering, systemd stops everything at logout.
+start_at_boot() {
+  [ "$ENGINE" = podman ] || return 0
+  BOOT_NOTE="After a restart of this machine, start the containers with: $(short "$DIR")/compose up -d"
+  case "$DIR" in *[\"\'\%\\]*) return 0 ;; esac
+  boot="$UNITS" scope=--user
+  if [ "$(id -u)" = 0 ]; then
+    boot=/etc/systemd/system scope=--system
+    [ -d /run/systemd/system ] || return 0
+  elif ! systemd_user; then return 0
+  fi
+  mkdir -p "$boot"
+  cat >"$boot/$UNIT-containers.service" <<UNIT
+[Unit]
+Description=Containers of the Chaski in $DIR
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+KillMode=process
+WorkingDirectory=$DIR
+ExecStart="$DIR/compose" up -d
+
+[Install]
+WantedBy=default.target
+UNIT
+  if systemctl $scope daemon-reload >/dev/null 2>&1 && systemctl $scope enable "$UNIT-containers.service" >/dev/null 2>&1; then BOOT_NOTE=""; fi
+  if [ "$scope" = --user ]; then keep_running; fi
+}
+
+# keep_running lets the services of this user go on after logout.
+LINGER_NOTE=""
+keep_running() {
+  me="$(id -un)"
+  if [ "$(loginctl show-user "$me" --property Linger 2>/dev/null </dev/null)" = Linger=yes ]; then return 0; fi
+  if loginctl enable-linger "$me" >/dev/null 2>&1 </dev/null; then return 0; fi
+  if have sudo; then
+    if [ "$ASKING" = yes ]; then say "  Chaski should keep running after you log out. That needs administrator rights once."; fi
+    if as_root loginctl enable-linger "$me" 2>/dev/null; then return 0; fi
+  fi
+  LINGER_NOTE="Chaski stops when you log out. To keep it running: sudo loginctl enable-linger $me"
+}
+
+# --- Missing programs --------------------------------------------------------
+
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"; elif [ "$TTY" = yes ]; then sudo "$@"; else sudo -n "$@"; fi
+}
+can_be_root() { [ "$(id -u)" = 0 ] || have sudo; }
+
+# unlock_root lets sudo ask for the password now, rather than in the middle of a step.
+unlock_root() {
+  [ "$(id -u)" != 0 ] || return 0
+  have sudo || die "this needs root, and there is no sudo here. Run it as root, or install the programs yourself."
+  if sudo -n true 2>/dev/null </dev/null; then return 0; fi
+  [ "$TTY" = yes ] || die "this needs sudo without a password, or a terminal to ask for it on."
+  say "  Administrator rights are needed for this step."
+  sudo -v </dev/tty || die "sudo did not work."
+}
+
+find_package_manager() {
+  MANAGER=""
+  if [ "$OS" = darwin ]; then
+    if have brew; then MANAGER=brew; fi
+    return 0
+  fi
+  can_be_root || return 0
+  for m in apt-get dnf yum pacman zypper apk; do
+    if have "$m"; then MANAGER="$m"; return 0; fi
+  done
+}
+
+package_command() { # what $MANAGER is called with
+  case "$MANAGER" in
+    apt-get) printf 'apt-get install -y' ;;
+    dnf|yum) printf '%s install -y' "$MANAGER" ;;
+    pacman) printf 'pacman -S --needed --noconfirm' ;;
+    zypper) printf 'zypper --non-interactive install' ;;
+    apk) printf 'apk add' ;;
+    brew) printf 'brew install' ;;
+  esac
+}
+
+install_packages() {
+  # shellcheck disable=SC2046,SC2086 # lists of words
+  case "$MANAGER" in
+    brew) brew install "$@" ;;
+    apt-get)
+      as_root apt-get update || true # one broken source must not stop the rest
+      as_root env DEBIAN_FRONTEND=noninteractive $(package_command) "$@" ;;
+    *) as_root $(package_command) "$@" ;;
+  esac && return 0
+  WHY="You can also install these yourself in another terminal, then try again: $*"
+  return 1
+}
+
+node_ready() {
+  have node && node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 0 : 1)' >/dev/null 2>&1 </dev/null
+}
+
+# use_runtime puts the programs that Chaski has for itself first.
+FIRST_PATH="$PATH"
+use_runtime() {
+  PATH="$FIRST_PATH"
+  if [ "$MODE" = direct ] && [ -d "$DIR/runtime/bin" ]; then PATH="$DIR/runtime/bin:$PATH"; fi
+  export PATH
+}
+
+uses_engine() {
+  [ "$MODE" = container ] || [ "$DESKTOP" = yes ] || { [ "$STATE" != upgrade ] && [ -z "$DATABASE" ]; }
+}
+
+# look_for_missing sets PACKAGES and NEED_NODE for the plan, and FIXES, which says it in words.
+look_for_missing() {
+  PACKAGES="" NEED_NODE=no FIXES=""
+  use_runtime
+  if [ "$MODE" = direct ]; then
+    for c in git bash tar gzip; do have "$c" || PACKAGES="$PACKAGES $c"; done
+    have rg || PACKAGES="$PACKAGES ripgrep"
+    if [ "$CHANNEL" = git ] && ! have go; then
+      case "$MANAGER" in apt-get) PACKAGES="$PACKAGES golang-go" ;; dnf|yum) PACKAGES="$PACKAGES golang" ;; *) PACKAGES="$PACKAGES go" ;; esac
+    fi
+    # Pi's own build needs no Node.js, but glibc. Building Chaski itself does need Node.js.
+    if [ -f /etc/alpine-release ]; then
+      if ! have npm && { ! have pi || [ "$CHANNEL" = git ]; }; then PACKAGES="$PACKAGES nodejs npm"; fi
+    elif [ "$CHANNEL" = git ] && ! { node_ready && have npm; }; then NEED_NODE=yes
     fi
   fi
-  case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac
-  INSTALLED="$(installed_mode)"
-  if [ -z "$INSTALLED" ] && [ -d "$DIR" ] && [ -n "$(ls -A "$DIR")" ]; then
-    die "$DIR exists and is not a Chaski installation. Set CHASKI_DIR to another folder."
+  if uses_engine; then
+    look_at_engine
+    if [ "$ENGINE" = podman ] && [ "$READY" = missing ]; then PACKAGES="$PACKAGES $(podman_packages)"; fi
+  fi
+  PACKAGES="${PACKAGES# }"
+  if [ -n "$PACKAGES" ]; then FIXES="$PACKAGES"; fi
+  if uses_engine && ! engine_works; then
+    case "$ENGINE $READY" in "podman ids"|"docker missing"|"docker compose"|"docker stopped") FIXES="${FIXES:+$FIXES, }$(engine_problem)" ;; esac
   fi
 }
 
-# installed_mode prints how Chaski is installed in $DIR, or nothing.
+on_mac_ask_for_docker() {
+  [ "$OS" = darwin ] || return 1
+  if [ "$READY" = stopped ]; then open -a Docker 2>/dev/null || true; fi
+  [ "$ASKING" = yes ] || die "$(engine_problem). Install and open Docker Desktop, then run this again."
+  while ! engine_works; do
+    say ""
+    note "$(engine_problem). Get Docker Desktop from https://docs.docker.com/desktop/ and open it."
+    ask "  Press Enter once it is running, or q to stop:" ""
+    case "$REPLY" in q|Q) quit ;; esac
+    look_at_engine
+  done
+}
+
+start_docker() {
+  if have systemctl && [ -d /run/systemd/system ]; then as_root systemctl enable --now docker
+  elif have rc-service; then as_root rc-update add docker default || true; as_root rc-service docker start
+  elif have service; then as_root service docker start
+  else WHY="Start Docker in another terminal, then try again."; return 1
+  fi || { WHY="Docker did not start. \"journalctl -u docker\" may say why."; return 1; }
+  tries=0
+  while [ "$tries" -lt 30 ]; do
+    look_at_engine
+    case "$READY" in ok|denied|compose) return 0 ;; esac
+    sleep 1
+    tries=$((tries + 1))
+  done
+  WHY="Docker was started but does not answer."
+  return 1
+}
+
+prepare_engine() {
+  uses_engine || return 0
+  look_at_engine
+  if [ "$ENGINE" = podman ]; then
+    if [ "$READY" = ids ]; then
+      unlock_root
+      must "Give your user IDs for containers" add_ids
+      look_at_engine
+    fi
+    [ "$READY" != old ] || die "$(engine_problem), and there is no newer one for this system. Use a newer release of it, or install Docker and set CHASKI_ENGINE=docker."
+    engine_works || die "$(engine_problem). Install it, then run this script again."
+    must "Check Podman" try_podman
+    return 0
+  fi
+  if engine_works; then return 0; fi
+  if on_mac_ask_for_docker; then return 0; fi
+  if [ "$READY" = stopped ]; then
+    unlock_root
+    must "Start Docker" start_docker
+  fi
+  if [ "$READY" = denied ]; then
+    unlock_root
+    DOCKER_SUDO=yes
+    look_at_engine
+    if [ "$READY" = stopped ]; then must "Start Docker" start_docker; fi
+  fi
+  engine_works || die "$(engine_problem). See https://docs.docker.com/engine/install/ and run this script again."
+}
+
+# prepare makes everything available that the plan needs.
+prepare() {
+  if [ -n "$PACKAGES" ]; then
+    while [ -z "$MANAGER" ]; do
+      [ "$ASKING" = yes ] || die "Chaski needs these programs, and no package manager was found to install them: $PACKAGES"
+      note "Please install these programs in another terminal: $PACKAGES"
+      ask "  Press Enter when that is done, or q to stop:" ""
+      case "$REPLY" in q|Q) quit ;; esac
+      look_for_missing
+      if [ -z "$PACKAGES" ]; then break; fi
+    done
+  fi
+  if [ -n "$PACKAGES" ]; then
+    if [ "$MANAGER" != brew ]; then unlock_root; fi
+    # shellcheck disable=SC2086 # a list of words
+    must "Install $PACKAGES" install_packages $PACKAGES
+    look_for_missing
+    [ -z "$PACKAGES" ] || die "still missing after the installation: $PACKAGES"
+  fi
+  prepare_engine
+  if [ "$AUTO" = yes ] && [ "$MODE" = container ] && [ "$DOCKER_SUDO" = yes ]; then
+    [ "$PLANNED" = yes ] || die "automatic patches need a user who may use Docker. Run: sudo usermod -aG docker $(id -un), log in again, then run this again."
+    AUTO=no
+    note "Automatic patches stay off, because your user may not use Docker without sudo."
+  fi
+}
+
+# --- What is there already ---------------------------------------------------
+
+# installed_mode FOLDER prints how Chaski is installed there, or nothing.
 installed_mode() {
-  if [ "$(env_value "$DIR/.env" CHASKI_MODE)" = container ]; then
+  if [ "$(env_value "$1/.env" CHASKI_MODE)" = container ]; then
     printf container
-  elif [ -f "$DIR/data/config.yaml" ] || [ -f "$DIR/data/.env" ]; then
+  elif [ -f "$1/data/config.yaml" ] || [ -f "$1/data/.env" ]; then
     printf direct
   fi
 }
 
-choose_mode() {
+in_the_way() { # is FOLDER in use for something else?
+  [ -e "$1" ] && [ ! -f "$1/.installing" ] && [ -z "$(installed_mode "$1")" ] && { [ ! -d "$1" ] || [ -n "$(ls -A "$1")" ]; }
+}
+
+absolute() {
+  # shellcheck disable=SC2088 # typed by a person, or quoted in a variable
+  case "$1" in /*) printf '%s' "$1" ;; '~') printf '%s' "$HOME" ;; '~/'*) printf '%s/%s' "$HOME" "${1#??}" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac
+}
+
+containers_folder() { # where the containers of project $1 were set up from
+  for e in podman docker; do
+    if have "$e"; then
+      "$e" ps -a --filter "label=com.docker.compose.project=$1" --format '{{.Label "com.docker.compose.project.working_dir"}}' </dev/null 2>/dev/null || true
+    fi
+  done | sort -u | sed -n 1p
+}
+
+# use_found asks before an installation is upgraded that is not where new ones go.
+use_found() {
+  [ "$ASKING" = yes ] || return 0
+  ask "Press Enter to upgrade it, n for a new one elsewhere, or q to stop:" ""
+  case "$REPLY" in q|Q) quit ;; n|N|no) ;; *) return 0 ;; esac
+  if in_the_way "$DIR"; then DIR="$HOME/chaski-app"; fi
+  return 1
+}
+
+# find_installation sets DIR and STATE: fresh, resume (an installation that was not finished), or upgrade.
+find_installation() {
+  if [ -n "${CHASKI_DIR:-}" ]; then
+    DIR="$(absolute "$CHASKI_DIR")"
+  else
+    [ -n "${HOME:-}" ] || die "HOME is not set. Set CHASKI_DIR to the folder to install to."
+    DIR="$HOME/chaski"
+    if [ -z "$(installed_mode "$DIR")" ] && [ ! -f "$DIR/.installing" ]; then
+      other="$(containers_folder "${CHASKI_PROJECT:-chaski-app}")"
+      if [ -f "$HOME/chaski-app/.installing" ] || [ -n "$(installed_mode "$HOME/chaski-app")" ]; then
+        DIR="$HOME/chaski-app"
+      # Earlier versions were started with --home ./data from any folder.
+      elif [ "${CHASKI_MODE:-}" != container ] && [ -f "$PWD/data/config.yaml" ]; then
+        say "Found an installation in $PWD/data."
+        if use_found; then DIR="$PWD"; fi
+      elif [ "${CHASKI_MODE:-}" != direct ] && [ -n "$other" ] && [ "$(installed_mode "$other")" = container ]; then
+        say "Found an installation in $other."
+        if use_found; then DIR="$other"; fi
+      elif in_the_way "$DIR" && [ "$ASKING" = yes ] && ! in_the_way "$HOME/chaski-app"; then
+        DIR="$HOME/chaski-app" # ~/chaski is often a clone of the source
+      fi
+    fi
+  fi
+  STATE=fresh
+  if [ -f "$DIR/.installing" ]; then STATE=resume
+  elif [ -n "$(installed_mode "$DIR")" ]; then STATE=upgrade
+  elif in_the_way "$DIR" && [ "$ASKING" = no ]; then
+    die "$DIR exists and is not a Chaski installation. Set CHASKI_DIR to another folder."
+  fi
+}
+
+# load_settings: an answer given ahead counts most, then what the installation has, then the default.
+load_settings() {
+  installed="$(installed_mode "$DIR")"
   MODE="${CHASKI_MODE:-}"
   case "$MODE" in ''|container|direct) ;; *) die "CHASKI_MODE must be container or direct, not \"$MODE\"" ;; esac
-  if [ -n "$INSTALLED" ]; then
-    [ -z "$MODE" ] || [ "$MODE" = "$INSTALLED" ] || die "$DIR already holds a $INSTALLED installation. Set CHASKI_DIR to another folder for a $MODE one."
-    MODE="$INSTALLED"
-    say "Upgrading the $MODE installation in $DIR. Settings and data stay."
-    return
+  if [ "$STATE" = upgrade ]; then
+    [ -z "$MODE" ] || [ "$MODE" = "$installed" ] || die "$DIR already holds a $installed installation. Set CHASKI_DIR to another folder for a $MODE one."
+    MODE="$installed"
   fi
-  [ -z "$MODE" ] || return 0
-  if [ "$TTY" = no ]; then
-    docker_works || die "Docker with Compose is not available, and there is no terminal to ask on. Set CHASKI_MODE=direct to install on this machine itself; the agent can then run commands on it."
-    MODE=container
-    return
+  MODE_GIVEN="${MODE:-$installed}"
+  MODE="${MODE_GIVEN:-container}"
+  settings_file
+  choose_engine
+
+  PORT="" BIND="" TOKEN="" DATABASE=""
+  if [ "$MODE" = container ]; then
+    PORT="$(env_value "$SETTINGS" CHASKI_PORT)"
+    BIND="$(env_value "$SETTINGS" CHASKI_BIND)"
+  else
+    listen="$(env_value "$SETTINGS" CHASKI_LISTEN_ADDR)"
+    if [ -n "$listen" ]; then PORT="${listen##*:}" BIND="${listen%:*}"; fi
   fi
-  default=1
-  note=""
-  if ! docker_works; then
-    default=2
-    note=" - not available: Docker with Compose is missing, not running, or not allowed for this user"
+  if [ "$STATE" != upgrade ]; then
+    TOKEN="$(env_value "$SETTINGS" AUTH_TOKEN)"
+    if [ "$MODE" = direct ]; then
+      DATABASE="${CHASKI_DATABASE_URL:-$(env_value "$SETTINGS" DATABASE_URL)}"
+      # The one in Docker is set up again rather than taken for the user's own.
+      if [ -z "${CHASKI_DATABASE_URL:-}" ] && [ -f "$DIR/docker-compose.yml" ]; then
+        case "$DATABASE" in postgres://chaski:chaski@localhost:*) DATABASE="" ;; esac
+      fi
+      case "$DATABASE" in ''|postgres://*|postgresql://*) ;; *) die "the database address must start with postgres://" ;; esac
+    fi
+    PORT="${CHASKI_PORT:-$PORT}"
+    if [ -n "${CHASKI_LAN:-}" ]; then
+      if is_yes "$CHASKI_LAN" CHASKI_LAN; then BIND=0.0.0.0; else BIND=127.0.0.1; fi
+    fi
+  fi
+  PORT="${PORT:-8085}"
+  valid_port "$PORT" || die "CHASKI_PORT must be a port number, not \"$PORT\""
+  if [ "$STATE" != upgrade ] && port_reserved "$PORT"; then die "port $PORT is reserved for root. Set CHASKI_PORT to one from 1024 on."; fi
+  BIND="${BIND:-127.0.0.1}"
+
+  case "$(env_value "$DIR/.env" COMPOSE_PROFILES)," in desktop,*|*,desktop,*) HAD_DESKTOP=yes ;; *) HAD_DESKTOP=no ;; esac
+  DESKTOP="$HAD_DESKTOP"
+  if [ "$DESKTOP" = no ] && is_yes "${CHASKI_DESKTOP:-}" CHASKI_DESKTOP; then DESKTOP=yes; fi
+
+  case "${CHASKI_START:-}" in
+    service) START=service ;;
+    '') START=no; if [ "$ASKING" = yes ]; then START=yes; if service_possible; then START=service; fi; fi ;;
+    *) START="$(yes_or_no "$CHASKI_START" CHASKI_START)" ;;
+  esac
+  load_updates
+}
+
+settings_file() {
+  SETTINGS="$DIR/.env"
+  if [ "$MODE" = direct ]; then SETTINGS="$DIR/data/.env"; fi
+  UNIT="chaski-$(printf '%s' "$DIR" | cksum | cut -d ' ' -f1)"
+  UNITS="${XDG_CONFIG_HOME:-${HOME:-$DIR}/.config}/systemd/user"
+}
+
+# --- Updates -----------------------------------------------------------------
+
+systemd_user() { [ "$OS" = linux ] && have systemctl && systemctl --user show-environment >/dev/null 2>&1 </dev/null; }
+
+service_possible() {
+  case "$DIR:$PATH" in *[\"\'\%\\]*) return 1 ;; esac
+  systemd_user
+}
+
+auto_possible() { # WHY says why not
+  WHY="automatic patches need an unpinned official release, update checks, and Linux with a systemd user session"
+  if [ "$CHECKS" = no ] || [ "$CHANNEL" != release ] || [ -n "$PIN" ] || [ "$REPO" != hnasheralneam/chaski ] ||
+     [ -n "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ] || ! systemd_user; then return 1; fi
+  WHY="automatic patches need flock, curl, and sha256sum"
+  have flock && have curl && have sha256sum || return 1
+  WHY="automatic patches need a folder and a PATH without quotes, % and backslashes"
+  service_possible
+}
+
+load_updates() {
+  VERSION="${CHASKI_VERSION:-latest}"
+  CHANNEL="${CHASKI_CHANNEL:-$(env_value "$SETTINGS" CHASKI_CHANNEL)}"
+  CHANNEL="${CHANNEL:-release}"
+  if [ "$VERSION" = main ]; then CHANNEL=git
+  elif [ -n "${CHASKI_VERSION:-}" ] && [ -z "${CHASKI_CHANNEL:-}" ]; then CHANNEL=release
+  fi
+  PIN=""
+  case "$CHANNEL" in
+    release)
+      if [ -z "${CHASKI_VERSION:-}" ]; then PIN="$(env_value "$SETTINGS" CHASKI_PIN)"
+      elif [ "$VERSION" != latest ]; then PIN="$VERSION"; fi
+      VERSION="${PIN:-latest}" ;;
+    git)
+      [ "$VERSION" = latest ] || [ "$VERSION" = main ] || die "A release pin requires CHASKI_CHANNEL=release."
+      VERSION=main ;;
+    *) die "CHASKI_CHANNEL must be release or git, not \"$CHANNEL\"" ;;
+  esac
+  case "$PIN" in *[!a-zA-Z0-9._-]*) die "Invalid CHASKI_VERSION." ;; esac
+  CHECKS="${CHASKI_UPDATE_CHECKS:-$(env_value "$SETTINGS" CHASKI_UPDATE_CHECKS)}"
+  CHECKS="$(yes_or_no "${CHECKS:-yes}" CHASKI_UPDATE_CHECKS)"
+  AUTO="$(yes_or_no "${CHASKI_AUTO_PATCH:-$(env_value "$SETTINGS" CHASKI_AUTO_PATCH)}" CHASKI_AUTO_PATCH)"
+  if [ "$AUTO" = yes ] && ! auto_possible; then
+    if is_yes "${CHASKI_AUTO_PATCH:-}" CHASKI_AUTO_PATCH; then die "$WHY."; fi
+    AUTO=no # the pin, the channel, or the machine has changed since
+  fi
+}
+
+updates_in_words() {
+  if [ -n "$PIN" ]; then printf 'stay on %s' "$PIN"
+  elif [ "$CHANNEL" = git ]; then printf 'newest development build'
+  elif [ "$AUTO" = yes ]; then printf 'stable releases, patches install themselves at night'
+  else printf 'stable releases'
+  fi
+  if [ "$CHECKS" = no ]; then printf ', no checks for new ones'; elif [ "$AUTO" = no ]; then printf ', tell me about new ones'; fi
+}
+
+save_updates() {
+  # Leave legacy .env files alone when all defaults apply.
+  if [ "$STATE" = upgrade ] && [ "$CHANNEL" = release ] && [ "$AUTO" = no ] &&
+     [ "$CHECKS" = yes ] && [ -z "$PIN" ] &&
+     ! grep -Eq '^CHASKI_(CHANNEL|UPDATE_CHECKS|AUTO_PATCH|PIN)=' "$SETTINGS" 2>/dev/null; then
+    return 0
+  fi
+  [ -f "$SETTINGS" ] || (umask 077; : >"$SETTINGS")
+  set_env "$SETTINGS" CHASKI_CHANNEL "$CHANNEL"
+  set_env "$SETTINGS" CHASKI_PIN "$PIN"
+  set_env "$SETTINGS" CHASKI_UPDATE_CHECKS "$CHECKS"
+  set_env "$SETTINGS" CHASKI_AUTO_PATCH "$AUTO"
+  if [ "$MODE" = container ] && grep -q '^CHASKI_PATCH_IMAGE=' "$SETTINGS"; then
+    set_env "$SETTINGS" CHASKI_PATCH_IMAGE ""
+  fi
+}
+
+# hold_patches keeps the nightly update from running at the same time.
+hold_patches() {
+  [ -f "$UNITS/$UNIT-patch.timer" ] || return 0
+  if have flock; then
+    exec 8>"$DIR/.patch.lock"
+    flock -n 8 || die "A patch is being installed right now. Run this script again in a few minutes."
+  fi
+  if [ "$AUTO" = no ]; then systemctl --user disable --now "$UNIT-patch.timer" >/dev/null 2>&1 || true; fi
+}
+
+# --- The plan ----------------------------------------------------------------
+
+row() { printf '   %s%s%s  %-12s %s\n' "$BOLD" "$1" "$OFF" "$2" "$3"; }
+
+show_plan() {
+  say ""
+  if [ "$STATE" = resume ]; then say "${BOLD}Continue installing Chaski$OFF"; else say "${BOLD}Install Chaski$OFF"; fi
+  say ""
+  if [ "$MODE" = container ]; then row 1 "Runs" "in a container"; else row 1 "Runs" "directly on this machine"; fi
+  row 2 "Folder" "$(short "$DIR")"
+  row 3 "Port" "$PORT${PORT_NOTE:+  $DIM($PORT_NOTE)$OFF}"
+  if [ "$BIND" = 127.0.0.1 ]; then row 4 "Open from" "this machine only"; else row 4 "Open from" "any machine on your network, without encryption"; fi
+  if [ "$DESKTOP" = yes ]; then row 5 "Desktop" "yes, about 400 MB"; else row 5 "Desktop" "no  $DIM(a Linux desktop the agent can use while you watch)$OFF"; fi
+  row 6 "Updates" "$(updates_in_words)"
+  if [ "$MODE" = direct ]; then
+    if [ -n "$DATABASE" ]; then row 7 "Database" "$(printf '%s' "$DATABASE" | sed 's|\(://[^:/@]*\):[^@]*@|\1:***@|')"; else row 7 "Database" "PostgreSQL in a container"; fi
+    case "$START" in
+      service) row 8 "Start" "in the background, also after a restart" ;;
+      yes) row 8 "Start" "in this terminal, until Ctrl+C" ;;
+      no) row 8 "Start" "not now" ;;
+    esac
   fi
   say ""
-  say "Where should Chaski run?"
-  say "  1) In a container on this machine$note"
-  say "  2) Directly on this machine. The agent runs commands with your rights here,"
-  say "     so choose this only inside a virtual machine."
-  while [ -z "$MODE" ]; do
-    ask "Choose 1 or 2" "$default"
+  if [ -n "$PACKAGES" ]; then
+    if [ -n "$MANAGER" ]; then
+      if [ "$MANAGER" = brew ] || [ "$(id -u)" = 0 ]; then with=""; else with="sudo "; fi
+      note "Will install first: $with$(package_command) $PACKAGES"
+    else note "Missing here: $PACKAGES"; fi
+  fi
+  if uses_engine; then
+    case "$READY" in
+      ids) note "Will give your user a range of user IDs for containers, with sudo." ;;
+      old) note "Podman here is too old for Chaski, which needs 4.0." ;;
+      denied) note "Will use sudo for Docker, because your user may not use it." ;;
+      stopped) note "Docker is not running. Will start it." ;;
+      missing) if [ "$ENGINE" = docker ]; then note "Docker is missing. Please install it first."; fi ;;
+      compose) note "Docker has no Compose plugin. Please install it first." ;;
+    esac
+  fi
+  if [ "$NEED_NODE" = yes ]; then note "Building Chaski needs Node.js 22.19 or newer. Will put a copy in Chaski's folder."; fi
+  if [ "$MODE" = direct ]; then
+    note "The agent runs commands with your rights here. Approval rules catch mistakes, but"
+    say  "    they are not a sandbox. Do this only inside a virtual machine."
+  fi
+  if [ -n "${SSH_CONNECTION:-}" ] && [ "$BIND" = 127.0.0.1 ]; then
+    note "You are connected over SSH. Choose 4 to open Chaski from your own computer."
+  fi
+  say ""
+}
+
+pick_port() { # moves an occupied port on, and says so
+  PORT_NOTE=""
+  if port_busy "$PORT"; then
+    busy="$PORT"
+    PORT="$(free_port $((busy < 65000 ? busy + 1 : 8085)))"
+    PORT_NOTE="$busy is in use"
+  fi
+}
+
+change() {
+  case "$1" in
+    1) if [ "$MODE" = container ]; then MODE=direct; else MODE=container; fi
+       MODE_GIVEN="$MODE"
+       settings_file
+       if [ "$AUTO" = yes ] && ! auto_possible; then AUTO=no; fi ;;
+    2) ask "Folder:" "$(short "$DIR")"
+       new="$(absolute "$REPLY")"
+       if [ "$new" = "$DIR" ]; then return 0; fi
+       if [ -n "$(installed_mode "$new")" ] || [ -f "$new/.installing" ]; then
+         warn "Chaski is already there. To upgrade it, stop here and run this with CHASKI_DIR=$new"
+       elif in_the_way "$new"; then warn "$new is in use for something else."
+       else
+         if [ "$STATE" = resume ]; then STATE=fresh TOKEN=""; fi
+         DIR="$new"
+         settings_file
+       fi ;;
+    3) ask "Port:" "$PORT"
+       if valid_port "$REPLY" && port_reserved "$REPLY"; then warn "Ports below 1024 are reserved for root."
+       elif valid_port "$REPLY"; then PORT="$REPLY"; pick_port; else warn "Please enter a number from 1 to 65535."; fi ;;
+    4) if [ "$BIND" = 127.0.0.1 ]; then BIND=0.0.0.0; else BIND=127.0.0.1; fi ;;
+    5) if [ "$DESKTOP" = yes ]; then DESKTOP=no; else DESKTOP=yes; fi ;;
+    6) change_updates ;;
+    7) ask "Address, as in postgres://user:password@localhost:5432/chaski (empty: run one in a container):" ""
+       case "$REPLY" in ''|postgres://*|postgresql://*) DATABASE="$REPLY" ;; *) warn "The address must start with postgres://" ;; esac ;;
+    8) case "$START" in
+         service) START=yes ;;
+         yes) START=no ;;
+         no) START=yes; if service_possible; then START=service; fi ;;
+       esac ;;
+  esac
+}
+
+change_updates() {
+  say ""
+  say "   1  Stable releases, and tell me about new ones"
+  say "   2  Stable releases, and never check for new ones"
+  say "   3  Newest development build"
+  old="$PIN" PIN="" CHANNEL=release CHECKS=yes
+  if auto_possible; then patches=yes; say "   4  Stable releases, and install patches at night by itself"; else patches=no; fi
+  ask "Updates:" 1
+  AUTO=no VERSION=latest
+  case "$REPLY$patches" in
+    1*) ;;
+    2*) CHECKS=no ;;
+    3*) CHANNEL=git VERSION=main ;;
+    4yes) AUTO=yes ;;
+    *) PIN="$old" VERSION="${old:-latest}"; warn "Please choose one of the numbers." ;;
+  esac
+}
+
+# make_plan shows everything on one screen, where Enter is enough.
+make_plan() {
+  PLANNED=yes
+  if [ "$STATE" = resume ]; then stop_unfinished; fi
+  pick_port
+  while :; do
+    look_for_missing
+    show_plan >/dev/tty
+    if [ "$MODE" = direct ]; then last=8; else last=6; fi
+    ask "Press Enter to install, 1-$last to change something, or q to stop:" ""
     case "$REPLY" in
-      1) if docker_works; then MODE=container; else warn "Start Docker, or allow your user to use it, then choose again."; fi ;;
-      2) MODE=direct ;;
+      '')
+        if in_the_way "$DIR"; then warn "$DIR is in use for something else. Choose 2 for another folder."; continue; fi
+        if port_busy "$PORT"; then pick_port; warn "The port has just been taken. Please look again."; continue; fi
+        return 0 ;;
+      q|Q|quit) quit ;;
+      [1-6]) change "$REPLY" ;;
+      [78]) if [ "$MODE" = direct ]; then change "$REPLY"; fi ;;
+      *) warn "Please press Enter, or type a number from 1 to $last." ;;
     esac
   done
 }
 
-# choose_network sets PORT and BIND.
-choose_network() {
-  PORT="${CHASKI_PORT:-8085}"
-  valid_port "$PORT" || die "CHASKI_PORT must be a port number, not \"$PORT\""
-  while port_busy "$PORT"; do
-    [ "$TTY" = yes ] || die "port $PORT is in use. Set CHASKI_PORT to a free one."
-    busy="$PORT"
-    PORT=""
-    while [ -z "$PORT" ]; do
-      ask "Port $busy is in use. Which port should Chaski use?" "$(free_port $((busy < 65000 ? busy + 1 : 8085)))"
-      if valid_port "$REPLY"; then PORT="$REPLY"; else warn "Please enter a number from 1 to 65535."; fi
-    done
-  done
-  BIND=127.0.0.1
-  if yes_no "Should other machines on your network be able to open Chaski?" no "${CHASKI_LAN:-}" CHASKI_LAN; then
-    BIND=0.0.0.0
+# check_plan stands in for the plan where nobody is asked. Nothing has changed yet.
+check_plan() {
+  if [ "$STATE" = resume ]; then stop_unfinished; fi
+  if [ "$STATE" != upgrade ] && port_busy "$PORT"; then
+    die "port $PORT is in use. Set CHASKI_PORT to a free one, such as $(free_port $((PORT < 65000 ? PORT + 1 : 8085)))."
   fi
+  look_for_missing
+  [ "$YES" = no ] || return 0
+  if uses_engine && ! engine_works; then
+    [ "$READY" != old ] || prepare_engine # says what to do
+    hint="Run this in a terminal, or with --yes, to have that fixed."
+    if [ -z "$MODE_GIVEN" ]; then
+      die "$(engine_problem). $hint Or set CHASKI_MODE=direct to install on this machine itself; the agent can then run commands on it."
+    elif [ "$MODE" = direct ] && [ "$DESKTOP" = no ]; then
+      die "Chaski needs PostgreSQL, and $(engine_problem). $hint Or set CHASKI_DATABASE_URL, as in postgres://user:password@localhost:5432/chaski"
+    fi
+    die "$(engine_problem). $hint"
+  fi
+  if [ -n "$PACKAGES" ]; then
+    die "Chaski needs these programs, which are missing here: $PACKAGES
+Run this in a terminal, or with --yes, to have them installed${MANAGER:+ (with $(package_command))}. Nothing was changed."
+  fi
+}
+
+# stop_unfinished frees the ports that an unfinished installation holds. Its data stays.
+stop_unfinished() {
+  if [ -f "$DIR/docker-compose.yml" ] && engine_works && { [ "$ENGINE" = docker ] || [ -x "$DIR/compose" ]; }; then compose down >/dev/null 2>&1 || true; fi # volumes stay
+  if [ -f "$UNITS/$UNIT.service" ]; then systemctl --user stop "$UNIT.service" >/dev/null 2>&1 || true; fi
+}
+
+# save_plan is the first change to the folder. From here on, another run continues.
+save_plan() {
+  mkdir -p "$DIR" 2>/dev/null || die "cannot create $DIR. Set CHASKI_DIR to a folder you can write to."
+  : >"$DIR/.installing" || die "cannot write to $DIR. Set CHASKI_DIR to a folder you can write to."
+  TOKEN="${TOKEN:-$(new_secret)}"
+  if [ "$MODE" = container ]; then
+    rm -f "$DIR/data/.env" # of an unfinished direct installation
+    if [ ! -f "$SETTINGS" ] || [ "$(env_value "$SETTINGS" CHASKI_MODE)" != container ]; then
+      rm -f "$SETTINGS"
+      (umask 077; cat >"$SETTINGS" <<ENV
+# Settings of this Chaski installation. After a change, run in this folder: $COMPOSE_SAY up -d
+CHASKI_MODE=container
+# Asked for when you open Chaski in a browser.
+AUTH_TOKEN=
+# 127.0.0.1 is this machine only; 0.0.0.0 lets other machines connect.
+CHASKI_BIND=
+CHASKI_PORT=
+ENV
+      )
+    fi
+    set_env "$SETTINGS" CHASKI_BIND "$BIND"
+    set_env "$SETTINGS" CHASKI_PORT "$PORT"
+  else
+    if [ "$(env_value "$DIR/.env" CHASKI_MODE)" = container ]; then rm -f "$DIR/.env"; fi
+    mkdir -p "$DIR/data"
+    if [ ! -f "$SETTINGS" ]; then
+      (umask 077; cat >"$SETTINGS" <<ENV
+# Settings of this Chaski installation. Restart Chaski after a change.
+DATABASE_URL=
+# Asked for when you open Chaski in a browser.
+AUTH_TOKEN=
+# 127.0.0.1 is this machine only; 0.0.0.0 lets other machines connect.
+CHASKI_LISTEN_ADDR=
+
+# Optional: Discord bridge, web search, and web reading.
+DISCORD_BOT_TOKEN=
+DISCORD_CHANNEL_ID=
+SEARXNG_URL=
+FIRECRAWL_URL=
+FIRECRAWL_API_KEY=
+ENV
+      )
+    fi
+    set_env "$SETTINGS" DATABASE_URL "$DATABASE"
+    set_env "$SETTINGS" CHASKI_LISTEN_ADDR "$BIND:$PORT"
+  fi
+  set_env "$SETTINGS" AUTH_TOKEN "$TOKEN"
+  set_env "$SETTINGS" CHASKI_ENGINE "$ENGINE"
+  if [ "$STATE" = resume ] && [ "$DESKTOP" = no ] && [ "$HAD_DESKTOP" = yes ]; then set_env "$DIR/.env" COMPOSE_PROFILES ""; fi
 }
 
 # --- The desktop -------------------------------------------------------------
 
-# set_env FILE NAME VALUE replaces an entry or adds it.
-set_env() {
-  if grep -q "^$2=" "$1"; then
-    changed="$(sed "s|^$2=.*|$2=$3|" "$1")"
-    printf '%s\n' "$changed" >"$1" # writing in place keeps the permissions
-  else
-    if [ -n "$(tail -c 1 "$1")" ]; then echo >>"$1"; fi
-    printf '%s\n' "$2=$3" >>"$1"
-  fi
-}
-
-desktop_on() {
-  case ",$(env_value "$DIR/.env" COMPOSE_PROFILES)," in *,desktop,*) return 0 ;; esac
-  return 1
-}
-
-# choose_desktop sets ADD_DESKTOP. It asks once: an installation remembers the answer as COMPOSE_PROFILES.
-choose_desktop() {
-  ADD_DESKTOP=no
+desktop_image() {
   desktop_tag="${VERSION#v}"
-  if [ "$channel" = git ]; then desktop_tag=latest; fi
+  if [ "$CHANNEL" = git ]; then desktop_tag=latest; fi
   DESKTOP_IMAGE="${CHASKI_DESKTOP_IMAGE:-ghcr.io/$REPO-desktop:$desktop_tag}"
-  if desktop_on; then return 0; fi
-  if [ -z "${CHASKI_DESKTOP:-}" ]; then
-    if [ "$TTY" = no ] || ! docker_works; then return 0; fi
-    if [ "$INSTALLED" = direct ] || { [ -n "$INSTALLED" ] && grep -q '^COMPOSE_PROFILES=' "$DIR/.env"; }; then return 0; fi
-    say ""
-    say "Chaski can have a desktop: Linux with Firefox in a container of its own, where the agent"
-    say "sees the screen and clicks while you watch or take over. The download is about 400 MB."
-  fi
-  if yes_no "Add the desktop?" no "${CHASKI_DESKTOP:-}" CHASKI_DESKTOP; then
-    docker_works || die "the desktop needs Docker with Compose, which is missing, not running, or not allowed for this user."
-    ADD_DESKTOP=yes
-  fi
 }
 
-# save_desktop SETTINGS URL: Compose reads .env, Chaski reads SETTINGS. They are the same file in a container installation.
+adding_desktop() { [ "$DESKTOP" = yes ] && [ "$HAD_DESKTOP" = no ]; }
+
+# save_desktop URL: Compose reads .env, Chaski reads SETTINGS. They are the same file in a container installation.
 save_desktop() {
   view="$(free_port 6080)"
   address="$(web_address "$BIND" "$view")"
   profiles="$(env_value "$DIR/.env" COMPOSE_PROFILES)"
-  if [ ! -f "$DIR/.env" ]; then (umask 077; echo "# Settings of the desktop. What Chaski needs of them is in $1." >"$DIR/.env"); fi
+  if [ ! -f "$DIR/.env" ]; then (umask 077; echo "# Settings of the desktop. What Chaski needs of them is in $SETTINGS." >"$DIR/.env"); fi
+  secret="$(new_secret)"
   set_env "$DIR/.env" COMPOSE_PROFILES "${profiles:+$profiles,}desktop"
   set_env "$DIR/.env" DESKTOP_BIND "$BIND"
   set_env "$DIR/.env" DESKTOP_VIEW_PORT "$view"
-  secret="$(new_secret)"
   set_env "$DIR/.env" DESKTOP_TOKEN "$secret"
-  set_env "$1" DESKTOP_TOKEN "$secret"
-  set_env "$1" DESKTOP_URL "$2"
-  set_env "$1" DESKTOP_VIEW_URL "ws://${address#http://}"
+  set_env "$SETTINGS" DESKTOP_TOKEN "$secret"
+  set_env "$SETTINGS" DESKTOP_URL "$1"
+  set_env "$SETTINGS" DESKTOP_VIEW_URL "ws://${address#http://}"
 }
 
 # start_desktop downloads and starts the desktop while Chaski is already in use, and goes on when this script ends.
 # PLUGIN says whether its plugin could be installed.
 start_desktop() {
-  desktop_on || return 0
+  [ "$DESKTOP" = yes ] || return 0
   apart=""
   if have setsid; then apart=setsid; fi # or Ctrl+C in this terminal would stop the download
+  if [ "$DOCKER_SUDO" = yes ]; then apart="sudo $apart"; fi
   # shellcheck disable=SC2016,SC2086 # for the inner shell to expand; no word at all when empty
   (cd "$DIR" && nohup $apart sh -c '
+    compose() { if [ "$2" = podman ]; then shift 2; ./compose "$@"; else shift 2; docker compose "$@"; fi; }
     for try in 1 2 3 4 5; do
-      if docker compose pull --quiet desktop || docker image inspect "$1" >/dev/null 2>&1; then
-        if docker compose up -d --no-deps desktop; then echo "The desktop is running."; exit; fi
+      if compose - "$2" pull --quiet desktop || "$2" image inspect "$1" >/dev/null 2>&1; then
+        if compose - "$2" up -d --no-deps desktop; then echo "The desktop is running."; exit; fi
       fi
       sleep $((try * 10))
     done
-    echo "The desktop could not be started. Try again with: docker compose up -d desktop"' sh "$DESKTOP_IMAGE" </dev/null >desktop.log 2>&1 &)
+    echo "The desktop could not be started. Try again with: $3 up -d desktop"' sh "$DESKTOP_IMAGE" "$ENGINE" "$COMPOSE_SAY" </dev/null >desktop.log 2>&1 3>&- 4>&- 8>&- &)
   say ""
   say "The desktop is downloaded in the background. See how it goes in $DIR/desktop.log"
-  if [ "$ADD_DESKTOP" = no ]; then return 0; fi
+  if [ "$HAD_DESKTOP" = yes ] && [ "$STATE" = upgrade ]; then return 0; fi
   if [ "$PLUGIN" = no ]; then say "Install the Desktop plugin on Chaski's Tools page."; fi
   say "To turn it on, approve the Desktop plugin's addresses on Chaski's Tools page."
+}
+
+postgres_health() {
+  [ "$ENGINE" = docker ] || return 0
+  cat <<YAML
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chaski -d chaski"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+YAML
 }
 
 # desktop_service prints the service for docker-compose.yml. The caller adds ports, volumes, and networks.
@@ -304,17 +1151,25 @@ YAML
 # --- Container ---------------------------------------------------------------
 
 container_compose_file() {
+  after=service_healthy
+  wait_first=""
+  if [ "$ENGINE" = podman ]; then # its health checks need systemd, and it restarts what fails without a pause
+    after=service_started
+    wait_first="
+    entrypoint: [sh, -c, 'trap exit TERM; sleep 1; until nc -z postgres 5432; do sleep 1; done; exec chaski --home /data']
+    command: []"
+  fi
   cat <<YAML
 $MARK
-# Settings are in .env next to it. After a change there: docker compose up -d
+# Settings are in .env next to it. After a change there: $COMPOSE_SAY up -d
 name: $PROJECT
 services:
   chaski:
-    image: \${CHASKI_PATCH_IMAGE:-$IMAGE}
+    image: \${CHASKI_PATCH_IMAGE:-$IMAGE}$wait_first
     restart: unless-stopped
     depends_on:
       postgres:
-        condition: service_healthy
+        condition: $after
     environment:
       CHASKI_CHANNEL: "\${CHASKI_CHANNEL:-release}"
       CHASKI_UPDATE_CHECKS: "\${CHASKI_UPDATE_CHECKS:-yes}"
@@ -337,7 +1192,7 @@ services:
 
   # Reachable only for Chaski.
   postgres:
-    image: postgres:17-alpine
+    image: $POSTGRES_IMAGE
     restart: unless-stopped
     environment:
       POSTGRES_USER: chaski
@@ -345,11 +1200,9 @@ services:
       POSTGRES_DB: chaski
     volumes:
       - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chaski -d chaski"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
+YAML
+  postgres_health
+  cat <<YAML
 
 YAML
   desktop_service
@@ -378,210 +1231,201 @@ choose_project() {
   if [ -f "$DIR/docker-compose.yml" ]; then PROJECT="$(sed -n 's/^name: *//p' "$DIR/docker-compose.yml" | sed -n 1p)"; fi
   if [ -z "$PROJECT" ]; then
     PROJECT="${CHASKI_PROJECT:-chaski-app}"
-    other="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Label "com.docker.compose.project.working_dir"}}' </dev/null | sort -u | sed -n 1p)"
-    if [ -n "$other" ] && [ "$other" != "$DIR" ]; then
+    other="$(containers_folder "$PROJECT")"
+    if [ -n "$other" ] && [ "$other" != "$DIR" ] && [ -f "$other/docker-compose.yml" ]; then
       die "Chaski's containers already exist, set up from $other. Set CHASKI_DIR=$other to upgrade them, or CHASKI_PROJECT to another name for a second installation."
     fi
     # Without its folder, an earlier installation is only known by its volumes. They are never deleted here.
-    if docker volume inspect "${PROJECT}_pgdata" </dev/null >/dev/null 2>&1; then
-      say "Data of an earlier installation was found and is used again (volumes ${PROJECT}_data and ${PROJECT}_pgdata)."
+    if dk volume inspect "${PROJECT}_pgdata" </dev/null >/dev/null 2>&1; then
+      note "Data of an earlier installation was found and is used again (volumes ${PROJECT}_data and ${PROJECT}_pgdata)."
+    elif [ "$ENGINE" = podman ] && have docker && docker volume inspect "${PROJECT}_pgdata" </dev/null >/dev/null 2>&1; then
+      note "Docker has data of an earlier installation, which this one does not use. To use it, stop and set CHASKI_ENGINE=docker."
     fi
   fi
+}
+
+# Podman wants the full name; Docker installations keep the one they have.
+postgres_image() {
+  POSTGRES_IMAGE=postgres:17-alpine
+  if [ "$ENGINE" = podman ]; then POSTGRES_IMAGE="docker.io/library/$POSTGRES_IMAGE"; fi
 }
 
 # write_compose_file GENERATOR keeps a copy of a file that was changed by hand.
 write_compose_file() {
+  postgres_image
   file="$DIR/docker-compose.yml"
   "$1" >"$file.new"
   if [ -f "$file" ] && [ "$(cat "$file")" != "$(cat "$file.new")" ]; then
     cp "$file" "$file.bak"
-    say "The previous docker-compose.yml is kept as docker-compose.yml.bak."
+    if [ "$STATE" = upgrade ]; then note "The previous docker-compose.yml is kept as docker-compose.yml.bak."; fi
   fi
   mv "$file.new" "$file"
 }
 
-install_container() {
-  docker_works || die "Docker with Compose is missing, not running, or not allowed for this user."
-  tag="${VERSION#v}"
-  IMAGE="${CHASKI_IMAGE:-ghcr.io/$REPO:$tag}"
-  choose_project
-  TOKEN=""
-  if [ -z "$INSTALLED" ]; then choose_network; fi
-  choose_desktop
-  if [ -z "$INSTALLED" ]; then
-    TOKEN="$(new_secret)"
-    mkdir -p "$DIR"
-    (
-      umask 077
-      cat >"$DIR/.env" <<ENV
-# Settings of this Chaski installation. After a change, run in this folder: docker compose up -d
-CHASKI_MODE=container
-# Asked for when you open Chaski in a browser.
-AUTH_TOKEN=$TOKEN
-# 127.0.0.1 is this machine only; 0.0.0.0 lets other machines connect.
-CHASKI_BIND=$BIND
-CHASKI_PORT=$PORT
-ENV
-    )
-  fi
-  PORT="$(env_value "$DIR/.env" CHASKI_PORT)"; PORT="${PORT:-8085}"
-  BIND="$(env_value "$DIR/.env" CHASKI_BIND)"; BIND="${BIND:-127.0.0.1}"
-  if [ "$ADD_DESKTOP" = yes ]; then
-    save_desktop "$DIR/.env" http://desktop:9000
-  elif [ "$TTY" = yes ] && ! grep -q '^COMPOSE_PROFILES=' "$DIR/.env"; then
-    set_env "$DIR/.env" COMPOSE_PROFILES "" # asked and declined
-  fi
-  # The caller's environment would win over .env.
-  unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_VIEW_PORT DESKTOP_SIZE
-  unset AUTH_TOKEN CHASKI_BIND CHASKI_PORT LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
-  save_updates
-  write_compose_file container_compose_file
-
-  say "Downloading Chaski and PostgreSQL, about 500 MB the first time. This can take a few minutes..."
-  quiet=--quiet
-  if [ -t 1 ] && [ -t 2 ]; then quiet=""; fi # Docker shows its progress on a terminal
+pull_images() {
   # The desktop comes later, so that nobody waits for it.
-  services="$(compose config --services | grep -vx desktop)" || die "Docker cannot read $DIR/docker-compose.yml."
+  services="$(compose config --services | grep -vx desktop)" || { WHY="Compose cannot read $DIR/docker-compose.yml."; return 1; }
+  quiet=--quiet
+  if [ "$SHOW" = yes ]; then quiet=""; fi
   # shellcheck disable=SC2086 # several words, or none
-  if ! compose pull $quiet $services; then
-    docker image inspect "$IMAGE" </dev/null >/dev/null 2>&1 || die "could not download $IMAGE. Run this script again to retry."
+  if compose pull $quiet $services; then return 0; fi
+  if dk image inspect "$IMAGE" </dev/null >/dev/null 2>&1; then
     warn "Could not download everything; using the images that are here."
+    return 0
   fi
-  say "Starting..."
-  # shellcheck disable=SC2086
-  compose up -d --quiet-pull $services || die "Docker could not start Chaski. Settings such as the port are in $DIR/.env; run this script again after a change."
-  host="$BIND"
-  case "$host" in 0.0.0.0) host=127.0.0.1 ;; esac
-  wait_for "http://$host:$PORT/api/auth/status" || {
-    warn ""
-    warn "Chaski did not answer in time. Its latest messages:"
-    compose logs --no-color --tail 40 chaski >&2 || true
-    die "Chaski is not answering on port $PORT. See the messages above, or run in $DIR: docker compose logs"
-  }
-  say ""
-  say "Chaski is running."
-  setup_updates
-  finish "$(web_address "$BIND" "$PORT")" "$DIR/.env"
-  say "Stop it with: cd $DIR && docker compose stop"
-  PLUGIN=no
-  if [ "$ADD_DESKTOP" = yes ] && compose exec -T chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
-  start_desktop
-}
-
-wait_for() {
-  limit="${CHASKI_WAIT:-90}"
-  waited=0
-  while [ "$waited" -lt "$limit" ]; do
-    case "$(fetch_quietly "$1" || true)" in *'"required"'*) return 0 ;; esac
-    sleep 1
-    waited=$((waited + 1))
-  done
+  WHY="Could not download $IMAGE. Is this machine online?"
   return 1
 }
 
-# finish ADDRESS ENV_FILE says where to go on.
+start_containers() {
+  # shellcheck disable=SC2086 # several words
+  compose up -d --quiet-pull $services && return 0
+  WHY="$ENGINE_NAME could not start Chaski. Settings such as the port are in $SETTINGS"
+  return 1
+}
+
+install_container() {
+  IMAGE="${CHASKI_IMAGE:-ghcr.io/$REPO:${VERSION#v}}"
+  if adding_desktop; then save_desktop http://desktop:9000; fi
+  save_updates
+  write_compose_file container_compose_file
+  if [ "$FANCY" = yes ] && [ -t 2 ]; then SHOW=yes; fi # Compose shows its progress on a terminal
+  must "Download Chaski and PostgreSQL (about 500 MB the first time)" pull_images
+  SHOW=no
+  must "Start Chaski" start_containers
+  must "Wait until Chaski answers" wait_for_chaski compose logs --no-color --tail 30 chaski
+  start_at_boot
+  if [ "$AUTO" = yes ]; then write_patcher; fi
+  PLUGIN=no
+  if adding_desktop && compose exec -T chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
+  rm -f "$DIR/.installing"
+  finish "Chaski is running."
+  if [ "$ENGINE" = podman ]; then
+    say "Stop it with:   $(short "$DIR")/compose stop"
+    say "Start it with:  $(short "$DIR")/compose up -d"
+  else
+    say "Stop it with:   cd $(short "$DIR") && ${DOCKER_SAY}docker compose stop"
+    say "Start it with:  cd $(short "$DIR") && ${DOCKER_SAY}docker compose up -d"
+  fi
+  start_desktop
+}
+
+# finish HEADLINE says where to go on.
 finish() {
+  address="$(web_address "$BIND" "$PORT")"
+  DOCKER_SAY=""
+  if [ "$DOCKER_SUDO" = yes ]; then DOCKER_SAY="sudo "; fi
+  say ""
+  say "$BOLD$1$OFF"
   say ""
   if [ -n "$TOKEN" ]; then
-    say "  Open:           $1"
-    say "  Sign-in token:  $TOKEN"
+    say "  Open:           $BOLD$address$OFF"
+    say "  Sign-in token:  $BOLD$TOKEN$OFF"
     say ""
-    say "The page helps you choose a model. The token is also saved in $2."
+    say "The page helps you choose a model. The token is also saved in $(short "$SETTINGS")."
   else
-    say "  Open:  $1"
+    say "  Open:  $BOLD$address$OFF"
     say ""
-    if [ -n "$(env_value "$2" AUTH_TOKEN)" ]; then say "The sign-in token is AUTH_TOKEN in $2."; fi
+    if [ -n "$(env_value "$SETTINGS" AUTH_TOKEN)" ]; then say "The sign-in token is AUTH_TOKEN in $(short "$SETTINGS")."; fi
   fi
   if [ "$BIND" = 0.0.0.0 ]; then
     say "Other machines can connect, without encryption. Use this only on a network you trust."
+  elif [ -n "${SSH_CONNECTION:-}" ]; then
+    say "To open it from your own computer, run there: ssh -L $PORT:localhost:$PORT $(id -un)@$(machine_address)"
+  fi
+  if [ -n "$LINGER_NOTE" ]; then say "$LINGER_NOTE"; fi
+  if [ -n "${BOOT_NOTE:-}" ]; then say "$BOOT_NOTE"; fi
+  if [ "$DOCKER_SUDO" = yes ]; then
+    say "To use Docker without sudo: sudo usermod -aG docker $(id -un), then log in again. That user is then as powerful as root."
   fi
 }
 
 # --- Directly on this machine ------------------------------------------------
 
-check_requirements() {
-  missing=""
-  for c in git bash; do have "$c" || missing="$missing $c"; done
-  have rg || missing="$missing ripgrep"
-  major=0
-  if have node; then major="$(node -p 'process.versions.node.split(".")[0]' </dev/null 2>/dev/null || echo 0)"; fi
-  if [ "$major" -lt 22 ] 2>/dev/null; then missing="$missing nodejs(22-or-newer)"; fi
-  if ! have pi && ! have npm; then missing="$missing npm"; fi
-  [ -z "$missing" ] || die "Chaski needs these programs, which are missing here:$missing
-Install them with your package manager and run this script again. Nothing was changed."
+# install_node is for building Chaski. Distributions often have an old one, and this needs no root.
+install_node() {
+  node_arch="$ARCH"
+  if [ "$node_arch" = amd64 ]; then node_arch=x64; fi
+  from="https://nodejs.org/dist/latest-v24.x"
+  fetch "$from/SHASUMS256.txt" "$TMP_DIR/node-sums" || { WHY="Could not download $from/SHASUMS256.txt"; return 1; }
+  archive="$(awk -v end="-$OS-$node_arch.tar.gz" 'index($2, "node-v") == 1 && substr($2, length($2) - length(end) + 1) == end { print $2; exit }' "$TMP_DIR/node-sums")"
+  [ -n "$archive" ] || { WHY="There is no Node.js for $OS on $ARCH at $from"; return 1; }
+  fetch_checked "$from" "$archive" SHASUMS256.txt "$TMP_DIR/node.tar.gz" || return 1
+  mkdir -p "$DIR/runtime" && tar -xzf "$TMP_DIR/node.tar.gz" -C "$DIR/runtime" --strip-components 1 || return 1
+  use_runtime
+  if node_ready; then return 0; fi
+  WHY="The downloaded Node.js does not run here. Install Node.js 22.19 or newer yourself, then try again."
+  return 1
 }
 
-install_binary() {
-  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-  arch="$(uname -m)"
-  case "$os" in linux|darwin) ;; *) die "unsupported OS: $os" ;; esac
-  case "$arch" in
-    x86_64|amd64) arch=amd64 ;;
-    arm64|aarch64) arch=arm64 ;;
-    *) die "unsupported architecture: $arch" ;;
-  esac
-  asset="chaski-$os-$arch"
-  if [ "$VERSION" = latest ]; then base="https://github.com/$REPO/releases/latest/download"; else base="https://github.com/$REPO/releases/download/$VERSION"; fi
-  base="${CHASKI_DOWNLOAD_URL:-$base}"
-
-  TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
-  trap 'exit 130' INT TERM
-  if [ "$channel" = git ]; then
-    say "Building Chaski from main..."
-    git clone --depth 1 --branch main "https://github.com/$REPO.git" "$TMP_DIR/source" </dev/null
-    (
-      cd "$TMP_DIR/source"
-      revision="$(git rev-parse HEAD)"
-      (cd web && npm ci && npm run build)
-      go build -trimpath -ldflags "-X main.version=$revision" -o "$TMP_DIR/chaski" ./cmd/chaski
-    )
+# Pi's own build brings everything it needs. It has none for musl, so Alpine gets the package from npm.
+PI_VERSION=1.12.0
+install_pi() {
+  if [ -f /etc/alpine-release ]; then
+    npm install -g --no-fund --no-audit --prefix "$DIR/runtime" "@earendil-works/pi-coding-agent@$PI_VERSION" || { WHY="Pi could not be installed. Chaski does not start without it."; return 1; }
   else
-    download_binary
+    pi_arch="$ARCH"
+    if [ "$pi_arch" = amd64 ]; then pi_arch=x64; fi
+    fetch_checked "${CHASKI_PI_URL:-https://github.com/earendil-works/pi/releases/download/v$PI_VERSION}" "pi-$OS-$pi_arch.tar.gz" SHA256SUMS "$TMP_DIR/pi.tar.gz" || return 1
+    mkdir -p "$DIR/runtime/bin" "$TMP_DIR/pi" && tar -xzf "$TMP_DIR/pi.tar.gz" -C "$TMP_DIR/pi" || return 1
+    rm -rf "$DIR/runtime/pi"
+    mv "$TMP_DIR/pi/pi" "$DIR/runtime/pi" && ln -sf ../pi/pi "$DIR/runtime/bin/pi" || return 1
   fi
-  install_download
+  use_runtime
+  if pi --version </dev/null; then return 0; fi
+  WHY="Pi does not run here. Chaski does not start without it."
+  return 1
+}
+
+pi_ready() { # a copy of Chaski's own follows PI_VERSION; one of the user's is left alone
+  have pi && { [ ! -e "$DIR/runtime/bin/pi" ] || [ "$(pi --version 2>/dev/null </dev/null)" = "$PI_VERSION" ]; }
 }
 
 download_binary() {
-  say "Downloading $base/$asset..."
-  fetch "$base/$asset" "$TMP_DIR/chaski" || die "the download failed"
-  fetch "$base/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || die "the download of the checksums failed"
-  want="$(awk -v f="$asset" '$2 == f { print $1 }' "$TMP_DIR/SHA256SUMS")"
-  if have sha256sum; then got="$(sha256sum "$TMP_DIR/chaski" | cut -d ' ' -f 1)"; else got="$(shasum -a 256 "$TMP_DIR/chaski" | cut -d ' ' -f 1)"; fi
-  if [ -z "$want" ] || [ "$want" != "$got" ]; then die "the download does not match its published checksum"; fi
+  if [ "$VERSION" = latest ]; then base="https://github.com/$REPO/releases/latest/download"; else base="https://github.com/$REPO/releases/download/$VERSION"; fi
+  fetch_checked "${CHASKI_DOWNLOAD_URL:-$base}" "chaski-$OS-$ARCH" SHA256SUMS "$TMP_DIR/chaski" && chmod 755 "$TMP_DIR/chaski"
 }
 
-install_download() {
-  chmod 755 "$TMP_DIR/chaski"
+build_binary() {
+  rm -rf "$TMP_DIR/source"
+  git clone --depth 1 --branch main "https://github.com/$REPO.git" "$TMP_DIR/source" &&
+    (cd "$TMP_DIR/source/web" && npm ci && npm run build) &&
+    (cd "$TMP_DIR/source" && go build -trimpath -ldflags "-X main.version=$(git rev-parse HEAD)" -o "$TMP_DIR/chaski" ./cmd/chaski) && return 0
+  WHY="The build failed. It needs Go 1.21 or newer, which then fetches the version Chaski asks for."
+  return 1
+}
 
-  bin_dir="${CHASKI_INSTALL_DIR:-/usr/local/bin}"
-  [ -d "$bin_dir" ] || mkdir -p "$bin_dir" 2>/dev/null || true
-  if [ -d "$bin_dir" ] && [ -w "$bin_dir" ]; then
-    mv -f "$TMP_DIR/chaski" "$bin_dir/chaski"
-  elif have sudo && [ "$TTY" = yes ]; then
-    say "Installing to $bin_dir needs sudo."
-    { sudo mkdir -p "$bin_dir" && sudo mv -f "$TMP_DIR/chaski" "$bin_dir/chaski"; } </dev/tty || die "could not install to $bin_dir. Set CHASKI_INSTALL_DIR to a folder you can write to."
-  elif have sudo && sudo -n true </dev/null 2>/dev/null; then
-    sudo -n mkdir -p "$bin_dir" && sudo -n mv -f "$TMP_DIR/chaski" "$bin_dir/chaski"
-  else
-    say "$bin_dir is not writable; using $HOME/.local/bin."
-    bin_dir="$HOME/.local/bin"
-    mkdir -p "$bin_dir"
-    mv -f "$TMP_DIR/chaski" "$bin_dir/chaski"
+# choose_bin_dir sets BIN_DIR: where the program is already, or else somewhere that needs no root.
+choose_bin_dir() {
+  BIN_DIR="${CHASKI_INSTALL_DIR:-}"
+  if [ -z "$BIN_DIR" ] && [ -f "$DIR/.chaski-bin-dir" ]; then BIN_DIR="$(cat "$DIR/.chaski-bin-dir")"; fi
+  if [ -z "$BIN_DIR" ] && [ "$AUTO" = yes ]; then BIN_DIR="$DIR/bin"; fi
+  if [ -z "$BIN_DIR" ]; then
+    BIN_DIR=/usr/local/bin
+    if [ ! -w "$BIN_DIR" ] && { [ "$STATE" != upgrade ] || [ ! -e "$BIN_DIR/chaski" ]; }; then BIN_DIR="$HOME/.local/bin"; fi
   fi
-  rm -rf "$TMP_DIR"
-  BIN="$bin_dir/chaski"
-  say "Installed $BIN"
+  case "$BIN_DIR" in /*) ;; *) BIN_DIR="$PWD/$BIN_DIR" ;; esac
+  mkdir -p "$BIN_DIR" 2>/dev/null || true
+  BIN="$BIN_DIR/chaski"
+  if [ "$AUTO" = yes ] && [ ! -w "$BIN_DIR" ]; then die "automatic patches need a program folder you can write to, and $BIN_DIR is not. Set CHASKI_INSTALL_DIR to another one."; fi
 }
 
-install_pi() {
-  if have pi; then return 0; fi
-  say "Installing the coding agent Pi (@earendil-works/pi-coding-agent@1)..."
-  npm install -g @earendil-works/pi-coding-agent@1 </dev/null && return 0
-  PI_MISSING=yes
+place_binary() {
+  if [ -d "$BIN_DIR" ] && [ -w "$BIN_DIR" ]; then mv -f "$TMP_DIR/chaski" "$BIN" && return 0
+  else as_root mkdir -p "$BIN_DIR" && as_root mv -f "$TMP_DIR/chaski" "$BIN" && return 0
+  fi
+  WHY="Could not write to $BIN_DIR. Set CHASKI_INSTALL_DIR to a folder you can write to."
+  return 1
 }
 
 direct_compose_file() {
+  shared="" same_user=""
+  if [ "$ENGINE" = podman ]; then
+    shared=":z" # for SELinux
+    if [ "$(id -u)" != 0 ]; then same_user="
+    userns_mode: keep-id
+    user: root"; fi
+  fi
   cat <<YAML
 # Written by Chaski's install.sh: what the Chaski in this folder uses.
 name: $PROJECT
@@ -589,7 +1433,7 @@ services:
 YAML
   if [ -n "$db_port" ]; then cat <<YAML; fi
   postgres:
-    image: postgres:17-alpine
+    image: $POSTGRES_IMAGE
     restart: unless-stopped
     environment:
       POSTGRES_USER: chaski
@@ -599,21 +1443,17 @@ YAML
       - "127.0.0.1:$db_port:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chaski -d chaski"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
 YAML
-  if desktop_on; then
+  if [ -n "$db_port" ]; then postgres_health; fi
+  if [ "$DESKTOP" = yes ]; then
     desktop_service
     cat <<YAML
-      DESKTOP_UID: "$(id -u)"
+      DESKTOP_UID: "$(id -u)"$same_user
     ports:
       - "127.0.0.1:\${DESKTOP_PORT:-9000}:9000"
       - "\${DESKTOP_BIND:-127.0.0.1}:\${DESKTOP_VIEW_PORT:-6080}:6080"
     volumes:
-      - ./projects:/projects
+      - ./projects:/projects$shared
       - desktop_home:/home/user
     networks: [desktop] # not the one of PostgreSQL
 
@@ -623,251 +1463,149 @@ YAML
   fi
   printf '\nvolumes:\n'
   if [ -n "$db_port" ]; then echo "  pgdata:"; fi
-  if desktop_on; then echo "  desktop_home:"; fi
+  if [ "$DESKTOP" = yes ]; then echo "  desktop_home:"; fi
 }
 
-# choose_database sets DATABASE, and says whether PostgreSQL is to be started in Docker.
-choose_database() {
-  DATABASE="${CHASKI_DATABASE_URL:-}"
-  DB_IN_DOCKER=no
-  if [ -z "$DATABASE" ]; then
-    if docker_works; then
-      DB_IN_DOCKER=yes
-      say "PostgreSQL will run in Docker. (Set CHASKI_DATABASE_URL to use your own.)"
-      return
-    fi
-    [ "$TTY" = yes ] || die "Chaski needs PostgreSQL, and Docker is not available to run it. Set CHASKI_DATABASE_URL, as in postgres://user:password@localhost:5432/chaski"
-    say "Chaski needs a PostgreSQL database, and Docker is not available to run one."
-    while [ -z "$DATABASE" ]; do ask "Its address, as in postgres://user:password@localhost:5432/chaski:" ""; DATABASE="$REPLY"; done
-  fi
-  case "$DATABASE" in postgres://*|postgresql://*) ;; *) die "the database address must start with postgres://" ;; esac
+start_postgres() {
+  WHY="$ENGINE_NAME could not start PostgreSQL."
+  if [ "$ENGINE" = docker ]; then compose up -d --wait --quiet-pull postgres; return; fi
+  compose up -d --quiet-pull postgres || return 1
+  tries=0
+  until compose exec -T postgres pg_isready -h 127.0.0.1 -U chaski; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then compose logs --tail 20 postgres || true; return 1; fi
+    sleep 1
+  done
 }
 
-install_direct() {
-  say ""
-  say "The agent will run commands on this machine, with your rights. Approval rules catch"
-  say "mistakes, but they are not a sandbox. Do this only inside a virtual machine."
-  check_requirements
-  data="$DIR/data"
-  TOKEN=""
-  PI_MISSING=no
-  if [ -z "$INSTALLED" ]; then
-    choose_network
-    choose_database
-  fi
-  choose_desktop
-  if [ "$ADD_DESKTOP" = yes ] && [ -f "$DIR/docker-compose.yml" ] && ! sed -n 1p "$DIR/docker-compose.yml" | grep -q "^# Written by Chaski's install.sh"; then
-    die "$DIR/docker-compose.yml is not from this script, so the desktop cannot be added to it."
-  fi
-  if [ "$ADD_DESKTOP" = yes ] || desktop_on || { [ -z "$INSTALLED" ] && [ "$DB_IN_DOCKER" = yes ]; }; then
-    choose_project
-    unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
-    unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_PORT DESKTOP_VIEW_PORT DESKTOP_SIZE
-  fi
-  install_binary
-  install_pi
-  if [ -z "$INSTALLED" ]; then
-    mkdir -p "$data"
-    if [ "$DB_IN_DOCKER" = yes ]; then
-      db_port="$(free_port 5432)"
-      write_compose_file direct_compose_file
-      say "Starting PostgreSQL on port $db_port..."
-      if ! compose up -d --wait --quiet-pull postgres; then
-        rm -f "$DIR/docker-compose.yml"
-        rmdir "$data" "$DIR" 2>/dev/null || true
-        die "Docker could not start PostgreSQL. Run this script again to retry."
-      fi
-      DATABASE="postgres://chaski:chaski@localhost:$db_port/chaski?sslmode=disable"
-    fi
-    TOKEN="$(new_secret)"
-    (
-      umask 077
-      cat >"$data/.env" <<ENV
-# Settings of this Chaski installation. Restart Chaski after a change.
-DATABASE_URL=$DATABASE
-# Asked for when you open Chaski in a browser.
-AUTH_TOKEN=$TOKEN
-# 127.0.0.1 is this machine only; 0.0.0.0 lets other machines connect.
-CHASKI_LISTEN_ADDR=$BIND:$PORT
-
-# Optional: Discord bridge, web search, and web reading.
-DISCORD_BOT_TOKEN=
-DISCORD_CHANNEL_ID=
-SEARXNG_URL=
-FIRECRAWL_URL=
-FIRECRAWL_API_KEY=
-ENV
-    )
-  fi
-  save_updates
-  listen="$(env_value "$data/.env" CHASKI_LISTEN_ADDR)"
-  listen="${listen:-127.0.0.1:8085}"
-  PORT="${listen##*:}"
-  BIND="${listen%:*}"
-  if [ "$ADD_DESKTOP" = yes ]; then
-    tools_port="$(free_port 9000)"
-    save_desktop "$data/.env" "http://127.0.0.1:$tools_port"
-    set_env "$DIR/.env" DESKTOP_PORT "$tools_port"
-  fi
-  PLUGIN=no
-  if desktop_on; then
-    db_port="$(sed -n 's/.*"127\.0\.0\.1:\([0-9]*\):5432".*/\1/p' "$DIR/docker-compose.yml" 2>/dev/null || true)"
-    mkdir -p "$DIR/projects"
-    write_compose_file direct_compose_file
-    if [ "$ADD_DESKTOP" = yes ] && "$BIN" plugin install -home "$data" desktop >/dev/null 2>&1; then PLUGIN=yes; fi
-  fi
-
-  if ! have agent-browser; then
-    say "Optional, for the browser tool: npm install -g agent-browser && agent-browser install"
-  fi
-  if [ "$PI_MISSING" = yes ]; then
-    finish "$(web_address "$BIND" "$PORT")" "$data/.env"
-    start_desktop
-    die "Chaski is installed but cannot start yet: Pi could not be installed.
-Run: npm install -g @earendil-works/pi-coding-agent@1
-Then start Chaski with: $BIN --home $data"
-  fi
-  say ""
-  if [ -n "$INSTALLED" ]; then
-    say "Chaski is upgraded. If it is running, restart it."
-  else
-    say "Chaski is ready."
-  fi
-  finish "$(web_address "$BIND" "$PORT")" "$data/.env"
-  start_desktop
-  setup_updates
-  if [ -f "$units/$unit.service" ]; then
-    say "Chaski runs under systemctl --user status $unit.service"
-    return 0
-  fi
-  say "Start it with: $BIN --home $data"
-  # An upgraded Chaski may still be running, perhaps as a service.
-  if [ -n "$INSTALLED" ] || { [ "$TTY" = no ] && [ -z "${CHASKI_START:-}" ]; }; then return 0; fi
-  if yes_no "Start it now, in this terminal? Ctrl+C stops it." yes "${CHASKI_START:-}" CHASKI_START; then
-    unset AUTH_TOKEN DATABASE_URL CHASKI_LISTEN_ADDR
-    exec "$BIN" --home "$data" </dev/null
-  fi
+# write_launcher makes start.sh, which knows where Pi and Node.js are.
+write_launcher() {
+  if [ "$STATE" = upgrade ] && [ ! -f "$DIR/start.sh" ] && [ ! -d "$DIR/runtime" ]; then START_WITH="$BIN --home $DIR/data"; return 0; fi
+  START_WITH="$(short "$DIR")/start.sh"
+  cat >"$DIR/start.sh" <<LAUNCHER
+#!/bin/sh
+# Written by Chaski's install.sh: starts Chaski in this terminal.
+PATH=$(quoted "$DIR/runtime/bin"):"\$PATH"
+export PATH
+exec $(quoted "$BIN") --home $(quoted "$DIR/data") "\$@"
+LAUNCHER
+  chmod 755 "$DIR/start.sh"
 }
 
-choose_updates() {
-  settings="$DIR/.env"
-  if [ "$MODE" = direct ]; then settings="$DIR/data/.env"; fi
-  channel="${CHASKI_CHANNEL:-$(env_value "$settings" CHASKI_CHANNEL)}"
-  if [ -z "$channel" ] && [ "$TTY" = yes ] && [ -z "${CHASKI_VERSION:-}${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ]; then
-    ask "Update channel (release or git)" release
-    channel="$REPLY"
-  fi
-  channel="${channel:-release}"
-  if [ "$VERSION" = main ]; then channel=git; fi
-  if [ -n "${CHASKI_VERSION:-}" ] && [ "$VERSION" != main ] && [ -z "${CHASKI_CHANNEL:-}" ]; then
-    channel=release
-  fi
-  case "$channel" in
-    release) ;;
-    git)
-      [ "$VERSION" = latest ] || [ "$VERSION" = main ] || die "A release pin requires CHASKI_CHANNEL=release."
-      if [ "$MODE" = direct ]; then
-        for tool in git go npm; do have "$tool" || die "Direct Git builds require $tool."; done
-      fi
-      VERSION=main ;;
-    *) die "CHASKI_CHANNEL must be release or git" ;;
-  esac
-  pin="$(env_value "$settings" CHASKI_PIN)"
-  if [ "$channel" = git ]; then
-    pin=""
-  elif [ -n "${CHASKI_VERSION:-}" ]; then
-    pin=""
-    if [ "$VERSION" != latest ] && [ "$VERSION" != main ]; then pin="$VERSION"; fi
-  elif [ -n "$pin" ] && [ "$channel" = release ]; then
-    VERSION="$pin"
-  fi
-  case "$pin" in *[!a-zA-Z0-9._-]*) die "Invalid CHASKI_VERSION." ;; esac
-  checks=no
-  check_choice="${CHASKI_UPDATE_CHECKS:-$(env_value "$settings" CHASKI_UPDATE_CHECKS)}"
-  if [ -n "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ]; then check_choice="${check_choice:-yes}"; fi
-  if yes_no "Check for Chaski updates daily?" yes "$check_choice" CHASKI_UPDATE_CHECKS; then checks=yes; fi
-  auto=no
-  unit="chaski-$(printf '%s' "$DIR" | cksum | cut -d ' ' -f1)"
-  units="${XDG_CONFIG_HOME:-${HOME:-$DIR}/.config}/systemd/user"
-  if [ "$MODE" = direct ] && [ -f "$DIR/.chaski-bin-dir" ]; then
-    CHASKI_INSTALL_DIR="${CHASKI_INSTALL_DIR:-$(cat "$DIR/.chaski-bin-dir")}"
-  fi
-  if [ "$checks" = yes ] && [ "$channel" = release ] && [ -z "$pin" ] &&
-     [ "$REPO" = hnasheralneam/chaski ] && [ -z "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ] &&
-     [ "$(uname -s)" = Linux ] && have systemctl && systemctl --user show-environment >/dev/null 2>&1; then
-    if yes_no "Automatically install patches and restart Chaski using systemd?" no "${CHASKI_AUTO_PATCH:-$(env_value "$settings" CHASKI_AUTO_PATCH)}" CHASKI_AUTO_PATCH; then
-      auto=yes
-      have flock && have curl || die "Automatic patches require flock and curl."
-      if [ "$MODE" = direct ]; then have sha256sum || die "Direct patches require sha256sum."; fi
-      case "$DIR:$PATH" in *[\"\'\%\\]* ) die "Use simple installation and PATH names for systemd." ;; esac
-      if [ "$MODE" = direct ]; then
-        CHASKI_INSTALL_DIR="${CHASKI_INSTALL_DIR:-$DIR/bin}"
-        mkdir -p "$CHASKI_INSTALL_DIR"
-        [ -w "$CHASKI_INSTALL_DIR" ] || die "Automatic patches require a writable CHASKI_INSTALL_DIR."
-      fi
-    fi
-  elif [ "${CHASKI_AUTO_PATCH:-no}" = yes ]; then
-    die "Automatic patches require an unpinned official release, checks enabled and a Linux systemd user session."
-  fi
-  if [ -f "$units/$unit-patch.timer" ]; then
-    exec 8>"$DIR/.patch.lock"
-    flock -n 8 || die "A patch is in progress. Rerun the installer after it finishes."
-    if [ "$auto" = no ]; then systemctl --user disable --now "$unit-patch.timer"; fi
-  fi
+restart_service() {
+  systemctl --user daemon-reload && systemctl --user enable "$UNIT.service" && systemctl --user restart "$UNIT.service" && return 0
+  WHY="See: systemctl --user status $UNIT.service"
+  return 1
 }
 
-save_updates() {
-  # Leave legacy .env files alone when all defaults apply.
-  if [ -n "$INSTALLED" ] && [ "$channel" = release ] && [ "$auto" = no ] &&
-     [ "$checks" = yes ] && [ -z "$pin" ] &&
-     ! grep -Eq '^CHASKI_(CHANNEL|UPDATE_CHECKS|AUTO_PATCH|PIN)=' "$settings"; then
-    return 0
-  fi
-  set_env "$settings" CHASKI_CHANNEL "$channel"
-  set_env "$settings" CHASKI_PIN "$pin"
-  set_env "$settings" CHASKI_UPDATE_CHECKS "$checks"
-  set_env "$settings" CHASKI_AUTO_PATCH "$auto"
-  unset CHASKI_CHANNEL CHASKI_PIN CHASKI_UPDATE_CHECKS CHASKI_AUTO_PATCH CHASKI_PATCH_IMAGE
-  if [ "$MODE" = container ] && grep -q '^CHASKI_PATCH_IMAGE=' "$settings"; then
-    set_env "$settings" CHASKI_PATCH_IMAGE ""
-  fi
-}
+write_service() {
+  case "$BIN" in *[\"\'\%\\]*) die "Use a simple binary path for systemd." ;; esac
+  mkdir -p "$UNITS"
+  printf '%s\n' "$BIN_DIR" >"$DIR/.chaski-bin-dir"
+  cat >"$UNITS/$UNIT.service" <<UNIT
+[Unit]
+Description=Chaski in $DIR
+Wants=$UNIT-containers.service
+After=$UNIT-containers.service
 
-setup_updates() {
-  if [ "$auto" = no ] && { [ "$MODE" != direct ] || [ ! -f "$units/$unit.service" ]; }; then
-    return 0
-  fi
-  mkdir -p "$units"
-  host="$BIND"
-  case "$host" in 0.0.0.0|'[::]'|'') host=127.0.0.1 ;; esac
-  if [ "$MODE" = direct ]; then
-    case "$BIN" in *[\"\'\%\\]* ) die "Use a simple binary path for systemd." ;; esac
-    printf '%s\n' "${BIN%/*}" >"$DIR/.chaski-bin-dir"
-    cat >"$units/$unit.service" <<UNIT
 [Service]
 WorkingDirectory=$DIR
 Environment="PATH=$PATH"
 ExecStart="$BIN" --home "$DIR/data"
 Restart=on-failure
+RestartSec=3
 
 [Install]
 WantedBy=default.target
 UNIT
+}
+
+install_direct() {
+  data="$DIR/data"
+  if adding_desktop && [ -f "$DIR/docker-compose.yml" ] && ! sed -n 1p "$DIR/docker-compose.yml" | grep -q "^# Written by Chaski's install.sh"; then
+    die "$DIR/docker-compose.yml is not from this script, so the desktop cannot be added to it."
   fi
-  if [ "$auto" = no ]; then
-    systemctl --user daemon-reload
-    systemctl --user restart "$unit.service"
-    return 0
+  if [ "$NEED_NODE" = yes ]; then must "Download Node.js for Chaski" install_node; fi
+  choose_bin_dir
+  if [ "$CHANNEL" = git ]; then must "Build Chaski from main (a few minutes)" build_binary; else must "Download Chaski" download_binary; fi
+  if [ ! -w "$BIN_DIR" ]; then unlock_root; fi
+  must "Install $(short "$BIN")" place_binary
+  if ! pi_ready; then must "Install the coding agent Pi" install_pi; fi
+
+  db_port=""
+  if [ "$STATE" != upgrade ] && [ -z "$DATABASE" ]; then
+    db_port="$(free_port 5432)"
+    write_compose_file direct_compose_file
+    must "Start PostgreSQL on port $db_port" start_postgres
+    set_env "$SETTINGS" DATABASE_URL "postgres://chaski:chaski@localhost:$db_port/chaski?sslmode=disable"
   fi
-  cat >"$units/$unit-patch.service" <<UNIT
+  save_updates
+  if adding_desktop; then
+    tools_port="$(free_port 9000)"
+    save_desktop "http://127.0.0.1:$tools_port"
+    set_env "$DIR/.env" DESKTOP_PORT "$tools_port"
+  fi
+  PLUGIN=no
+  if [ "$DESKTOP" = yes ]; then
+    db_port="$(sed -n 's/.*"127\.0\.0\.1:\([0-9]*\):5432".*/\1/p' "$DIR/docker-compose.yml" 2>/dev/null || true)"
+    mkdir -p "$DIR/projects"
+    write_compose_file direct_compose_file
+    if adding_desktop && "$BIN" plugin install -home "$data" desktop >/dev/null 2>&1; then PLUGIN=yes; fi
+  fi
+  write_launcher
+  if [ "$STATE" != upgrade ]; then printf '%s\n' "$BIN_DIR" >"$DIR/.chaski-bin-dir"; fi
+
+  if [ "$STATE" = upgrade ] && [ "${CHASKI_START:-}" != service ]; then START=no; fi
+  if [ "$AUTO" = yes ] || [ -f "$UNITS/$UNIT.service" ]; then START=service; fi
+  if [ "$START" = service ]; then
+    service_possible || die "running in the background needs Linux with a systemd user session. Set CHASKI_START=no, and start Chaski with: $START_WITH"
+    write_service
+    must "Start Chaski in the background" restart_service
+    must "Wait until Chaski answers" wait_for_chaski journalctl --user -u "$UNIT.service" -n 30 --no-pager
+    if [ "$AUTO" = yes ]; then write_patcher; fi
+    keep_running
+  fi
+  if [ "$ENGINE" = podman ] && [ -x "$DIR/compose" ]; then start_at_boot; fi
+  rm -f "$DIR/.installing"
+
+  if [ "$START" = service ]; then
+    finish "Chaski is running."
+    say "Stop it with:   systemctl --user stop $UNIT.service"
+    say "Its messages:   journalctl --user -u $UNIT.service"
+  elif [ "$STATE" = upgrade ]; then
+    finish "Chaski is upgraded. If it is running, restart it."
+    say "Start it with:  $START_WITH"
+  else
+    finish "Chaski is ready."
+    say "Start it with:  $START_WITH"
+  fi
+  if ! have agent-browser && have npm; then
+    say "Optional, for the browser tool: npm install -g agent-browser && agent-browser install"
+  fi
+  start_desktop
+  if [ "$START" = yes ]; then
+    say ""
+    say "Starting it now, in this terminal. Ctrl+C stops it."
+    clean_up
+    trap - EXIT INT TERM
+    unset AUTH_TOKEN DATABASE_URL CHASKI_LISTEN_ADDR
+    exec "$BIN" --home "$data" </dev/null 3>&- 4>&- 8>&-
+  fi
+}
+
+# --- Automatic patches -------------------------------------------------------
+
+write_patcher() {
+  mkdir -p "$UNITS"
+  cat >"$UNITS/$UNIT-patch.service" <<UNIT
 [Service]
 Type=oneshot
 WorkingDirectory=$DIR
 Environment="PATH=$PATH"
-ExecStart=/bin/sh .chaski-patch "$MODE" "$unit" "http://$host:$PORT/api/auth/status" "${BIN:-}"
+ExecStart=/bin/sh .chaski-patch "$MODE" "$UNIT" "$(local_address)/api/auth/status" "${BIN:-}"
 TimeoutStartSec=20min
 UNIT
-  cat >"$units/$unit-patch.timer" <<UNIT
+  cat >"$UNITS/$UNIT-patch.timer" <<UNIT
 [Timer]
 OnCalendar=*-*-* 04:00:00
 RandomizedDelaySec=45m
@@ -887,6 +1625,9 @@ exec 9>.patch.lock
 flock -n 9 || exit 0
 settings=.env
 if [ "$mode" = direct ]; then settings=data/.env; fi
+if grep -qx CHASKI_ENGINE=podman "$settings"; then
+  docker() { if [ "$1" = compose ]; then shift; ./compose "$@"; else podman "$@"; fi; }
+fi
 grep -qx CHASKI_AUTO_PATCH=yes "$settings" || exit 0
 grep -qx CHASKI_CHANNEL=release "$settings" || exit 0
 grep -qx CHASKI_UPDATE_CHECKS=yes "$settings" || exit 0
@@ -994,23 +1735,104 @@ trap - EXIT INT TERM
 rm -rf "$tmp"
 report "Installed $tag."
 PATCH
-  systemctl --user daemon-reload
-  if [ "$MODE" = direct ]; then
-    systemctl --user enable "$unit.service"
-    systemctl --user restart "$unit.service"
-  fi
-  systemctl --user enable --now "$unit-patch.timer"
-  say "Automatic patches enabled. Check with systemctl --user status $unit-patch.timer"
+  must "Turn on automatic patches" start_patcher
+  say "    Check them with: systemctl --user status $UNIT-patch.timer"
+}
+
+start_patcher() { systemctl --user daemon-reload && systemctl --user enable --now "$UNIT-patch.timer"; }
+
+# --- Start -------------------------------------------------------------------
+
+read_options() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --*=*) option="${1%%=*}" value="${1#*=}"; shift; set -- "$option" "$value" "$@" ;;
+    esac
+    case "$1" in
+      --dir|--port|--database|--engine|--start|--bin-dir|--version|--channel)
+        [ $# -ge 2 ] || die "$1 needs a value. See --help." ;;
+    esac
+    case "$1" in
+      -h|--help) usage; exit 0 ;;
+      -y|--yes) CHASKI_YES=yes ;;
+      --container) CHASKI_MODE=container ;;
+      --direct) CHASKI_MODE=direct ;;
+      --lan) CHASKI_LAN=yes ;;
+      --desktop) CHASKI_DESKTOP=yes ;;
+      --auto-patch) CHASKI_AUTO_PATCH=yes ;;
+      --dir) CHASKI_DIR="$2"; shift ;;
+      --port) CHASKI_PORT="$2"; shift ;;
+      --database) CHASKI_DATABASE_URL="$2"; shift ;;
+      --engine) CHASKI_ENGINE="$2"; shift ;;
+      --start) CHASKI_START="$2"; shift ;;
+      --bin-dir) CHASKI_INSTALL_DIR="$2"; shift ;;
+      --version) CHASKI_VERSION="$2"; shift ;;
+      --channel) CHASKI_CHANNEL="$2"; shift ;;
+      *) die "unknown option $1. See --help." ;;
+    esac
+    shift
+  done
+}
+
+look_at_machine() {
+  for c in uname mktemp od sed awk; do have "$c" || die "required command not found: $c"; done
+  have curl || have wget || die "curl or wget is required"
+  OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  ARCH="$(uname -m)"
+  case "$OS" in linux|darwin) ;; *) die "Chaski runs on Linux and macOS, not on $OS. On Windows, use WSL." ;; esac
+  case "$ARCH" in
+    x86_64|amd64) ARCH=amd64 ;;
+    arm64|aarch64) ARCH=arm64 ;;
+    *) die "there is no Chaski for this processor: $ARCH" ;;
+  esac
+  find_package_manager
 }
 
 main() {
+  read_options "$@"
+  set_style
   REPO="${CHASKI_REPO:-hnasheralneam/chaski}"
-  VERSION="${CHASKI_VERSION:-latest}"
-  for c in uname mktemp od sed awk; do have "$c" || die "required command not found: $c"; done
-  have curl || have wget || die "curl or wget is required"
-  choose_folder
-  choose_mode
-  choose_updates
+  YES="$(yes_or_no "${CHASKI_YES:-}" CHASKI_YES)"
+  ASKING=no
+  if [ "$TTY" = yes ] && [ "$YES" = no ]; then ASKING=yes; fi
+  trap clean_up EXIT
+  exec 3>&1 4>&2 # for the trap: it may run while the output of a step goes to the log
+  trap 'exec >&3 2>&4; stop_spinner; warn ""; warn "Stopped. Run this script again to continue."; exit 130' INT TERM
+  LOG="$(mktemp)"
+  TMP_DIR="$(mktemp -d)"
+
+  look_at_machine
+  # The caller's environment would win over what is in .env.
+  unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset DESKTOP_URL DESKTOP_VIEW_URL DESKTOP_TOKEN DESKTOP_BIND DESKTOP_PORT DESKTOP_VIEW_PORT DESKTOP_SIZE
+  find_installation
+  load_settings
+  PORT_NOTE="" PLANNED=no
+  if [ "$STATE" = upgrade ]; then
+    say "Upgrading the $MODE installation in $DIR. Settings and data stay."
+  fi
+  if [ "$ASKING" = no ]; then
+    check_plan
+  elif [ "$STATE" != upgrade ]; then
+    make_plan
+  else
+    look_for_missing
+    if [ -n "$FIXES" ]; then
+      note "This has to be fixed first: $FIXES"
+      ask "Press Enter to let this script do it, or q to stop:" ""
+      case "$REPLY" in q|Q|n|no) quit ;; esac
+    fi
+  fi
+  unset AUTH_TOKEN CHASKI_ENGINE CHASKI_BIND CHASKI_PORT CHASKI_CHANNEL CHASKI_PIN CHASKI_UPDATE_CHECKS CHASKI_AUTO_PATCH CHASKI_PATCH_IMAGE
+  if [ "$MODE" = container ]; then unset LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY; fi
+
+  say ""
+  prepare
+  if uses_engine; then choose_project; fi
+  hold_patches
+  desktop_image
+  if [ "$STATE" != upgrade ]; then save_plan; fi
+  set_up_compose
   case "$MODE" in container) install_container ;; direct) install_direct ;; esac
 }
 

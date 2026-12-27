@@ -1,15 +1,29 @@
 {
   "name": "subagent",
-  "description": "Give a self-contained task to a subagent that works in its own context and returns a final report. Several subagent calls in one response run in parallel.",
+  "description": "Spawn a subagent for an independent task.",
   "parameters": {
     "type": "object",
     "properties": {
-      "description": { "type": "string", "description": "The task in 3-6 words, shown to the user" },
-      "task": { "type": "string", "description": "Complete instructions; the subagent cannot see this conversation" },
-      "model_alias": { "type": "string", "description": "Model alias (defaults to this session's model)" },
-      "run_in_background": { "type": "boolean", "description": "Return at once; the report arrives later as a message" }
+      "description": {
+        "type": "string"
+      },
+      "task": {
+        "type": "string"
+      },
+      "model_alias": {
+        "type": "string"
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "run_in_background": {
+        "type": "boolean"
+      }
     },
-    "required": ["description", "task"]
+    "required": [
+      "description",
+      "task"
+    ]
   },
   "handler": "builtin"
 }

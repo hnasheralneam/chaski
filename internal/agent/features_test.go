@@ -183,8 +183,8 @@ func TestInstructionsImagesAndRepeats(t *testing.T) {
 	h.mgr.Run(ctx, sess.ID, "hi", "web")
 	h.mgr.Run(ctx, sess.ID, "again", "web")
 	first, last := h.reqs[0].last().Content, h.reqs[4].last().Content
-	if a, b := strings.Index(first, "Use tabs."), strings.Index(first, "Run make."); a < 0 || b < a || last != "again" {
-		t.Fatalf("instructions must be sent once, outermost first:\n%s\n---\n%s", first, last)
+	if strings.Contains(first, "Use tabs.") || strings.Contains(first, "Run make.") || last != "again" {
+		t.Fatalf("project instructions must not be eagerly injected on turn 1:\n%s\n---\n%s", first, last)
 	}
 	if c := h.reqs[3].last().Content; !strings.Contains(c, "same call 3 times") {
 		t.Fatalf("a repeated call needs a reminder: %q", c)

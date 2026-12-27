@@ -47,17 +47,23 @@ import (
 // version is set by release builds.
 var version = "dev"
 
-// checkPi makes sure the coding agent runs. It is a part of Chaski, not an extra, so there is no start without it.
-func checkPi(binary string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, binary, "--version").CombinedOutput()
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("it is not installed. Install Node.js 22 or newer, then run: npm install -g @earendil-works/pi-coding-agent@1")
+// checkPi makes sure the coding agent is installed. Finding the binary is immediate; running --version happens in the
+// background so Node.js startup does not delay the HTTP server.
+func checkPi(ctx context.Context, binary string) error {
+	if _, err := exec.LookPath(binary); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errors.New("it is not installed. Get it from https://github.com/earendil-works/pi/releases, or with Node.js 22.19 or newer: npm install -g @earendil-works/pi-coding-agent@1")
+		}
+		return fmt.Errorf("locate %s: %w", binary, err)
 	}
-	if err != nil {
-		return fmt.Errorf("%s --version: %w: %s", binary, err, store.Truncate(strings.TrimSpace(string(out)), 500))
-	}
+	go func() {
+		vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(vctx, binary, "--version").CombinedOutput()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("pi coding agent check (%s --version): %v: %s", binary, err, store.Truncate(strings.TrimSpace(string(out)), 500))
+		}
+	}()
 	return nil
 }
 
@@ -103,7 +109,10 @@ func main() {
 	if cfg.Database.DSN == "" {
 		log.Fatalf("Chaski still needs the database address (DATABASE_URL). Fill in %s and start it again.", filepath.Join(homeDir, ".env"))
 	}
-	if err := checkPi(cfg.Pi.Binary); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := checkPi(ctx, cfg.Pi.Binary); err != nil {
 		log.Fatalf("Chaski needs the Pi coding agent, but %v", err)
 	}
 
@@ -112,15 +121,12 @@ func main() {
 		log.Printf("server log: %v", err)
 	}
 	log.SetOutput(serverLog)
-	for _, name := range []string{".env", "mcp.json", "endpoints.json"} {
+	for _, name := range []string{".env", "mcp.json", "endpoints.json", "credentials.json"} {
 		p := filepath.Join(cfg.Workspace.ConfigDir, name)
 		if mode, warn := config.CheckFilePermissions(p); warn {
 			logs.Info("WARNING: %s is readable by others (mode %04o); run chmod 600 %s", p, mode, p)
 		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	// Taken before anything else: a second copy must stop here, not settle the sessions the first one is running.
 	listener, err := net.Listen("tcp", cfg.Server.ListenAddr)
@@ -219,12 +225,15 @@ func main() {
 	}
 
 	discordMgr := discord.NewManager(ctx, cfg, st, mgr, bl)
-	if err := discordMgr.Start(); err != nil {
-		log.Fatalf("start discord: %v", err)
-	}
-	if _, ch := cfg.DiscordConfig(); ch != "" && discordMgr.Status().Connected {
-		logs.Info("discord bridge active on channel %s", ch)
-	}
+	go func() {
+		if err := discordMgr.Start(); err != nil {
+			log.Printf("start discord: %v", err)
+			return
+		}
+		if _, ch := cfg.DiscordConfig(); ch != "" && discordMgr.Status().Connected {
+			logs.Info("discord bridge active on channel %s", ch)
+		}
+	}()
 
 	webFS, err := web.DistFS()
 	if err != nil {
@@ -232,9 +241,9 @@ func main() {
 	}
 	srv := api.NewServer(ctx, api.Deps{
 		Updates: updates.New(ctx, homeDir, version),
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
+		Config:  cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
-	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	stopped := make(chan struct{})
 	go func() {
@@ -300,8 +309,8 @@ func watchContextLimits(ctx context.Context, cfg *config.Config) {
 		}
 		return used[""] == nil
 	}
-	ok := read(10 * time.Second)
 	go func() {
+		ok := read(10 * time.Second)
 		for {
 			wait := 15 * time.Minute
 			if !ok {

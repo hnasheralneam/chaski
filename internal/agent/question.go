@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"chaski/internal/store"
 	"chaski/internal/tools"
@@ -63,69 +62,14 @@ func (m *Manager) runQuestionTool(ctx context.Context, ec tools.ExecContext, arg
 		return tools.Output{}, errors.New("questions must contain at least one non-empty question")
 	}
 
-	sess, err := m.store.GetSession(ctx, ec.SessionID)
-	if err != nil {
-		return tools.Output{}, err
-	}
-	rootID := rootOf(sess)
-	root, err := m.store.GetSession(ctx, rootID)
-	if err != nil {
-		return tools.Output{}, err
-	}
-
-	subject := ""
+	req := &Approval{Tool: questionTool, Reason: m.cfg.Redact(store.Truncate(prompts[0].Question, 500)), Questions: prompts}
 	if len(prompts) > 1 {
-		subject = fmt.Sprintf("+%d more", len(prompts)-1)
+		req.Subject = fmt.Sprintf("+%d more", len(prompts)-1)
 	}
-	req := &Approval{
-		ID:        uuid.New(),
-		SessionID: ec.SessionID,
-		RootID:    rootID,
-		CallID:    ec.CallID,
-		Tool:      questionTool,
-		Reason:    m.cfg.Redact(store.Truncate(prompts[0].Question, 500)),
-		Subject:   subject,
-		Questions: prompts,
-		CreatedAt: time.Now(),
-		answer:    make(chan approvalAnswer, 1),
+	answer, err := m.askUser(ctx, ec, req, "question", "Has a question: "+store.Truncate(req.Reason, 160))
+	if err != nil {
+		return tools.Output{}, err
 	}
-
-	actor := m.Actor(ec.SessionID)
-	actor.record(store.EventInput{Kind: store.KindApprovalRequest, Source: "system", Payload: map[string]any{
-		"approval_id": req.ID, "tool_call_id": ec.CallID, "name": questionTool, "reason": req.Reason, "kind": "question",
-	}})
-	m.addApproval(req)
-	actor.setStatus("waiting")
-	m.broadcastApproval(req, "waiting")
-	m.notify(Notice{
-		SessionID: rootID,
-		Title:     root.Title,
-		Body:      "Has a question: " + store.Truncate(req.Reason, 160),
-		Urgent:    true,
-	})
-
-	answer := approvalAnswer{decision: "canceled", source: "system"}
-	select {
-	case answer = <-req.answer:
-	case <-ctx.Done():
-		m.takeApproval(req.ID)
-	}
-
-	decisionPayload := map[string]any{
-		"approval_id":  req.ID,
-		"tool_call_id": ec.CallID,
-		"decision":     answer.decision,
-		"note":         answer.note,
-	}
-	if len(answer.answers) > 0 {
-		decisionPayload["answers"] = answer.answers
-	}
-	actor.record(store.EventInput{Kind: store.KindApprovalDecision, Source: answer.source, Payload: decisionPayload})
-	if len(m.Approvals(ec.SessionID)) == 0 {
-		actor.setStatus("running")
-	}
-	m.broadcastApproval(req, answer.decision)
-
 	switch answer.decision {
 	case DecisionAnswer:
 		return tools.Output{Text: FormatQuestionAnswers(prompts, answer.answers, answer.note)}, nil

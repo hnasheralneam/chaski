@@ -199,3 +199,51 @@ export function toSettings(d: Draft): Settings {
     show_thinking: d.showThinking,
   };
 }
+
+/** Settings sections in the order they appear on the Settings page. */
+export const SETTINGS_SECTIONS = [
+  'Updates',
+  'Appearance',
+  'Models',
+  'Sessions',
+  'Notifications',
+  'Discord',
+  'Permissions',
+  'Credentials',
+  'Compaction',
+  'Web access',
+  'System',
+  'Server problems',
+] as const;
+
+export type SettingsSectionTitle = (typeof SETTINGS_SECTIONS)[number];
+
+/** Extra keywords used to match each settings section in both page search and global search. */
+export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
+  Updates: 'installed version release git main automatic patches pin upgrade check for updates',
+  Appearance: 'theme dark light system color shades accent chaski start page picture backdrop bing nasa daily sidebar hide plugins',
+  Models: 'endpoints providers api key base url default model coding agent fallback chain context tokens alias text only vision claude code codex gateway retry',
+  Sessions: 'name sessions automatically title steps per turn max steps subagents keep going auto continue plan thinking thought memory remember lasting facts wiki user',
+  Notifications: 'play sound approval notify browser alert',
+  Discord: 'bot token channel id thread slash commands approval buttons connect disconnect',
+  Permissions: 'approval rules allow ask deny tool matches regular expression regex reason full access',
+  Credentials: 'logins commands secrets password api key token server',
+  Compaction: 'summarize summary context limit start at threshold recent messages keep shorten tool results bytes prune',
+  'Web access': 'searxng web_search firecrawl web_read address url',
+  System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only',
+  'Server problems': 'errors log logs recent crash restart',
+};
+
+/** Filters settings section titles by matching every whitespace-separated term against the section title and its searchable text. */
+export function filterSettingsSections<T extends string>(
+  sections: readonly T[],
+  query: string,
+  textBySection: Partial<Record<T, string>>,
+): T[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [...sections];
+  return sections.filter((section) => {
+    const haystack = `${section} ${textBySection[section] ?? ''}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}

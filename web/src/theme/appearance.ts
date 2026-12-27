@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { generate, STYLES, type StyleId } from './palettes';
 import { chaski, type Scheme, type Tokens } from './m3';
 
@@ -88,13 +88,20 @@ export function sourceColor(a: Appearance): string | null {
   }
 }
 
-/** Literal colors of both schemes, for places CSS variables cannot reach. */
+/** Literal colors of both schemes, for places CSS variables cannot reach. The built-in colors are used until a
+ *  generated theme is ready, since generating one loads the color maths on first use. */
 export function useColors(): Record<Scheme, Tokens> {
   const a = useAppearance();
   const source = sourceColor(a);
-  return useMemo(() => {
-    if (!source) return chaski;
-    const g = generate(source, a.style);
-    return { light: { ...chaski.light, ...g.light }, dark: { ...chaski.dark, ...g.dark } };
-  }, [source, a.style]);
+  const key = source ? `${source}|${a.style}` : '';
+  const [made, setMade] = useState<{ key: string; colors: Record<Scheme, Tokens> } | null>(null);
+  useEffect(() => {
+    if (!source) return;
+    let live = true;
+    void generate(source, a.style).then((g) => {
+      if (live) setMade({ key, colors: { light: { ...chaski.light, ...g.light }, dark: { ...chaski.dark, ...g.dark } } });
+    }).catch(() => { /* stays on the built-in colors */ });
+    return () => { live = false; };
+  }, [key]);
+  return made?.key === key ? made.colors : chaski;
 }

@@ -31,7 +31,11 @@ type Telemetry struct {
 	CachedTokens     int             `json:"cached_tokens"`
 	CompletionTokens int             `json:"completion_tokens"`
 	ReasoningTokens  int             `json:"reasoning_tokens,omitempty"`
+	PreflightMs      int64           `json:"preflight_ms,omitempty"`
+	HeadersMs        int64           `json:"headers_ms,omitempty"`
 	TTFTMs           int64           `json:"ttft_ms"`
+	TTFTReasoningMs  int64           `json:"ttft_reasoning_ms,omitempty"`
+	TTFTContentMs    int64           `json:"ttft_content_ms,omitempty"`
 	DecodeMs         int64           `json:"decode_ms"`
 	TotalMs          int64           `json:"total_ms"`
 	PrefillTPS       float64         `json:"prefill_tps"`

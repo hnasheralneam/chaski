@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 
 	"chaski/internal/agent"
 	"chaski/internal/backdrop"
@@ -67,12 +70,15 @@ type Server struct {
 	webFS     fs.FS
 	backdrops *backdrop.Service
 	providers *providers.List
+
+	stats statsMemo // last token measurement per session, guarded by its own mutex
+	seen  seenGate  // limits how often opening a session writes seen_at
 }
 
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		updates: d.Updates,
-		cfg: d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
+		cfg:     d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, discord: d.Discord, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(), providers: &providers.List{},
 	}
@@ -98,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, s.updates.Status())
 	})
+	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
@@ -126,6 +133,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/export", s.handleExport)
 	mux.HandleFunc("DELETE /api/sessions/{id}/jobs/{jid}", s.handleKillJob)
 	mux.HandleFunc("POST /api/approvals/{id}", s.handleDecide)
+	mux.HandleFunc("POST /api/approvals/{id}/credential", s.handleSaveCredential)
+	mux.HandleFunc("GET /api/credentials", s.handleCredentials)
+	mux.HandleFunc("DELETE /api/credentials/{name}", s.handleRemoveCredential)
 
 	mux.HandleFunc("POST /api/uploads", s.handleUpload)
 	mux.HandleFunc("GET /api/blobs/{sha}", s.handleBlob)
@@ -206,6 +216,28 @@ const pagePolicy = "frame-src 'none'"
 
 func spaHandler(staticFS fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(staticFS))
+	var (
+		etagMu sync.RWMutex
+		etags  = map[string]string{}
+	)
+	fileETag := func(name string) (string, []byte, error) {
+		etagMu.RLock()
+		tag, ok := etags[name]
+		etagMu.RUnlock()
+		if ok {
+			return tag, nil, nil
+		}
+		data, err := fs.ReadFile(staticFS, name)
+		if err != nil {
+			return "", nil, err
+		}
+		sum := sha256.Sum256(data)
+		tag = `"` + hex.EncodeToString(sum[:8]) + `"`
+		etagMu.Lock()
+		etags[name] = tag
+		etagMu.Unlock()
+		return tag, data, nil
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p == "" {
@@ -224,6 +256,17 @@ func spaHandler(staticFS fs.FS) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Content-Security-Policy", pagePolicy)
+			target := p
+			if missing != nil {
+				target = "index.html"
+			}
+			if tag, _, err := fileETag(target); err == nil {
+				w.Header().Set("ETag", tag)
+				if r.Header.Get("If-None-Match") == tag {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
 		}
 		if missing == nil {
 			fileServer.ServeHTTP(w, r)

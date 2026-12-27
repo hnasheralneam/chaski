@@ -1,12 +1,16 @@
 {
   "name": "wiki_read",
-  "description": "Read a wiki page by slug from workspace/wiki.",
+  "description": "Read a wiki page by slug (or space/page).",
   "parameters": {
     "type": "object",
     "properties": {
-      "slug": { "type": "string", "description": "Wiki page slug without .md extension, or space/page for a shared page" }
+      "slug": {
+        "type": "string"
+      }
     },
-    "required": ["slug"]
+    "required": [
+      "slug"
+    ]
   },
   "handler": "builtin"
 }

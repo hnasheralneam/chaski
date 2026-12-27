@@ -10,6 +10,8 @@ import (
 	"chaski/internal/compaction"
 	"chaski/internal/config"
 	"chaski/internal/store"
+
+	"github.com/google/uuid"
 )
 
 func (h *harness) idle() {
@@ -208,5 +210,92 @@ func TestReloadToolsReplacesTheHeader(t *testing.T) {
 	sess, _ := h.st.GetSession(ctx, h.sess.ID)
 	if sess.RequestHeader.HeaderHash != header.HeaderHash || strings.HasPrefix(sess.RequestHeader.SystemPrompt, "old") {
 		t.Fatal("the session kept its old header")
+	}
+}
+
+func TestIdleActorsAreReapedAndLaterWorkRuns(t *testing.T) {
+	h := newHarness(t, &config.Config{}, func(int, wireReq) string { return text("ok") })
+	h.mgr.Queue(h.sess.ID, "first", "web")
+	h.waitFor(store.KindAssistantMessage, "ok")
+	h.idle()
+	h.mgr.idleFor = time.Millisecond
+	time.Sleep(20 * time.Millisecond) // the actor notes that it has no work left
+	a := h.mgr.lookup(h.sess.ID)
+	if a == nil {
+		t.Fatal("the actor ended before it was reaped")
+	}
+	h.mgr.reapIdle()
+	if h.mgr.lookup(h.sess.ID) != nil {
+		t.Fatal("the idle actor was not reaped")
+	}
+	select {
+	case _, ok := <-a.wake:
+		if ok {
+			t.Fatal("the reaped actor was left running")
+		}
+	default:
+		t.Fatal("the reaped actor's loop was not told to return")
+	}
+	// A message that arrives after a reap starts a new actor and runs.
+	h.mgr.Queue(h.sess.ID, "second", "web")
+	evs := h.wait("the second answer", func(evs []store.Event) bool { return count(evs, store.KindAssistantMessage, "ok") == 2 })
+	if count(evs, store.KindUserMessage, "second") != 1 {
+		t.Fatal("the second message was not saved")
+	}
+	h.idle()
+}
+
+func TestAnActorWithWorkIsNotReaped(t *testing.T) {
+	h := newHarness(t, &config.Config{}, func(n int, _ wireReq) string {
+		if n == 1 {
+			return "HANG"
+		}
+		return text("ok")
+	})
+	h.mgr.idleFor = time.Millisecond
+	h.mgr.Queue(h.sess.ID, "first", "web")
+	h.asked(1) // the turn is running and hangs
+	h.mgr.reapIdle()
+	if h.mgr.lookup(h.sess.ID) == nil {
+		t.Fatal("a running turn's actor was reaped")
+	}
+	h.mgr.Queue(h.sess.ID, "waiting", "web")
+	h.mgr.Stop(h.sess.ID) // ends the hanging turn and holds the queued message
+	time.Sleep(50 * time.Millisecond)
+	h.mgr.reapIdle()
+	if h.mgr.lookup(h.sess.ID) == nil {
+		t.Fatal("an actor with a queued message was reaped")
+	}
+	h.mgr.Release(h.sess.ID)
+	h.wait("the queued answer", func(evs []store.Event) bool { return count(evs, store.KindAssistantMessage, "ok") == 1 })
+	h.idle()
+	// Background work reports back to the actor, so it keeps it until the report is in.
+	done := h.mgr.helpers.startBackground(h.sess.ID)
+	time.Sleep(20 * time.Millisecond)
+	h.mgr.reapIdle()
+	if h.mgr.lookup(h.sess.ID) == nil {
+		t.Fatal("an actor waiting for background work was reaped")
+	}
+	done()
+	time.Sleep(20 * time.Millisecond)
+	h.mgr.reapIdle()
+	if h.mgr.lookup(h.sess.ID) != nil {
+		t.Fatal("an idle actor stayed after its background work ended")
+	}
+}
+
+func TestQueueEditsWithoutAnActorStartNone(t *testing.T) {
+	h := newHarness(t, &config.Config{}, func(int, wireReq) string { return text("ok") })
+	id := uuid.New()
+	h.mgr.mu.Lock()
+	before := len(h.mgr.actors)
+	h.mgr.mu.Unlock()
+	if h.mgr.EditQueued(id, "m1", "text") || h.mgr.CancelQueued(id, "m1") || h.mgr.IsBusy(id) {
+		t.Fatal("a session without an actor reported queue work")
+	}
+	h.mgr.mu.Lock()
+	defer h.mgr.mu.Unlock()
+	if len(h.mgr.actors) != before {
+		t.Fatalf("queue edits started %d actors", len(h.mgr.actors)-before)
 	}
 }

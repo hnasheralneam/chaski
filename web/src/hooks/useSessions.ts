@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Feed } from '../lib/feed';
+import { instant } from '../lib/projects';
 import { ApiError, api, connectWS, UnauthorizedError } from '../api';
 import type { PeerTypingEvent, PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
 
-/** Runs fn at most once at a time; calls made meanwhile collapse into one trailing run. */
-function coalesce(fn: () => Promise<void>, delayMs: number): () => void {
+/** Runs fn at most once at a time; calls made meanwhile collapse into one trailing run. cancel drops a pending one. */
+function coalesce(fn: () => Promise<void>, delayMs: number): { schedule: () => void; cancel: () => void } {
   let timer: number | undefined;
   let running = false;
   let again = false;
@@ -22,7 +23,12 @@ function coalesce(fn: () => Promise<void>, delayMs: number): () => void {
     if (running) again = true;
     else if (timer === undefined) timer = window.setTimeout(run, delayMs);
   };
-  return schedule;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    again = false;
+  };
+  return { schedule, cancel };
 }
 
 /** Model output that is not saved yet. */
@@ -56,19 +62,21 @@ const RETRY_MS = 3000;
 /** Streamed output is drawn at this pace, which looks fluent and leaves the page free. */
 const DRAW_MS = 80;
 
-const byRecent = (a: Session, b: Session) => b.updated_at.localeCompare(a.updated_at);
+const byRecent = (a: Session, b: Session) => instant(b.updated_at) - instant(a.updated_at);
 
-/** A session is unread when it has events after the moment it was last opened. */
-export function isUnread(s: Session): boolean {
-  if (s.last_seq === 0) return false;
-  return !s.seen_at || s.updated_at > s.seen_at;
-}
-
-export function useSessions(ready: boolean, activeId: string | null, showArchived: boolean, onError: (e: unknown) => void) {
+export function useSessions(
+  ready: boolean,
+  activeId: string | null,
+  showArchived: boolean,
+  onError: (e: unknown) => void,
+  initial?: { sessions: Session[]; approvals: PendingApproval[] } | null,
+  focusSeq?: number,
+) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const [live] = useState(() => new Feed<Live>({ streaming: NOTHING, output: {} }));
   const [schedulesVersion, setSchedulesVersion] = useState(0);
@@ -81,14 +89,20 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
 
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
+  const focusSeqRef = useRef(focusSeq);
+  focusSeqRef.current = focusSeq;
   const archivedRef = useRef(showArchived);
   archivedRef.current = showArchived;
+  const loadingOlderRef = useRef(false);
   const streamRef = useRef(NOTHING);
   const commitRef = useRef<Streaming | null>(null);
   const detailRef = useRef<SessionDetail | null>(null);
   detailRef.current = detail;
 
   const retryRef = useRef<number | undefined>(undefined);
+  // What the next delta fetch should ask the server to check, because the events that answer it arrived since.
+  const checkRef = useRef(false);
+  const childrenRef = useRef(false);
 
   const drawRef = useRef<number | undefined>(undefined);
   const outputRef = useRef<Record<string, string>>({});
@@ -126,7 +140,11 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     const committed = commitRef.current;
     try {
       const have = detailRef.current?.session.id === id ? detailRef.current : null;
-      const next = await api.getSession(id, have?.events[have.events.length - 1]?.seq, have?.session.request_header?.header_hash);
+      const next = have
+        ? await api.getSession(id, have.events[have.events.length - 1]?.seq, have.session.request_header?.header_hash, 0, 0, { check: checkRef.current, children: childrenRef.current })
+        : await api.getSession(id, 0, '', 150, focusSeqRef.current ?? 0);
+      checkRef.current = false;
+      childrenRef.current = false;
       if (activeRef.current !== id) return;
       setLoadError(null);
       next.events = next.events || [];
@@ -135,7 +153,14 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
         if (prev?.session.id !== id) return next;
         const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
         const session = { ...next.session, request_header: next.session.request_header ?? prev.session.request_header };
-        return { ...next, session, events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)] };
+        return {
+          ...next,
+          session,
+          has_more: prev.has_more,
+          header_outdated: next.header_outdated ?? prev.header_outdated,
+          children: next.children ?? prev.children,
+          events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)],
+        };
       });
       // Opening the session marks it read in the list right away.
       if (next.session.seen_at) {
@@ -166,14 +191,55 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     }
   }, [onError]);
 
+  const hydratedRef = useRef(false);
   useEffect(() => {
-    if (ready) refreshSessions();
+    if (!initial || hydratedRef.current) return;
+    hydratedRef.current = true;
+    setSessions([...initial.sessions].sort(byRecent));
+    setApprovals(initial.approvals);
+    setLoaded(true);
+  }, [initial]);
+
+  const initialArchivedRef = useRef(showArchived);
+  useEffect(() => {
+    if (!ready) return;
+    if (hydratedRef.current && showArchived === initialArchivedRef.current) {
+      hydratedRef.current = false;
+      return;
+    }
+    refreshSessions();
   }, [ready, showArchived, refreshSessions]);
+
+  const loadOlder = useCallback(async () => {
+    const cur = detailRef.current;
+    const id = activeRef.current;
+    const firstSeq = cur?.events[0]?.seq;
+    if (!id || !cur || cur.session.id !== id || !cur.has_more || !firstSeq || loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const older = await api.getOlderEvents(id, firstSeq, 150);
+      if (activeRef.current !== id) return;
+      const incoming = older.events || [];
+      setDetail((prev) => {
+        if (prev?.session.id !== id) return prev;
+        const head = prev.events[0]?.seq ?? Infinity;
+        return { ...prev, has_more: older.has_more, events: [...incoming.filter((e) => e.seq < head), ...prev.events] };
+      });
+    } catch (e) {
+      onError(e);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [onError]);
 
   useEffect(() => {
     outputRef.current = {};
     setStream(NOTHING);
     commitRef.current = null;
+    loadingOlderRef.current = false;
+    setLoadingOlder(false);
     setDetail(null);
     setLoadError(null);
     if (ready && activeId) refreshDetail();
@@ -192,40 +258,57 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
     const onEvent = (ev: StreamEvent) => {
       const active = ev.session_id === activeRef.current;
       switch (ev.type) {
-        case 'assistant_delta':
+        case 'assistant_delta': {
           if (!active) return;
+          const first = streamRef.current.text === '';
           streamRef.current = { ...streamRef.current, retry: undefined, text: streamRef.current.text + (ev.delta || '') };
-          drawSoon();
+          if (first) draw();
+          else drawSoon();
           return;
-        case 'reasoning_delta':
+        }
+        case 'reasoning_delta': {
           if (!active) return;
+          const first = streamRef.current.thinking === '';
           streamRef.current = { ...streamRef.current, retry: undefined, thinking: streamRef.current.thinking + (ev.delta || '') };
-          drawSoon();
+          if (first) draw();
+          else drawSoon();
           return;
-        case 'tool_delta':
+        }
+        case 'tool_delta': {
           if (!active) return;
+          const first = !streamRef.current.writing;
           streamRef.current = { ...streamRef.current, retry: undefined, writing: { tool: ev.tool_name ?? '', bytes: Number(ev.data) || 0 } };
-          drawSoon();
+          if (first) draw();
+          else drawSoon();
           return;
+        }
         case 'stream_retry':
           // The failed attempt's output is void; only what is already being saved stays.
           if (active) setStream({ ...(commitRef.current ?? NOTHING), retry: String(ev.data || '') });
           return;
         case 'approval':
-          queueList();
-          if (active) queueDetail();
+        case 'credential':
+          queueList.schedule();
+          if (active) queueDetail.schedule();
           return;
         case 'children_updated':
+          if (active) {
+            childrenRef.current = true;
+            queueDetail.schedule();
+          }
+          return;
         case 'jobs_updated':
-          if (active) queueDetail();
+          if (active) queueDetail.schedule();
           return;
         case 'schedules_updated':
           setSchedulesVersion((v) => v + 1);
           return;
         case 'settings_updated':
+          checkRef.current = true;
           setSettingsVersion((v) => v + 1);
           return;
         case 'plugins_updated':
+          checkRef.current = true;
           setPluginsVersion((v) => v + 1);
           return;
         case 'peer_typing': {
@@ -260,7 +343,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
           if (active) {
             setDetail((d) => (d ? { ...d, session: { ...d.session, status } } : d));
             if (status === 'idle' && streamRef.current.retry) setStream({ ...streamRef.current, retry: undefined });
-            queueDetail();
+            queueDetail.schedule();
           }
           return;
         }
@@ -275,7 +358,7 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
             if (ev.data?.kind === 'assistant/message' || ev.data?.kind === 'run/interrupted') {
               commitRef.current = streamRef.current;
             }
-            queueDetail();
+            queueDetail.schedule();
           }
           return;
         }
@@ -283,31 +366,39 @@ export function useSessions(ready: boolean, activeId: string | null, showArchive
           setNoticesVersion((v) => v + 1);
           return;
         case 'pg_session_status':
-          if (active) queueDetail();
+          if (active) queueDetail.schedule();
           return;
         case 'pg_session_created':
         case 'pg_session_updated':
         case 'pg_session_deleted':
           if (ev.type === 'pg_session_deleted') setNoticesVersion((v) => v + 1);
-          queueList();
-          if (active && ev.type !== 'pg_session_created') queueDetail();
+          queueList.schedule();
+          if (active && ev.type !== 'pg_session_created') queueDetail.schedule();
       }
     };
 
-    return connectWS(onEvent, (up, isReconnect) => {
+    const drop = connectWS(onEvent, (up, isReconnect) => {
       setConnected(up);
       if (up && isReconnect) {
         setStream(NOTHING);
         commitRef.current = null;
+        // Anything may have changed while the socket was down.
+        checkRef.current = true;
+        childrenRef.current = true;
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
         setNoticesVersion((v) => v + 1);
         setPeersVersion((v) => v + 1);
-        queueList();
-        queueDetail();
+        queueList.schedule();
+        queueDetail.schedule();
       }
     });
+    return () => {
+      drop();
+      queueList.cancel();
+      queueDetail.cancel();
+    };
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, approvals, loaded, detail, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerTyping, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerTyping, connected, refreshSessions, refreshDetail };
 }

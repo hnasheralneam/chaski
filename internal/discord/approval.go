@@ -38,7 +38,7 @@ func (b *Bridge) showApproval(ctx context.Context, req *agent.Approval, status s
 		}
 		return
 	}
-	sess, err := b.store.GetSession(ctx, req.RootID)
+	sess, err := b.store.GetSessionMeta(ctx, req.RootID)
 	if err != nil || sess.DiscordThreadID == nil {
 		return
 	}

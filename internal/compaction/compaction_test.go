@@ -257,7 +257,7 @@ func TestUnansweredMessageStays(t *testing.T) {
 	if strings.Contains(s.Messages[0].Content, "<current-request>") {
 		t.Fatal("answered requests are not current")
 	}
-	has(t, l.bodies[0], `{"content":"[Context]\nquestion 0","role":"user"}`)
+	has(t, l.bodies[0], `{"role":"user","content":"[Context]\nquestion 0"}`)
 	if ok, err := l.svc.MaybeCompact(t.Context(), l.sess, about); err != nil || ok || len(l.bodies) != 1 {
 		t.Fatalf("compaction must not trigger itself again: %v %v", ok, err)
 	}

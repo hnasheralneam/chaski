@@ -1,8 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pluginDoc, pluginPolicy } from '../src/lib/pluginDoc.ts';
+import { isUnread, recentProjects } from '../src/lib/projects.ts';
 import { parseRoute } from '../src/lib/route.ts';
-import { rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
+import { filterSettingsSections, rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
+import type { Session } from '../src/types.ts';
+
+const session = (fields: Partial<Session>): Session => ({ id: 's', title: '', model_alias: '', workspace_path: '/w', last_seq: 1, status: 'idle', created_at: '', updated_at: '', effort: '', approval: 'ask', ...fields } as Session);
+
+test('a session is read or unread by instant, however its times are written', () => {
+  // The server sends microseconds; opening a session stores a time with milliseconds.
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T20:00:00.124300Z', seen_at: '2026-12-25T20:00:00.123Z' })), true);
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T20:00:00.123400Z', seen_at: '2026-12-25T20:00:00.124Z' })), false);
+  // Within one millisecond is the same moment, whichever precision each side has.
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T20:00:00.123400Z', seen_at: '2026-12-25T20:00:00.123Z' })), false);
+  // A server in another zone used to send its own offset.
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T21:00:00.5+01:00', seen_at: '2026-12-25T20:00:00.750Z' })), false);
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T21:00:01+01:00', seen_at: '2026-12-25T20:00:00.750Z' })), true);
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T20:00:00.123400Z' })), true);
+  assert.equal(isUnread(session({ updated_at: '2026-12-25T20:00:00.123400Z', last_seq: 0 })), false);
+});
+
+test('recent projects are ordered by instant, not by the text of their times', () => {
+  const a = session({ workspace_path: '/a', updated_at: '2026-12-25T20:00:00.5Z' });
+  const b = session({ workspace_path: '/b', updated_at: '2026-12-25T20:00:01Z' });
+  const c = session({ workspace_path: '/c', updated_at: '2026-12-25T21:00:00+01:00' }); // 20:00:00Z, the oldest
+  assert.deepEqual(recentProjects([b, a, c]).map((p) => p.path), ['/b', '/a', '/c']);
+});
 
 const settings: Settings = {
   fallbacks: [],
@@ -51,4 +75,19 @@ test('nothing in a plugin page comes before its policy', () => {
     assert.ok(doc.indexOf('Content-Security-Policy') < doc.indexOf(html), html);
     assert.ok(doc.endsWith(html), html);
   }
+});
+
+test('filterSettingsSections matches titles and keywords across terms', () => {
+  const sections = ['Appearance', 'Models', 'Compaction', 'Web access'] as const;
+  const text = {
+    Appearance: 'theme dark light backdrop',
+    Models: 'endpoints openai claude fallback',
+    Compaction: 'summarize context threshold',
+    'Web access': 'searxng firecrawl',
+  };
+  assert.deepEqual(filterSettingsSections(sections, '   ', text), [...sections]);
+  assert.deepEqual(filterSettingsSections(sections, 'dark theme', text), ['Appearance']);
+  assert.deepEqual(filterSettingsSections(sections, 'SEARXNG', text), ['Web access']);
+  assert.deepEqual(filterSettingsSections(sections, 'openai fallback', text), ['Models']);
+  assert.deepEqual(filterSettingsSections(sections, 'nonexistent', text), []);
 });

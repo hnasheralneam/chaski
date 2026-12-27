@@ -10,8 +10,51 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 )
+
+type cachedSnapshot struct {
+	stamp  string
+	header *RequestHeader
+}
+
+var (
+	snapCacheMu sync.Mutex
+	snapCache   = map[string]cachedSnapshot{}
+)
+
+func snapshotStamp(promptPath string, toolsDir string) (string, []os.DirEntry, error) {
+	pinfo, err := os.Stat(promptPath)
+	if err != nil {
+		return "", nil, fmt.Errorf("read system_prompt.md: %w", err)
+	}
+	entries, err := os.ReadDir(toolsDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("read tools dir: %w", err)
+	}
+	var b strings.Builder
+	b.WriteString(strconv.FormatInt(pinfo.ModTime().UnixNano(), 10))
+	b.WriteByte(':')
+	b.WriteString(strconv.FormatInt(pinfo.Size(), 10))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return "", nil, fmt.Errorf("stat tool %s: %w", e.Name(), err)
+		}
+		b.WriteByte('|')
+		b.WriteString(e.Name())
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(info.Size(), 10))
+	}
+	return b.String(), entries, nil
+}
 
 type ToolSpec struct {
 	Name        string          `json:"name"`
@@ -71,17 +114,25 @@ func CanonicalJSON(v any) ([]byte, error) {
 
 // LoadSnapshot reads system_prompt.md and config/tools/*.json into a frozen KV-cache header.
 func LoadSnapshot(configDir string) (*RequestHeader, error) {
-	promptBytes, err := os.ReadFile(filepath.Join(configDir, "system_prompt.md"))
+	promptPath := filepath.Join(configDir, "system_prompt.md")
+	toolsDir := filepath.Join(configDir, "tools")
+	stamp, entries, err := snapshotStamp(promptPath, toolsDir)
+	if err != nil {
+		return nil, err
+	}
+	snapCacheMu.Lock()
+	if cached, ok := snapCache[configDir]; ok && cached.stamp == stamp {
+		h := cached.header
+		snapCacheMu.Unlock()
+		return h.copy(), nil
+	}
+	snapCacheMu.Unlock()
+
+	promptBytes, err := os.ReadFile(promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read system_prompt.md: %w", err)
 	}
 	systemPrompt := strings.TrimSpace(string(promptBytes))
-
-	toolsDir := filepath.Join(configDir, "tools")
-	entries, err := os.ReadDir(toolsDir)
-	if err != nil {
-		return nil, fmt.Errorf("read tools dir: %w", err)
-	}
 
 	var specs []ToolSpec
 	seen := make(map[string]struct{})
@@ -120,7 +171,79 @@ func LoadSnapshot(configDir string) (*RequestHeader, error) {
 		return specs[i].Name < specs[j].Name
 	})
 
-	return newHeader(systemPrompt, specs)
+	header, err := newHeader(systemPrompt, specs)
+	if err != nil {
+		return nil, err
+	}
+	snapCacheMu.Lock()
+	snapCache[configDir] = cachedSnapshot{stamp: stamp, header: header.copy()}
+	snapCacheMu.Unlock()
+	return header, nil
+}
+
+// copy returns a header that shares no mutable bytes with h, so a caller cannot change a cached one.
+func (h *RequestHeader) copy() *RequestHeader {
+	tools := make([]ToolSpec, len(h.Tools))
+	for i, t := range h.Tools {
+		t.Parameters = bytes.Clone(t.Parameters)
+		t.Command = slices.Clone(t.Command)
+		tools[i] = t
+	}
+	return &RequestHeader{
+		SystemPrompt: h.SystemPrompt,
+		Tools:        tools,
+		ToolsJSON:    bytes.Clone(h.ToolsJSON),
+		HeaderHash:   h.HeaderHash,
+	}
+}
+
+// Wire description caps keep tool schemas compact in the prompt; full text stays on ToolSpec for tool_help.
+const (
+	MaxWireToolDesc  = 140
+	MaxWireParamDesc = 60
+)
+
+func trimWireText(s string, maxChars int) (string, bool) {
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) <= maxChars {
+		return s, false
+	}
+	cut := maxChars - 1
+	for cut > maxChars/2 && runes[cut] != ' ' {
+		cut--
+	}
+	if runes[cut] != ' ' {
+		cut = maxChars - 1
+	}
+	return strings.TrimRight(string(runes[:cut]), " .,;:") + "…", true
+}
+
+func trimWireSchema(v any, maxChars int) bool {
+	trimmed := false
+	switch node := v.(type) {
+	case map[string]any:
+		if desc, ok := node["description"].(string); ok {
+			if short, cut := trimWireText(desc, maxChars); cut {
+				node["description"] = short
+				trimmed = true
+			} else if short != desc {
+				node["description"] = short
+			}
+		}
+		for _, child := range node {
+			if trimWireSchema(child, maxChars) {
+				trimmed = true
+			}
+		}
+	case []any:
+		for _, child := range node {
+			if trimWireSchema(child, maxChars) {
+				trimmed = true
+			}
+		}
+	}
+	return trimmed
 }
 
 func newHeader(systemPrompt string, specs []ToolSpec) (*RequestHeader, error) {
@@ -130,11 +253,20 @@ func newHeader(systemPrompt string, specs []ToolSpec) (*RequestHeader, error) {
 		if err := json.Unmarshal(s.Parameters, &params); err != nil {
 			return nil, err
 		}
+		paramCut := trimWireSchema(params, MaxWireParamDesc)
+		desc, descCut := trimWireText(s.Description, MaxWireToolDesc)
+		if descCut || paramCut {
+			const hint = " (tool_help)"
+			if len([]rune(desc))+len(hint) > MaxWireToolDesc {
+				desc, _ = trimWireText(s.Description, MaxWireToolDesc-len(hint))
+			}
+			desc += hint
+		}
 		wireTools[i] = wireTool{
 			Type: "function",
 			Function: wireFunction{
 				Name:        s.Name,
-				Description: s.Description,
+				Description: desc,
 				Parameters:  params,
 			},
 		}

@@ -1,16 +1,48 @@
 {
   "name": "browser",
-  "description": "Control a web browser to use and test web pages, including local HTML files. Most actions return the page's interactive elements with references such as @e3, valid until the page changes.",
+  "description": "Control headless browser; returns @eN element refs.",
   "parameters": {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "enum": ["open", "snapshot", "click", "fill", "select", "press", "hover", "scroll", "back", "wait", "text", "screenshot", "console", "eval", "close"] },
-      "url": { "type": "string", "description": "With open: address or path to an HTML file" },
-      "target": { "type": "string", "description": "Element reference such as @e3, or a CSS selector" },
-      "text": { "type": "string", "description": "Text to fill, option to select, key to press (Enter), scroll direction, text or milliseconds to wait for, or JavaScript to eval" },
-      "full": { "type": "boolean", "description": "With screenshot: capture the whole page" }
+      "action": {
+        "type": "string",
+        "enum": [
+          "open",
+          "snapshot",
+          "click",
+          "fill",
+          "select",
+          "press",
+          "hover",
+          "scroll",
+          "back",
+          "wait",
+          "text",
+          "screenshot",
+          "console",
+          "eval",
+          "close"
+        ]
+      },
+      "url": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string",
+        "description": "@eN ref or CSS selector"
+      },
+      "text": {
+        "type": "string",
+        "description": "Value, key, direction, wait target, or JS"
+      },
+      "full": {
+        "type": "boolean",
+        "description": "Full-page screenshot"
+      }
     },
-    "required": ["action"]
+    "required": [
+      "action"
+    ]
   },
   "handler": "builtin"
 }

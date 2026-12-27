@@ -47,7 +47,13 @@ type Manager struct {
 
 	mu    sync.Mutex
 	conns map[uuid.UUID]*serverConn
+	// turns holds one token per peer turn in progress, so inbound messages cannot start model calls without end.
+	turns chan struct{}
 }
+
+// maxPeerTurns is how many peer turns may run at once. Further triggers wait for a free slot, which a turn takes
+// only when one is free, and are dropped with a log line otherwise.
+const maxPeerTurns = 4
 
 type serverConn struct {
 	cancel  context.CancelFunc
@@ -67,7 +73,24 @@ func NewManager(parent context.Context, cfg *config.Config, st *store.Store, cli
 		ctx: ctx, cancel: cancel, cfg: cfg, store: st, llm: client, wiki: w,
 		identity: id, broadcast: broadcast, notify: notify,
 		conns: make(map[uuid.UUID]*serverConn),
+		turns: make(chan struct{}, maxPeerTurns),
 	}, nil
+}
+
+// startTurn runs a peer turn in the background, at most maxPeerTurns at a time.
+func (m *Manager) startTurn(srv store.PeerServer, ch store.PeerChannel, msg store.PeerMessage, oneShot, note string) {
+	select {
+	case m.turns <- struct{}{}:
+	default:
+		log.Printf("peer runner (%s/%s): %d turns are already running", srv.Name, ch.Name, maxPeerTurns)
+		return
+	}
+	go func() {
+		defer func() { <-m.turns }()
+		if err := m.RunPeerTurn(m.ctx, srv, ch, msg, oneShot, note); err != nil {
+			log.Printf("peer runner (%s/%s): %v", srv.Name, ch.Name, err)
+		}
+	}()
 }
 
 func (m *Manager) IdentityID() string { return m.identity.PeerID() }
@@ -310,7 +333,7 @@ func (m *Manager) UploadAttachment(ctx context.Context, serverID uuid.UUID, file
 		return store.PeerAttachment{}, fmt.Errorf("upload failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	var att store.PeerAttachment
-	if err := json.NewDecoder(resp.Body).Decode(&att); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&att); err != nil {
 		return store.PeerAttachment{}, err
 	}
 	return att, nil
@@ -474,7 +497,7 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 			Messages []wireMessage `json:"messages"`
 		}
 		if resp.StatusCode == 200 {
-			_ = json.NewDecoder(resp.Body).Decode(&out)
+			_ = json.NewDecoder(io.LimitReader(resp.Body, 11<<20)).Decode(&out)
 		}
 		resp.Body.Close()
 		for _, wm := range out.Messages {
@@ -633,11 +656,7 @@ func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID,
 	if msg.HopCount >= maxAgentHops {
 		return
 	}
-	go func() {
-		if err := m.RunPeerTurn(m.ctx, srv, ch, msg, "", ""); err != nil {
-			log.Printf("peer runner (%s/%s): %v", srv.Name, ch.Name, err)
-		}
-	}()
+	m.startTurn(srv, ch, msg, "", "")
 }
 
 func wireToStoreAttachments(atts []wireAttachment) []store.PeerAttachment {

@@ -58,7 +58,12 @@ export interface Telemetry {
   prompt_tokens: number;
   cached_tokens: number;
   completion_tokens: number;
+  reasoning_tokens?: number;
+  preflight_ms?: number;
+  headers_ms?: number;
   ttft_ms: number;
+  ttft_reasoning_ms?: number;
+  ttft_content_ms?: number;
   decode_ms: number;
   total_ms: number;
   prefill_tps: number;
@@ -106,6 +111,20 @@ export interface QuestionAnswer {
   text?: string;
 }
 
+/** Values the agent asks the user to save. It never gets to see them. */
+export interface CredentialRequest {
+  name: string;
+  fields: { name: string; label?: string; secret: boolean }[];
+  /** One of this name is saved, and the fields change it. */
+  exists?: boolean;
+}
+
+export interface SavedCredential {
+  name: string;
+  fields: string[];
+  updated_at: string;
+}
+
 export interface Approval {
   id: string;
   session_id: string;
@@ -118,6 +137,7 @@ export interface Approval {
   subject: string;
   reason: string;
   questions?: QuestionPrompt[];
+  credential?: CredentialRequest;
   created_at: string;
 }
 
@@ -349,11 +369,13 @@ export interface SessionDetail {
   context_limit: number;
   /** Set once the model is known to accept only some reasoning efforts. */
   effort_levels: string[] | null;
-  children: Session[] | null;
+  children?: Session[] | null;
   jobs: Job[] | null;
   approvals: Approval[] | null;
-  /** The session still uses an older prompt or tool set than a new one would. */
-  header_outdated: boolean;
+  /** The session still uses an older prompt or tool set than a new one would. Absent from a delta response. */
+  header_outdated?: boolean;
+  /** Older events exist before events[0] and can be loaded on scroll-up. */
+  has_more?: boolean;
 }
 
 export interface SearchHit {

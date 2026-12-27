@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"time"
 
 	"chaski/internal/config"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -21,8 +23,10 @@ const DefaultTitle = "New Session"
 const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
 	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal`
 
-const sessionColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-	request_header, ` + sessionFields
+// Both column lists share their order, and the header comes last, so that the two reads scan into the same targets.
+const metaColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id, ` + sessionFields
+
+const sessionColumns = metaColumns + `, request_header`
 
 // Approval modes: ApprovalAsk applies the approval rules, ApprovalFull runs every allowed call without asking,
 // ApprovalPlan explores read-only and ends with a plan before executing.
@@ -38,21 +42,21 @@ type Store struct {
 	logs logCache
 }
 
-type Session struct {
-	ID              uuid.UUID             `json:"id"`
-	Title           string                `json:"title"`
-	ModelAlias      string                `json:"model_alias"`
-	WorkspacePath   string                `json:"workspace_path"`
-	DiscordMsgID    *string               `json:"discord_msg_id,omitempty"`
-	DiscordThreadID *string               `json:"discord_thread_id,omitempty"`
-	RequestHeader   *config.RequestHeader `json:"request_header,omitempty"`
-	LastSeq         int64                 `json:"last_seq"`
-	Status          string                `json:"status"`
-	ArchivedAt      *time.Time            `json:"archived_at,omitempty"`
-	CreatedAt       time.Time             `json:"created_at"`
-	UpdatedAt       time.Time             `json:"updated_at"`
-	Effort          string                `json:"effort"`
-	Approval        string                `json:"approval"`
+// SessionMeta is a session without its request header, which is large and only a model request needs.
+type SessionMeta struct {
+	ID              uuid.UUID  `json:"id"`
+	Title           string     `json:"title"`
+	ModelAlias      string     `json:"model_alias"`
+	WorkspacePath   string     `json:"workspace_path"`
+	DiscordMsgID    *string    `json:"discord_msg_id,omitempty"`
+	DiscordThreadID *string    `json:"discord_thread_id,omitempty"`
+	LastSeq         int64      `json:"last_seq"`
+	Status          string     `json:"status"`
+	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	Effort          string     `json:"effort"`
+	Approval        string     `json:"approval"`
 	// Hidden keeps subagents and scheduled runs out of the session list.
 	Hidden       bool       `json:"hidden,omitempty"`
 	ParentID     *uuid.UUID `json:"parent_id,omitempty"`
@@ -65,6 +69,16 @@ type Session struct {
 	// PinnedAt is set while the session is kept at the top of the list.
 	PinnedAt *time.Time `json:"pinned_at,omitempty"`
 	Goal     *Goal      `json:"goal,omitempty"`
+	// HeaderHash names the request header the session was frozen with, and HasHeader says one is there at all.
+	HeaderHash string `json:"-"`
+	HasHeader  bool   `json:"-"`
+
+	rawGoal []byte
+}
+
+type Session struct {
+	SessionMeta
+	RequestHeader *config.RequestHeader `json:"request_header,omitempty"`
 }
 
 // NewSession holds the choices made when a session is created. Zero values mean the defaults.
@@ -89,6 +103,14 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 		return nil, fmt.Errorf("connect postgres: %w", err)
 	}
 	cfg.MaxConnIdleTime = 2 * time.Minute // each open connection holds memory in PostgreSQL
+	// Enough for ten subagents to append to and read from their sessions at the same time.
+	cfg.MaxConns = int32(max(16, 4*runtime.NumCPU()))
+	cfg.MinConns = 2
+	// Times come back in UTC whatever the server's zone is; pgx uses time.Local otherwise.
+	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+		return nil
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect postgres: %w", err)
@@ -145,6 +167,17 @@ func (s *Store) GetSession(ctx context.Context, id uuid.UUID) (*Session, error) 
 	return s.scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = $1`, id))
 }
 
+// GetSessionMeta reads a session without its request header, which only a model request needs.
+func (s *Store) GetSessionMeta(ctx context.Context, id uuid.UUID) (*SessionMeta, error) {
+	m := &SessionMeta{}
+	err := s.pool.QueryRow(ctx, `SELECT `+metaColumns+`, request_header IS NOT NULL, COALESCE(request_header->>'header_hash', '')
+		FROM sessions WHERE id = $1`, id).Scan(append(m.targets(), &m.HasHeader, &m.HeaderHash)...)
+	if err != nil {
+		return nil, err
+	}
+	return m, m.decodeGoal()
+}
+
 func (s *Store) GetSessionByDiscordThread(ctx context.Context, threadID string) (*Session, error) {
 	return s.scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE discord_thread_id = $1`, threadID))
 }
@@ -155,10 +188,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int, includeArchived ...
 		limit = 100
 	}
 	incArchived := len(includeArchived) > 0 && includeArchived[0]
-	return s.listSessions(ctx, `
-		SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		       NULL::jsonb, `+sessionFields+`
-		FROM sessions
+	return s.listSessions(ctx, `SELECT `+metaColumns+`, NULL::jsonb FROM sessions
 		WHERE NOT hidden AND ($2 OR archived_at IS NULL)
 		ORDER BY pinned_at IS NULL, updated_at DESC LIMIT $1
 	`, limit, incArchived)
@@ -228,8 +258,7 @@ func (s *Store) ShowSession(ctx context.Context, id uuid.UUID) error {
 
 // ChildSessions lists the subagent sessions a session started, oldest first, without their headers.
 func (s *Store) ChildSessions(ctx context.Context, id uuid.UUID) ([]Session, error) {
-	return s.listSessions(ctx, `SELECT id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id,
-		NULL::jsonb, `+sessionFields+` FROM sessions WHERE parent_id = $1 ORDER BY created_at`, id)
+	return s.listSessions(ctx, `SELECT `+metaColumns+`, NULL::jsonb FROM sessions WHERE parent_id = $1 ORDER BY created_at`, id)
 }
 
 func (s *Store) listSessions(ctx context.Context, sql string, args ...any) ([]Session, error) {
@@ -289,26 +318,38 @@ func (s *Store) PutBlob(ctx context.Context, sha256Hex, mimeType string, byteSiz
 }
 
 func (s *Store) scanSession(row pgx.Row) (*Session, error) {
-	var sess Session
-	var rawHeader, rawGoal []byte
-	err := row.Scan(
-		&sess.ID, &sess.Title, &sess.ModelAlias, &sess.WorkspacePath,
-		&sess.DiscordMsgID, &sess.DiscordThreadID, &rawHeader,
-		&sess.LastSeq, &sess.Status, &sess.ArchivedAt, &sess.CreatedAt, &sess.UpdatedAt,
-		&sess.Effort, &sess.Approval, &sess.Hidden, &sess.ParentID, &sess.ParentCallID, &sess.BranchSeq, &sess.MemorySeq, &sess.SeenAt, &sess.PinnedAt, &rawGoal,
-	)
-	if err != nil {
+	sess := &Session{}
+	var rawHeader []byte
+	if err := row.Scan(append(sess.targets(), &rawHeader)...); err != nil {
+		return nil, err
+	}
+	if err := sess.decodeGoal(); err != nil {
 		return nil, err
 	}
 	if rawHeader != nil {
+		sess.HasHeader = true
 		if err := json.Unmarshal(rawHeader, &sess.RequestHeader); err != nil {
 			return nil, err
 		}
-	}
-	if rawGoal != nil {
-		if err := json.Unmarshal(rawGoal, &sess.Goal); err != nil {
-			return nil, err
+		if sess.RequestHeader != nil {
+			sess.HeaderHash = sess.RequestHeader.HeaderHash
 		}
 	}
-	return &sess, nil
+	return sess, nil
+}
+
+// targets lists where the columns of metaColumns are scanned into.
+func (m *SessionMeta) targets() []any {
+	return []any{
+		&m.ID, &m.Title, &m.ModelAlias, &m.WorkspacePath, &m.DiscordMsgID, &m.DiscordThreadID,
+		&m.LastSeq, &m.Status, &m.ArchivedAt, &m.CreatedAt, &m.UpdatedAt,
+		&m.Effort, &m.Approval, &m.Hidden, &m.ParentID, &m.ParentCallID, &m.BranchSeq, &m.MemorySeq, &m.SeenAt, &m.PinnedAt, &m.rawGoal,
+	}
+}
+
+func (m *SessionMeta) decodeGoal() error {
+	if m.rawGoal == nil {
+		return nil
+	}
+	return json.Unmarshal(m.rawGoal, &m.Goal)
 }

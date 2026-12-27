@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -168,25 +167,8 @@ func newEndpointID(e Endpoint, taken map[string]Endpoint) string {
 }
 
 func (c *Config) storeEndpointsLocked(next map[string]Endpoint) error {
-	if c.path == "" {
-		return errors.New("no config file is loaded")
-	}
-	raw, err := json.MarshalIndent(next, "", "  ")
-	if err != nil {
+	if err := c.writePrivate("endpoints.json", next); err != nil {
 		return err
-	}
-	dir := filepath.Dir(c.path)
-	tmp, err := os.CreateTemp(dir, ".endpoints-*.json") // readable by the owner only
-	if err != nil {
-		return fmt.Errorf("save endpoints.json: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	_, werr := tmp.Write(append(raw, '\n'))
-	if err := errors.Join(werr, tmp.Close()); err != nil {
-		return fmt.Errorf("save endpoints.json: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, "endpoints.json")); err != nil {
-		return fmt.Errorf("save endpoints.json: %w", err)
 	}
 	for id := range c.contextLimits {
 		if id != "" && next[id] != c.endpoints[id] {

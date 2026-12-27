@@ -7,13 +7,21 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
+	"chaski/internal/compaction"
 	"chaski/internal/config"
 	"chaski/internal/llm"
 	"chaski/internal/store"
 )
 
+type loadedCompactor interface {
+	MaybeCompactLoaded(ctx context.Context, sess *store.Session, events []store.Event, surface *store.Surface, about func() compaction.Context) (bool, error)
+}
+
 func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnResult {
+	preflightStart := time.Now()
 	sess, err := a.mgr.store.GetSession(context.Background(), a.sessionID)
 	if err != nil {
 		log.Printf("session %s: load: %v", a.sessionID, err)
@@ -28,10 +36,13 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 		log.Printf("session %s: load history: %v", a.sessionID, err)
 		return failed(err)
 	}
-	events = store.ActiveEvents(events)
-	surface := store.BuildSurface(events)
+	active := store.ActiveEvents(events)
+	surface := store.BuildSurface(active)
 	if surface.HasUnmatchedCompact {
-		a.record(store.EventInput{Kind: store.KindCompactionEnd, Source: "system", Payload: map[string]any{"recovered": true}})
+		if ev, ok := a.recordEvent(store.EventInput{Kind: store.KindCompactionEnd, Source: "system", Payload: map[string]any{"recovered": true}}); ok {
+			events = append(events, *ev)
+			active = append(active, *ev)
+		}
 	}
 
 	a.turnGoal = ""
@@ -40,36 +51,46 @@ func (a *SessionActor) executeTurn(ctx context.Context, msg QueuedMessage) TurnR
 	}
 	a.repeats.begin(a.taskOf(msg))
 	if msg.resume {
-		if !resumable(events) {
+		if !resumable(active) {
 			return TurnResult{Status: TurnStopped}
 		}
-		if !a.record(store.EventInput{
+		ev, ok := a.recordEvent(store.EventInput{
 			Kind: store.KindRunResumed, Source: msg.Source,
-			Payload: map[string]any{"wire_content": resumeNote(events, surface)},
-		}) {
+			Payload: map[string]any{"wire_content": resumeNote(active, surface)},
+		})
+		if !ok {
 			return TurnResult{Status: TurnFailed, Problem: "The session could not be continued."}
 		}
-		return a.runSteps(ctx, sess)
+		events = append(events, *ev)
+		return a.runSteps(ctx, sess, events, preflightStart, nil)
 	}
-	if !a.record(store.EventInput{
+	ev, ok := a.recordEvent(store.EventInput{
 		Kind:       store.KindUserMessage,
 		Source:     msg.Source,
-		Payload:    a.userPayload(sess, msg, events, surface),
+		Payload:    a.userPayload(sess, msg, active, surface),
 		SearchText: msg.Text,
-	}) {
+	})
+	if !ok {
 		return TurnResult{Status: TurnFailed, Problem: "The message could not be saved."}
 	}
+	events = append(events, *ev)
 	if msg.jobID != "" {
 		a.mgr.tools.Jobs.MarkReported(msg.jobID)
 	}
 
 	titleMode := a.mgr.cfg.AutoTitleMode()
+	var firstToken chan struct{}
+	var markFirstToken func()
 	if titleMode == "start" {
-		a.generateTitle(sess, msg.Text, "")
+		firstToken = make(chan struct{})
+		var once sync.Once
+		markFirstToken = func() { once.Do(func() { close(firstToken) }) }
+		defer markFirstToken()
+		a.generateTitle(sess, msg.Text, "", firstToken)
 	}
-	result := a.runSteps(ctx, sess)
+	result := a.runSteps(ctx, sess, events, preflightStart, markFirstToken)
 	if titleMode == "completion" {
-		a.generateTitle(sess, msg.Text, result.Answer)
+		a.generateTitle(sess, msg.Text, result.Answer, nil)
 	}
 	return result
 }
@@ -92,7 +113,7 @@ func failed(err error) TurnResult {
 }
 
 // runSteps alternates model calls and tool calls until the model answers.
-func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnResult {
+func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloaded []store.Event, preflightStart time.Time, onFirstToken func()) TurnResult {
 	answer := ""
 	fail := func(code, message string, err error) TurnResult {
 		a.appendProblem(code, message, err)
@@ -133,16 +154,37 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 		if ctx.Err() != nil {
 			return stopped("")
 		}
-		if a.mgr.compactor != nil {
-			if _, err := a.mgr.compactor.MaybeCompact(ctx, sess, about); err != nil && ctx.Err() == nil {
-				a.appendNotice("Compaction warning: %v", err)
+		events := preloaded
+		preloaded = nil
+		if events == nil {
+			preflightStart = time.Now()
+			var err error
+			events, err = a.mgr.store.LiveEvents(context.Background(), a.sessionID)
+			if err != nil {
+				return fail("failed", "The conversation could not be loaded.", err)
 			}
 		}
-		surface, err := a.mgr.store.DeriveSurface(context.Background(), a.sessionID)
-		if err != nil {
-			return fail("failed", "The conversation could not be loaded.", err)
+		surface := store.BuildSurface(events)
+		if a.mgr.compactor != nil {
+			var compacted bool
+			var err error
+			if lc, ok := a.mgr.compactor.(loadedCompactor); ok {
+				compacted, err = lc.MaybeCompactLoaded(ctx, sess, events, surface, about)
+			} else {
+				compacted, err = a.mgr.compactor.MaybeCompact(ctx, sess, about)
+			}
+			if err != nil && ctx.Err() == nil {
+				a.appendNotice("Compaction warning: %v", err)
+			}
+			if compacted {
+				surface, err = a.mgr.store.DeriveSurface(context.Background(), a.sessionID)
+				if err != nil {
+					return fail("failed", "The conversation could not be loaded.", err)
+				}
+			}
 		}
 
+		preflightMs := time.Since(preflightStart).Milliseconds()
 		var partial strings.Builder
 		resp, err := a.mgr.llm.StreamChat(ctx, llm.ChatRequest{
 			Endpoint:     model.Endpoint,
@@ -158,6 +200,9 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 				code, message := llm.Explain(d.Retry)
 				a.mgr.Broadcast(StreamEvent{Type: "stream_retry", SessionID: a.sessionID.String(), Status: code, Data: message})
 				return
+			}
+			if onFirstToken != nil {
+				onFirstToken()
 			}
 			if d.ToolName != "" {
 				a.mgr.Broadcast(StreamEvent{Type: "tool_delta", SessionID: a.sessionID.String(), ToolName: d.ToolName, Data: d.ToolBytes})
@@ -198,6 +243,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session) TurnRe
 			return fail(code, message, err)
 		}
 		overflowRetried = false
+		resp.Telemetry.PreflightMs = preflightMs
 
 		repairArguments(resp.ToolCalls)
 		a.mgr.Broadcast(StreamEvent{Type: "assistant_end", SessionID: a.sessionID.String()})

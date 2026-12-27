@@ -70,15 +70,18 @@ type conversation struct {
 }
 
 func (s *Service) load(ctx context.Context, sess *store.Session) (*conversation, error) {
-	_, model, err := s.cfg.SessionModel(sess.ModelAlias)
-	if err != nil {
-		return nil, err
-	}
 	events, err := s.store.LiveEvents(ctx, sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	surface := store.BuildSurface(events)
+	return s.loadFromEvents(sess, events, store.BuildSurface(events))
+}
+
+func (s *Service) loadFromEvents(sess *store.Session, events []store.Event, surface *store.Surface) (*conversation, error) {
+	_, model, err := s.cfg.SessionModel(sess.ModelAlias)
+	if err != nil {
+		return nil, err
+	}
 	c := &conversation{sess: sess, model: model, events: store.ActiveEvents(events), entries: surface.Entries, header: HeaderTokens(sess.RequestHeader)}
 	stats := Measure(events, surface, c.header)
 	c.total = stats.TotalTokens
@@ -92,20 +95,36 @@ func (s *Service) load(ctx context.Context, sess *store.Session) (*conversation,
 // MaybeCompact compacts a conversation that has reached the threshold. about gives the context for a checkpoint.
 func (s *Service) MaybeCompact(ctx context.Context, sess *store.Session, about func() Context) (bool, error) {
 	c, err := s.load(ctx, sess)
-	if err != nil || c.total < c.limit {
+	if err != nil {
 		return false, err
 	}
-	paused := s.isPaused(sess.ID, pauseKey(c.model))
+	return s.maybeCompact(ctx, c, about)
+}
+
+// MaybeCompactLoaded is MaybeCompact using events and surface the caller already loaded.
+func (s *Service) MaybeCompactLoaded(ctx context.Context, sess *store.Session, events []store.Event, surface *store.Surface, about func() Context) (bool, error) {
+	c, err := s.loadFromEvents(sess, events, surface)
+	if err != nil {
+		return false, err
+	}
+	return s.maybeCompact(ctx, c, about)
+}
+
+func (s *Service) maybeCompact(ctx context.Context, c *conversation, about func() Context) (bool, error) {
+	if c.total < c.limit {
+		return false, nil
+	}
+	paused := s.isPaused(c.sess.ID, pauseKey(c.model))
 	plan, saved := planPrunes(c.old(), s.cfg.Settings().PruneMinBytes, c.readable())
 	if len(plan) > 0 && (paused || float64(c.total-saved/4) <= float64(c.limit)*pruneTarget) {
-		return true, applyPrunes(ctx, s.store, sess.ID, plan)
+		return true, applyPrunes(ctx, s.store, c.sess.ID, plan)
 	}
 	if paused {
 		return false, nil
 	}
 	done, err := s.fold(ctx, c, false, about)
 	if err != nil && ctx.Err() == nil {
-		s.pause(sess.ID, pauseKey(c.model), errors.Is(err, llm.ErrContextOverflow))
+		s.pause(c.sess.ID, pauseKey(c.model), errors.Is(err, llm.ErrContextOverflow))
 	}
 	return done, err
 }

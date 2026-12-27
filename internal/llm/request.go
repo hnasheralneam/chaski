@@ -1,13 +1,27 @@
 package llm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
 
-	"chaski/internal/config"
 	"chaski/internal/store"
 )
+
+type wireStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+type wireRequest struct {
+	Messages        []store.WireMessage `json:"messages"`
+	Model           string              `json:"model"`
+	MaxTokens       int                 `json:"max_tokens,omitempty"`
+	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
+	Stream          bool                `json:"stream"`
+	StreamOptions   *wireStreamOptions  `json:"stream_options,omitempty"`
+	Tools           json.RawMessage     `json:"tools,omitempty"`
+}
 
 // BuildRequest returns the exact request body for req; identical inputs give identical bytes.
 func BuildRequest(req ChatRequest, images ImageLoader) ([]byte, error) {
@@ -39,21 +53,21 @@ func BuildRequest(req ChatRequest, images ImageLoader) ([]byte, error) {
 		msgs = append(msgs, m)
 	}
 
-	payload := map[string]any{
-		"model":          req.Model,
-		"messages":       msgs,
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
+	payload := wireRequest{
+		Messages:        msgs,
+		Model:           req.Model,
+		ReasoningEffort: req.Effort,
+		Stream:          true,
+		StreamOptions:   &wireStreamOptions{IncludeUsage: true},
 	}
-	if req.Effort != "" {
-		payload["reasoning_effort"] = req.Effort
+	if tools := bytes.TrimSpace(req.ToolsJSON); len(tools) > 0 && !bytes.Equal(tools, []byte("[]")) && !bytes.Equal(tools, []byte("null")) {
+		payload.Tools = tools
 	}
-	if len(req.ToolsJSON) > 0 && string(req.ToolsJSON) != "[]" && string(req.ToolsJSON) != "null" {
-		var toolsAny any
-		if err := json.Unmarshal(req.ToolsJSON, &toolsAny); err != nil {
-			return nil, err
-		}
-		payload["tools"] = toolsAny
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
 	}
-	return config.CanonicalJSON(payload)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

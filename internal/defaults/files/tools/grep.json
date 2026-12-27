@@ -1,14 +1,22 @@
 {
   "name": "grep",
-  "description": "Search file contents using ripgrep regex matching.",
+  "description": "Search file contents with ripgrep regex.",
   "parameters": {
     "type": "object",
     "properties": {
-      "pattern": { "type": "string", "description": "Regular expression pattern" },
-      "path": { "type": "string", "description": "Optional directory or file path" },
-      "glob": { "type": "string", "description": "Optional file glob filter" }
+      "pattern": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "glob": {
+        "type": "string"
+      }
     },
-    "required": ["pattern"]
+    "required": [
+      "pattern"
+    ]
   },
   "handler": "builtin"
 }

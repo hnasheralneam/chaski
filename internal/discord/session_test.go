@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,6 +155,37 @@ func called(text, command string) string {
 	raw, _ := json.Marshal(text)
 	args, _ := json.Marshal(fmt.Sprintf(`{"command":%q}`, command))
 	return fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%s,\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"execute\",\"arguments\":%s}}]},\"finish_reason\":\"tool_calls\"}]}\n\n", raw, args)
+}
+
+func TestASessionWithoutAThreadIsAskedAboutOnceAStep(t *testing.T) {
+	h := newBridgeTest(t, &config.Config{}, func(string) string { return said("unused") })
+	// A hidden session, such as a subagent's, never gets a thread.
+	sess, err := h.st.CreateSession(context.Background(), store.NewSession{Title: "a subagent", WorkspacePath: "/tmp", Hidden: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lookups atomic.Int32
+	h.b.lookup = func(ctx context.Context, id uuid.UUID) (*store.SessionMeta, error) {
+		lookups.Add(1)
+		return h.st.GetSessionMeta(ctx, id)
+	}
+	stream := func(delta string) {
+		h.mgr.Broadcast(agent.StreamEvent{Type: "assistant_delta", SessionID: sess.ID.String(), Delta: delta})
+	}
+	for range 3 {
+		stream("delta-one")
+	}
+	h.mgr.Broadcast(agent.StreamEvent{Type: "assistant_end", SessionID: sess.ID.String()})
+	stream("delta-two") // the next step asks again
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && lookups.Load() < 2; time.Sleep(15 * time.Millisecond) {
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := lookups.Load(); n != 2 {
+		t.Fatalf("the session was looked up %d times; it is once for each of the two steps", n)
+	}
+	if h.fake.count("POST", "delta-") != 0 {
+		t.Fatalf("a session without a thread was streamed to Discord:\n%s", strings.Join(h.fake.log, "\n"))
+	}
 }
 
 func TestMessageBecomesASessionWithOneThread(t *testing.T) {

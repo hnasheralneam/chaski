@@ -3,9 +3,22 @@ import { api } from '../api';
 import type { Notice } from '../types';
 
 /** What the user was notified about. Notices about the session being looked at are read at once. */
-export function useNotices(ready: boolean, version: number, viewing: string | null, onError: (e: unknown) => void) {
+export function useNotices(
+  ready: boolean,
+  version: number,
+  viewing: string | null,
+  onError: (e: unknown) => void,
+  initial?: Notice[] | null,
+) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const latest = useRef(0);
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (!initial || hydratedRef.current) return;
+    hydratedRef.current = true;
+    setNotices(initial);
+  }, [initial]);
 
   const refresh = useCallback(async () => {
     const run = ++latest.current;
@@ -18,7 +31,12 @@ export function useNotices(ready: boolean, version: number, viewing: string | nu
   }, [onError]);
 
   useEffect(() => {
-    if (ready) refresh();
+    if (!ready) return;
+    if (hydratedRef.current && version === 0) {
+      hydratedRef.current = false;
+      return;
+    }
+    refresh();
   }, [ready, version, refresh]);
 
   const markRead = useCallback((list: Notice[]) => {

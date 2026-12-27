@@ -1,11 +1,12 @@
 import { activeEvents } from './lib/turns';
+import { findDesktopPlugin } from './lib/desktop';
 import { GroupDraft } from './components/GroupDraft';
 import { TeamWelcome } from './components/TeamWelcome';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
-import { api, type UpdateStatus, UnauthorizedError } from './api';
+import { api, type BootstrapResponse, type UpdateStatus, UnauthorizedError } from './api';
 import { modelChoices } from './lib/models';
-import type { SettingsResponse } from './lib/settings';
+import type { SettingsResponse, SettingsSectionTitle } from './lib/settings';
 import { clearDraft } from './lib/drafts';
 import { useColors } from './theme/appearance';
 import { m3Tokens, useScheme } from './theme/m3';
@@ -13,6 +14,7 @@ import type { PluginSummary, Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
 import { useAttention } from './hooks/useAttention';
 import { useNotices } from './hooks/useNotices';
+import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar, DESTINATIONS } from './components/NavRail';
@@ -44,6 +46,23 @@ function ViewFallback() {
 
 export function App() {
   const isMobile = useMediaQuery('(max-width:900px)');
+  const install = useInstallPrompt();
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      // Only override 100dvh when the visual viewport is meaningfully shorter (e.g. mobile OSK open).
+      setViewportHeight(vv.height < window.innerHeight - 80 ? vv.height : null);
+    };
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+    sync();
+    return () => {
+      vv.removeEventListener('resize', sync);
+      vv.removeEventListener('scroll', sync);
+    };
+  }, []);
   const { view, sessionId, pluginId, navigate } = useRoute();
   const canvas = useColors()[useScheme()].canvas;
   const [auth, setAuth] = useState<'checking' | 'locked' | 'ready'>('checking');
@@ -53,21 +72,37 @@ export function App() {
   const [showArchived, setShowArchived] = useState(false);
   const [config, setConfig] = useState<SettingsResponse | null>(null);
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
+  const [boot, setBoot] = useState<BootstrapResponse | null>(null);
+  const bootConfigRef = useRef(false);
+  const bootPluginsRef = useRef(false);
+  const bootPeersRef = useRef(false);
+  const bootUpdatesRef = useRef<UpdateStatus | undefined>(undefined);
   const [focus, setFocus] = useState<{ id: string; seq: number; inspect?: boolean } | null>(null);
   const [inspect, setInspect] = useState<SessionEvent | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [renaming, setRenaming] = useState<{ session: Session; title: string } | null>(null);
   const [toast, setToast] = useState('');
+  const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSectionTitle; key: number } | undefined>();
+  const settingsFocusKey = useRef(0);
+  const openSetting = useCallback((section: SettingsSectionTitle) => {
+    settingsFocusKey.current += 1;
+    setSettingsFocus({ section, key: settingsFocusKey.current });
+    navigate('settings');
+  }, [navigate]);
 
   const onError = useCallback((e: unknown) => {
     if (e instanceof UnauthorizedError) setAuth('locked');
     else setToast(e instanceof Error ? e.message : 'Something went wrong');
   }, []);
 
-  const live = useSessions(auth === 'ready', sessionId, showArchived, onError);
+  const initialSessions = useMemo(
+    () => (boot?.sessions ? { sessions: boot.sessions, approvals: boot.approvals ?? [] } : null),
+    [boot],
+  );
+  const live = useSessions(auth === 'ready', sessionId, showArchived, onError, initialSessions, focus?.id === sessionId ? focus.seq : undefined);
   const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
 
-  const { notices, unread, refresh: refreshNotices, markRead } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError);
+  const { notices, unread, refresh: refreshNotices, markRead } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError, boot?.notices ?? null);
 
   const activeSession = view === 'chat' && sessionId
     ? (detail?.session.id === sessionId ? detail.session : sessions.find((s) => s.id === sessionId))
@@ -88,11 +123,32 @@ export function App() {
   useEffect(() => {
     let timer: number | undefined;
     let closed = false;
-    const check = () => api.authStatus().then(
-      (s) => {
+    const check = () => api.bootstrap().then(
+      (b) => {
         if (closed) return;
-        setAuthRequired(s.required);
-        setAuth(s.required && !s.authorized ? 'locked' : 'ready');
+        setAuthRequired(b.auth.required);
+        if (b.auth.required && !b.auth.authorized) {
+          setAuth('locked');
+          return;
+        }
+        if (b.settings) {
+          bootConfigRef.current = true;
+          setConfig(b.settings);
+        }
+        if (b.plugins) {
+          bootPluginsRef.current = true;
+          setPlugins(b.plugins);
+        }
+        if (b.groups_unread !== undefined) {
+          bootPeersRef.current = true;
+          setGroupsUnread(b.groups_unread);
+        }
+        if (b.updates) {
+          bootUpdatesRef.current = b.updates;
+          setUpdates(b.updates);
+        }
+        setBoot(b);
+        setAuth('ready');
       },
       () => {
         if (closed) return;
@@ -108,11 +164,21 @@ export function App() {
   const loadPlugins = useCallback(() => api.plugins().then((r) => setPlugins(r.plugins)).catch(onError), [onError]);
 
   useEffect(() => {
-    if (auth === 'ready') loadConfig();
+    if (auth !== 'ready') return;
+    if (bootConfigRef.current && live.settingsVersion === 0) {
+      bootConfigRef.current = false;
+      return;
+    }
+    loadConfig();
   }, [auth, loadConfig, live.settingsVersion]);
 
   useEffect(() => {
-    if (auth === 'ready') loadPlugins();
+    if (auth !== 'ready') return;
+    if (bootPluginsRef.current && live.pluginsVersion === 0) {
+      bootPluginsRef.current = false;
+      return;
+    }
+    loadPlugins();
   }, [auth, loadPlugins, live.pluginsVersion]);
 
   useEffect(() => {
@@ -214,6 +280,10 @@ export function App() {
   const [groupsUnread, setGroupsUnread] = useState(0);
   useEffect(() => {
     if (auth !== 'ready') return;
+    if (bootPeersRef.current && live.peersVersion === 0) {
+      bootPeersRef.current = false;
+      return;
+    }
     api.peerServers().then((r) => setGroupsUnread(r.total_unread ?? 0)).catch(() => {});
   }, [auth, live.peersVersion]);
 
@@ -242,7 +312,13 @@ export function App() {
         }
       }
     }
-    refresh();
+    const initial = bootUpdatesRef.current;
+    if (initial) {
+      bootUpdatesRef.current = undefined;
+      timer = window.setTimeout(refresh, initial.state === 'checking' && !initial.failed ? 5000 : 300000);
+    } else {
+      refresh();
+    }
     return () => { closed = true; clearTimeout(timer); };
   }, [canSeeUpdates, view, live.settingsVersion]);
   const availableBuild = canSeeUpdates ? updates?.available : undefined;
@@ -279,6 +355,8 @@ export function App() {
     actions,
     onNew: startNew,
     onNavigate: (v, id) => navigate(v, id),
+    onOpenSetting: openSetting,
+    showUpdates: Boolean(canSeeUpdates),
     onStop: (id) => attempt(() => api.stopSession(id)),
     onLogout: canLogout ? logout : undefined,
     enterpriseUrl: relayUrl,
@@ -295,7 +373,7 @@ export function App() {
 
   return (
     <>
-      <Stack direction="row" sx={{ height: '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas }}>
+      <Stack direction="row" sx={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas, ...(isMobile && { pt: 'env(safe-area-inset-top, 0px)' }) }}>
         {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
@@ -306,6 +384,15 @@ export function App() {
         )}
 
         <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
+          {isMobile && !install.isInstalled && !install.dismissed && (install.canInstall || install.isIos) && (
+            <Stack role="region" aria-label="Install app" direction="row" alignItems="center" spacing={1} sx={{ px: 2, py: 0.75, bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, flexShrink: 0 }}>
+              <Typography variant="caption" sx={{ flex: 1, minWidth: 0 }}>
+                {install.canInstall ? 'Install Chaski for a full-screen app experience.' : 'Install Chaski: tap Share, then Add to Home Screen.'}
+              </Typography>
+              {install.canInstall && <Button size="small" color="inherit" onClick={() => void install.promptInstall()}>Install</Button>}
+              <Button size="small" color="inherit" onClick={install.dismiss}>Dismiss</Button>
+            </Stack>
+          )}
           {availableBuild && availableBuild !== dismissed && view !== 'settings' && (
             <Stack direction="row" alignItems="center" justifyContent="center" sx={{ bgcolor: m3Tokens.primaryContainer }}>
               <Button onClick={() => navigate('settings')}>Chaski {updates?.channel === 'git' ? availableBuild.slice(0, 12) : availableBuild} available · View updates</Button>
@@ -346,6 +433,11 @@ export function App() {
               onOpenDrawer={() => setDrawerOpen(true)}
               attempt={attempt}
               onError={onError}
+              desktopPlugin={findDesktopPlugin(plugins)}
+              onOpenPlugin={(id) => navigate('plugin', id)}
+              onStartPluginChat={startPluginChat}
+              onToast={setToast}
+              onPalette={openPalette}
             />
           )}
           {view !== 'chat' && auth === 'ready' && (
@@ -355,7 +447,7 @@ export function App() {
               {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
               {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
               {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-              {view === 'settings' && <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
+              {view === 'settings' && <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
               {view === 'plugin' && pluginId && (
                 <PluginView
                   key={pluginId}
@@ -383,7 +475,7 @@ export function App() {
           <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
         </Suspense>
       )}
-      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
+      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onDismiss={(n) => markRead([n])} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
       <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>

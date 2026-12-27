@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Button, Stack, Typography, useMediaQuery } from '@mui/material';
 import { api, type NewSession } from '../api';
 import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
+import { desktopUsage } from '../lib/desktop';
 import { NEW_SESSION, restoreDraft } from '../lib/drafts';
 import type { Unsent } from '../lib/recovery';
 import { parseCommand } from '../lib/commands';
 import { activeEvents, currentTodos } from '../lib/turns';
 import { m3Tokens, segmented } from '../theme/m3';
-import type { Attachment, Session, SessionEvent } from '../types';
+import type { Attachment, PluginSummary, Session, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
-import { AsideCard, type AsideQuestion } from './AsideCard';
+import type { AsideQuestion } from './AsideCard';
+import { CredentialCard } from './CredentialCard';
+import { DesktopPanel, DesktopPill } from './DesktopPanel';
 import { QuestionCard } from './QuestionCard';
-import { ChatView } from './ChatView';
 import { Composer, type SendMode } from './Composer';
 import { AgentsPanel, GoalPanel, JobsPanel, TodoPanel } from './Dock';
-import { FilesPanel } from './FilesPanel';
 import { LoadError } from './LoadError';
 import { QueueTray } from './QueueTray';
 import { SessionHeader } from './SessionHeader';
@@ -23,7 +24,6 @@ import type { SessionActions } from './SessionMenu';
 import { SessionOptions, type Options } from './SessionOptions';
 import { Emblem, Loader } from './Shapes';
 import { StartOverview } from './StartOverview';
-import { UserMessage } from './UserMessage';
 import { useAppearance } from '../theme/appearance';
 import { Backdrop } from './Backdrop';
 import type { ChatActions } from './TurnView';
@@ -53,22 +53,70 @@ interface Props {
   /** Runs an API call, reports failures, and returns whether it succeeded. */
   attempt: (fn: () => Promise<unknown>) => Promise<boolean>;
   onError: (e: unknown) => void;
+  /** The enabled desktop plugin, when available to show in the side panel or bottom sheet. */
+  desktopPlugin?: PluginSummary;
+  onOpenPlugin: (id: string) => void;
+  onStartPluginChat: (prompt: string, title?: string) => void;
+  onToast: (msg: string) => void;
+  onPalette: () => void;
 }
+
+const loadChatView = () => import('./ChatView');
+const ChatView = lazy(() => loadChatView().then((m) => ({ default: m.ChatView })));
+const AsideCard = lazy(() => import('./AsideCard').then((m) => ({ default: m.AsideCard })));
+const FilesPanel = lazy(() => import('./FilesPanel').then((m) => ({ default: m.FilesPanel })));
+const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m.UserMessage })));
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError }: Props) {
+export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
   const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
+  const wideDesktop = useMediaQuery('(min-width:1200px)');
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
   const [filesOpen, setFilesOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(false);
+  const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const [aside, setAside] = useState<AsideQuestion | null>(null);
   const closeAside = useCallback(() => setAside(null), []);
   const all = detail?.events;
   const events = useMemo(() => (all ? activeEvents(all) : NO_EVENTS), [all]);
+  const desktop = useMemo(() => desktopUsage(events), [events]);
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
   const id = session?.id;
+
+  const canShowDesktop = Boolean(desktopPlugin && desktop.used && id);
+
+  useEffect(() => {
+    setDesktopOpen(false);
+    lastSeenDesktopRef.current = { sessionId, seq: 0 };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!desktopPlugin || !detail || detail.session.id !== sessionId) return;
+    if (desktop.lastSeq === 0) return;
+    const seen = lastSeenDesktopRef.current;
+    if (seen.sessionId !== sessionId) {
+      lastSeenDesktopRef.current = { sessionId, seq: desktop.lastSeq };
+      if (!isMobile && desktop.active) setDesktopOpen(true);
+      return;
+    }
+    if (desktop.lastSeq > seen.seq) {
+      lastSeenDesktopRef.current = { sessionId, seq: desktop.lastSeq };
+      if (!isMobile) setDesktopOpen(true);
+    }
+  }, [desktopPlugin, detail, sessionId, desktop.lastSeq, desktop.active, isMobile]);
+
+  // Warm the chat view chunk after first paint (or right away when opening a session).
+  useEffect(() => {
+    if (sessionId) {
+      void loadChatView();
+      return;
+    }
+    const id = window.setTimeout(() => { void loadChatView(); }, 1500);
+    return () => clearTimeout(id);
+  }, [sessionId]);
 
   // The prompt or tools may have changed on another page, or through a plugin or setting.
   const loadedRef = useRef(false);
@@ -176,7 +224,16 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
             <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
           {approvals[0] && (
-            approvals[0].questions?.length ? (
+            approvals[0].credential ? (
+              <CredentialCard
+                key={approvals[0].id}
+                approval={approvals[0]}
+                more={approvals.length - 1}
+                asker={asker}
+                onSave={(values) => attempt(() => api.saveCredential(approvals[0].id, values))}
+                onDecline={() => attempt(() => api.decide(approvals[0].id, 'deny'))}
+              />
+            ) : approvals[0].questions?.length ? (
               <QuestionCard
                 key={approvals[0].id}
                 approval={approvals[0]}
@@ -209,7 +266,12 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           )}
         </>
       )}
-      {aside && aside.sessionId === sessionId && <AsideCard key={aside.key} aside={aside} onClose={closeAside} />}
+      {isMobile && canShowDesktop && !desktopOpen && (
+        <DesktopPill active={desktop.active} open={desktopOpen} onClick={() => setDesktopOpen(true)} />
+      )}
+      {aside && aside.sessionId === sessionId && (
+        <Suspense fallback={null}><AsideCard key={aside.key} aside={aside} onClose={closeAside} /></Suspense>
+      )}
       {readOnly ? (
         <Stack direction="row" alignItems="center" justifyContent="center" spacing={2} sx={{ minHeight: 44 }}>
           <Typography variant="body2" color="text.secondary">This subagent reports to the main session.</Typography>
@@ -246,34 +308,69 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const opening = pending && (
     <>
       <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-        <Box sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2 }}><UserMessage event={pending.event} sending /></Box>
+        <Box sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2 }}>
+          <Suspense fallback={null}><UserMessage event={pending.event} sending /></Suspense>
+        </Box>
       </Box>
       {dock}
     </>
   );
 
+  const desktopPanel = canShowDesktop && desktopPlugin ? (
+    <DesktopPanel
+      open={desktopOpen}
+      isMobile={isMobile}
+      docked={wideDesktop}
+      plugin={desktopPlugin}
+      onClose={() => setDesktopOpen(false)}
+      onExpand={() => { setDesktopOpen(false); onOpenPlugin(desktopPlugin.id); }}
+      onStartChat={onStartPluginChat}
+      onToast={onToast}
+      onPalette={onPalette}
+      onError={onError}
+    />
+  ) : null;
+
   return (
-    <>
-      <SessionHeader detail={detail} title={sessionId ? sessions.find((s) => s.id === sessionId)?.title ?? '' : 'New session'} isMobile={isMobile} actions={actions} onOpenDrawer={onOpenDrawer} onOpenFiles={() => setFilesOpen(true)} onOpenParent={onOpen} />
-      {!detail && !loadError && opening ? opening : !sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : detail ? (
-        <>
-          {detail.header_outdated && (
-            <Box sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1, flexShrink: 0 }}>
-              <Stack role="status" direction="row" alignItems="center" spacing={2} sx={{ px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
-                <Typography variant="body2" sx={{ flex: 1 }}>This session still uses an older prompt or tool set.</Typography>
-                <Button size="small" color="inherit" onClick={() => actions.reloadTools(detail.session)}>Reload</Button>
-              </Stack>
-            </Box>
-          )}
-          <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} events={events} live={live.live} focusSeq={focusSeq} showThinking={showThinking} models={models} modelLabels={modelLabels} actions={chatActions} pending={pending && !pending.queued ? pending.event : undefined} />
-          {dock}
-          <FilesPanel open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} />
-        </>
-      ) : loadError ? (
-        <LoadError error={loadError} onRetry={refreshDetail} onNew={onNew} />
-      ) : (
-        <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>
-      )}
-    </>
+    <Stack direction="row" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
+      <Stack sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
+        <SessionHeader
+          detail={detail}
+          title={sessionId ? sessions.find((s) => s.id === sessionId)?.title ?? '' : 'New session'}
+          isMobile={isMobile}
+          actions={actions}
+          onOpenDrawer={onOpenDrawer}
+          onOpenFiles={() => setFilesOpen(true)}
+          onOpenParent={onOpen}
+          onToggleDesktop={canShowDesktop ? () => setDesktopOpen((v) => !v) : undefined}
+          desktopOpen={desktopOpen}
+          desktopActive={desktop.active}
+        />
+        {!detail && !loadError && opening ? opening : !sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : detail ? (
+          <>
+            {detail.header_outdated && (
+              <Box sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1, flexShrink: 0 }}>
+                <Stack role="status" direction="row" alignItems="center" spacing={2} sx={{ px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
+                  <Typography variant="body2" sx={{ flex: 1 }}>This session still uses an older prompt or tool set.</Typography>
+                  <Button size="small" color="inherit" onClick={() => actions.reloadTools(detail.session)}>Reload</Button>
+                </Stack>
+              </Box>
+            )}
+            <Suspense fallback={<Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>}>
+              <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} events={events} live={live.live} focusSeq={focusSeq} showThinking={showThinking} models={models} modelLabels={modelLabels} actions={chatActions} pending={pending && !pending.queued ? pending.event : undefined} loadingOlder={live.loadingOlder} onLoadOlder={live.loadOlder} />
+            </Suspense>
+            {dock}
+            {filesOpen && (
+              <Suspense fallback={null}><FilesPanel open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} /></Suspense>
+            )}
+          </>
+        ) : loadError ? (
+          <LoadError error={loadError} onRetry={refreshDetail} onNew={onNew} />
+        ) : (
+          <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>
+        )}
+      </Stack>
+      {desktopPanel}
+    </Stack>
   );
 }

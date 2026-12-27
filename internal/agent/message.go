@@ -75,8 +75,11 @@ type TurnResult struct {
 func (m *Manager) Run(ctx context.Context, sessionID uuid.UUID, text, source string) TurnResult {
 	msg := newMessage(text, source, nil)
 	msg.done = make(chan TurnResult, 1)
-	a := m.Actor(sessionID)
-	a.enqueue(msg)
+	a, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.enqueue(msg) })
+	if !ok {
+		msg.finish(TurnResult{Status: TurnStopped})
+		return <-msg.done
+	}
 	select {
 	case r := <-msg.done:
 		return r

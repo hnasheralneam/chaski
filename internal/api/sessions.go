@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"chaski/internal/agent"
@@ -66,6 +67,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.agent.WarmSession(sess)
 	writeJSON(w, http.StatusCreated, sess)
 }
 
@@ -74,40 +76,87 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sess, err := s.store.GetSession(r.Context(), id)
+	ctx := r.Context()
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	around, _ := strconv.ParseInt(r.URL.Query().Get("around"), 10, 64)
+
+	// A client that already holds part of the log receives only what is newer, and the fetch does only what that needs.
+	if after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64); after > 0 {
+		s.handleSessionDelta(w, r, id, after)
+		return
+	}
+
+	// Fast path: loading an older page of history as the user scrolls up.
+	if before > 0 {
+		events, err := s.store.ListEvents(ctx, id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if limit <= 0 {
+			limit = 150
+		}
+		page, hasMore := sliceEvents(events, limit, before, 0)
+		writeDetail(w, page, map[string]any{"has_more": hasMore})
+		return
+	}
+
+	sess, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
 	}
-	events, err := s.store.ListEvents(r.Context(), id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+	var (
+		wg          sync.WaitGroup
+		events      []store.Event
+		eventsErr   error
+		children    []store.Session
+		childrenErr error
+		outdated    bool
+	)
+	wg.Go(func() { events, eventsErr = s.store.ListEvents(ctx, id) })
+	wg.Go(func() { children, childrenErr = s.store.ChildSessions(ctx, id) })
+	wg.Go(func() { outdated = s.headerOutdated(&sess.SessionMeta) })
+	wg.Wait()
+	if eventsErr != nil {
+		writeErr(w, http.StatusInternalServerError, eventsErr)
 		return
 	}
-	children, err := s.store.ChildSessions(r.Context(), id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+	if childrenErr != nil {
+		writeErr(w, http.StatusInternalServerError, childrenErr)
 		return
 	}
 	stats := compaction.Measure(events, store.BuildSurface(events), compaction.HeaderTokens(sess.RequestHeader))
+	lastSeq := int64(0)
+	if len(events) > 0 {
+		lastSeq = events[len(events)-1].Seq
+	}
+	hash := ""
+	if sess.RequestHeader != nil {
+		hash = sess.RequestHeader.HeaderHash
+		s.stats.putHeader(hash, compaction.HeaderTokens(sess.RequestHeader))
+	}
+	s.stats.put(id, lastSeq, hash, stats)
 	alias, modelCfg, err := s.cfg.SessionModel(sess.ModelAlias)
 	if err == nil {
 		sess.ModelAlias = alias // the model the next message goes to
 	}
 
-	// Opening the session counts as having read it, unless the client already holds every event.
-	// A client that already holds part of the log receives only what is newer.
-	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	if after == 0 || len(events) > 0 && events[len(events)-1].Seq > after {
-		if err := s.store.MarkSessionSeen(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		now := time.Now().UTC().Truncate(time.Millisecond)
-		sess.SeenAt = &now
+	// Opening the session counts as having read it.
+	if err := s.markSeen(ctx, id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
 	}
-	events = events[sort.Search(len(events), func(i int) bool { return events[i].Seq > after }):]
-	outdated := s.headerOutdated(sess)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	sess.SeenAt = &now
+	hasMore := false
+	if limit > 0 {
+		events, hasMore = sliceEvents(events, limit, 0, around)
+	}
+	if len(events) == 0 {
+		s.agent.WarmSession(sess)
+	}
 	if sess.RequestHeader != nil && r.URL.Query().Get("header") == sess.RequestHeader.HeaderHash {
 		sess.RequestHeader = nil
 	}
@@ -121,19 +170,44 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"children":      children,
 		"jobs":          s.agent.Jobs(id),
 		"approvals":     s.agent.Approvals(id),
+		"has_more":      hasMore,
 
 		"header_outdated": outdated,
 	})
 }
 
+// sliceEvents returns a page of active (non-rewound) events aligned to a user/message turn boundary.
+func sliceEvents(events []store.Event, limit int, before, around int64) ([]store.Event, bool) {
+	active := store.ActiveEvents(events)
+	if before > 0 {
+		end := sort.Search(len(active), func(i int) bool { return active[i].Seq >= before })
+		active = active[:end]
+	}
+	if limit <= 0 || len(active) <= limit {
+		return active, false
+	}
+	start := len(active) - limit
+	if around > 0 {
+		idx := sort.Search(len(active), func(i int) bool { return active[i].Seq >= around })
+		if idx < start {
+			start = max(0, idx-20)
+		}
+	}
+	// Align to the start of the turn so no tool call or assistant message is split from its user message.
+	for start > 0 && active[start].Kind != store.KindUserMessage {
+		start--
+	}
+	return active[start:], start > 0
+}
+
 // headerOutdated reports whether reloading would change the session's prompt or tools.
 // Subagents have their own tool set and cannot be reloaded.
-func (s *Server) headerOutdated(sess *store.Session) bool {
-	if sess.ParentID != nil || sess.RequestHeader == nil {
+func (s *Server) headerOutdated(sess *store.SessionMeta) bool {
+	if sess.ParentID != nil || !sess.HasHeader {
 		return false
 	}
 	latest, err := s.cfg.Snapshot()
-	return err == nil && latest.HeaderHash != sess.RequestHeader.HeaderHash
+	return err == nil && latest.HeaderHash != sess.HeaderHash
 }
 
 // writeDetail sends a session event by event, because a long one would take several times its size in memory at once.
@@ -310,13 +384,16 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text is required"})
 		return
 	}
-	if _, err := s.store.GetSession(r.Context(), id); err != nil {
+	meta, err := s.store.GetSessionMeta(r.Context(), id)
+	if err != nil {
 		writeStoreErr(w, err)
 		return
 	}
-	if err := s.store.ShowSession(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+	if meta.Hidden {
+		if err := s.store.ShowSession(r.Context(), id); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	if body.ReplaceSeq > 0 {
 		if err := s.agent.Rewind(r.Context(), id, body.ReplaceSeq); err != nil {

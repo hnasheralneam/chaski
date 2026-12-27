@@ -59,9 +59,12 @@ type Manager struct {
 	approvals  map[uuid.UUID]*Approval
 	grants     map[string]bool // reasons a user allowed for the rest of a session
 
-	mu     sync.Mutex
-	actors map[uuid.UUID]*SessionActor
-	closed bool // set by Shutdown: new actors accept no work
+	mu        sync.Mutex
+	actors    map[uuid.UUID]*SessionActor
+	closed    bool          // set by Shutdown: new actors accept no work
+	done      chan struct{} // closed by Shutdown: the reaper loop ends
+	idleFor   time.Duration // how long an actor may stay without work before it ends
+	reapEvery time.Duration
 
 	subMu sync.RWMutex
 	subs  map[chan StreamEvent]struct{}
@@ -69,13 +72,15 @@ type Manager struct {
 
 func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *tools.Registry, w *wiki.Manager) *Manager {
 	m := &Manager{
-		cfg:    cfg,
-		store:  st,
-		llm:    client,
-		tools:  reg,
-		wiki:   w,
-		actors: make(map[uuid.UUID]*SessionActor),
-		subs:   make(map[chan StreamEvent]struct{}),
+		cfg:     cfg,
+		store:   st,
+		llm:     client,
+		tools:   reg,
+		wiki:    w,
+		actors:  make(map[uuid.UUID]*SessionActor),
+		subs:    make(map[chan StreamEvent]struct{}),
+		done:    make(chan struct{}),
+		idleFor: defaultActorIdle, reapEvery: defaultReapEvery,
 
 		approvals: make(map[uuid.UUID]*Approval),
 		grants:    make(map[string]bool),
@@ -84,8 +89,11 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 	reg.Register("coding_agent", tools.Typed(m.RunCodingAgent))
 	reg.Register(goalTool, tools.Typed(m.runGoalTool))
 	reg.Register(questionTool, tools.Typed(m.runQuestionTool))
+	reg.Register(credentialTool, tools.Typed(m.runCredentialTool))
+	reg.Register(toolHelpTool, tools.Typed(m.runToolHelp))
 	reg.Jobs.OnChange = m.jobChanged
 	cfg.OnSettings = func() { m.Broadcast(StreamEvent{Type: "settings_updated"}) }
+	go m.reapLoop()
 	return m
 }
 
@@ -106,14 +114,15 @@ func (m *Manager) jobChanged(sessionID uuid.UUID, ended *tools.Job) {
 	m.wake(sessionID, msg)
 }
 
-// wake continues a session with a message no person sent. Only a session that ran before can get one, so a missing
-// actor means the session was deleted.
+// wake continues a session with a message no person sent. A session whose actor was ended gets a new one; one that is
+// gone is left alone, so a report that arrives late does not bring it back.
 func (m *Manager) wake(sessionID uuid.UUID, msg QueuedMessage) {
-	m.mu.Lock()
-	a, ok := m.actors[sessionID]
-	m.mu.Unlock()
-	if ok {
-		a.enqueue(msg)
+	if _, err := m.store.GetSessionMeta(context.Background(), sessionID); err != nil {
+		msg.finish(TurnResult{Status: TurnStopped})
+		return
+	}
+	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.enqueue(msg) }); !ok {
+		msg.finish(TurnResult{Status: TurnStopped})
 	}
 }
 
@@ -202,6 +211,9 @@ func (m *Manager) Recover(ctx context.Context) error {
 // Shutdown interrupts every active turn and waits for each to record where it stopped.
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
+	if !m.closed {
+		close(m.done)
+	}
 	m.closed = true
 	actors := m.actors
 	m.actors = make(map[uuid.UUID]*SessionActor)
@@ -220,16 +232,25 @@ func (m *Manager) Shutdown() {
 
 func (m *Manager) Queue(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) QueuedMessage {
 	msg := newMessage(text, source, attachments)
-	m.Actor(sessionID).enqueue(msg)
+	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.enqueue(msg) }); !ok {
+		msg.finish(TurnResult{Status: TurnStopped})
+	}
 	return msg
 }
 
 func (m *Manager) Interrupt(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) {
-	m.Actor(sessionID).Interrupt(newMessage(text, source, attachments))
+	msg := newMessage(text, source, attachments)
+	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.Interrupt(msg) }); !ok {
+		msg.finish(TurnResult{Status: TurnStopped})
+	}
 }
 
-// Release sends a session's messages that Stop put on hold.
-func (m *Manager) Release(sessionID uuid.UUID) { m.Actor(sessionID).Release() }
+// Release sends a session's messages that Stop put on hold. A session without an actor holds none.
+func (m *Manager) Release(sessionID uuid.UUID) {
+	if a := m.lookup(sessionID); a != nil {
+		a.Release()
+	}
+}
 
 // Rewind stops the session and takes back a user message with everything after it.
 func (m *Manager) Rewind(ctx context.Context, sessionID uuid.UUID, seq int64) error {
@@ -261,10 +282,7 @@ func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {
 
 func (m *Manager) Stop(sessionID uuid.UUID) {
 	m.helpers.stop(sessionID)
-	m.mu.Lock()
-	a, ok := m.actors[sessionID]
-	m.mu.Unlock()
-	if ok {
+	if a := m.lookup(sessionID); a != nil {
 		a.Stop()
 	}
 }
@@ -288,11 +306,37 @@ func (m *Manager) Delete(sessionID uuid.UUID) {
 	}
 	m.tools.Jobs.KillSession(sessionID)
 	m.tools.CloseBrowser(sessionID)
+	m.tools.ForgetSession(sessionID)
 	m.revokeGrants(sessionID)
 }
 
 func (m *Manager) Compact(ctx context.Context, sessionID uuid.UUID) error {
 	return m.Actor(sessionID).Compact(ctx)
+}
+
+// WarmSession asynchronously primes the session's model endpoint KV cache with its frozen request header
+// so the user's first message does not pay full prefill latency. Only runs for local/private endpoints.
+func (m *Manager) WarmSession(sess *store.Session) {
+	if sess == nil || sess.RequestHeader == nil || m.llm == nil || m.IsBusy(sess.ID) {
+		return
+	}
+	_, model, err := m.cfg.SessionModel(sess.ModelAlias)
+	if err != nil {
+		return
+	}
+	req := llm.ChatRequest{
+		Endpoint:     model.Endpoint,
+		Model:        model.Model,
+		SystemPrompt: sess.RequestHeader.SystemPrompt,
+		ToolsJSON:    sess.RequestHeader.ToolsJSON,
+		Effort:       sess.Effort,
+	}
+	hash := sess.RequestHeader.HeaderHash
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		m.llm.WarmPrefix(ctx, req, hash)
+	}()
 }
 
 func (m *Manager) ReloadTools(ctx context.Context, sessionID uuid.UUID) (*config.RequestHeader, error) {

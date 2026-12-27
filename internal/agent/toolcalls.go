@@ -169,11 +169,18 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 
 // record appends an event outside the turn's context, so cancellation never loses history.
 func (a *SessionActor) record(in store.EventInput) bool {
-	if _, err := a.mgr.store.AppendEvent(context.Background(), a.sessionID, in); err != nil {
+	_, ok := a.recordEvent(in)
+	return ok
+}
+
+// recordEvent appends an event outside the turn's context and returns it so callers can reuse it without re-querying.
+func (a *SessionActor) recordEvent(in store.EventInput) (*store.Event, bool) {
+	ev, err := a.mgr.store.AppendEvent(context.Background(), a.sessionID, in)
+	if err != nil {
 		log.Printf("session %s: record %s: %v", a.sessionID, in.Kind, err)
-		return false
+		return nil, false
 	}
-	return true
+	return ev, true
 }
 
 // repairArguments replaces arguments that are not a JSON object. Several chat templates parse them on every

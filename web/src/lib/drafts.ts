@@ -12,6 +12,8 @@ export const NEW_SESSION = 'new';
 
 const EMPTY: MessageDraft = { text: '', files: [] };
 const PREFIX = 'chaski-draft:';
+/** How long after the last change a draft is written to storage. */
+const SAVE_MS = 300;
 
 /** Holds this page's drafts, also where the browser refuses storage. */
 const drafts = new Map<string, MessageDraft>();
@@ -31,13 +33,36 @@ export function readDraft(id: string): MessageDraft {
   return draft;
 }
 
-export function writeDraft(id: string, draft: MessageDraft) {
-  drafts.set(id, draft);
-  for (const l of listeners) l();
+// Storage writes are synchronous disk work, so they happen after the typing stops, and at once when the page goes
+// away. The map above stays the current draft meanwhile.
+const pending = new Set<string>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function save(id: string) {
+  const draft = drafts.get(id) ?? EMPTY;
   try {
     if (draft.text || draft.files.length) localStorage.setItem(PREFIX + id, JSON.stringify(draft));
     else localStorage.removeItem(PREFIX + id);
   } catch { /* the draft lasts until the page closes */ }
+}
+
+function flush() {
+  clearTimeout(timer);
+  timer = undefined;
+  for (const id of pending) save(id);
+  pending.clear();
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+}
+
+export function writeDraft(id: string, draft: MessageDraft) {
+  drafts.set(id, draft);
+  for (const l of listeners) l();
+  pending.add(id);
+  timer ??= setTimeout(flush, SAVE_MS);
 }
 
 export const clearDraft = (id: string) => writeDraft(id, EMPTY);

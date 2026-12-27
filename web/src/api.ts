@@ -1,7 +1,18 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+
+export interface BootstrapResponse {
+  auth: { required: boolean; authorized: boolean };
+  settings?: SettingsResponse;
+  sessions?: Session[];
+  approvals?: PendingApproval[];
+  plugins?: PluginSummary[];
+  notices?: Notice[];
+  groups_unread?: number;
+  updates?: UpdateStatus;
+}
 
 export interface UpdateStatus {
   installed: string;
@@ -95,6 +106,8 @@ export const api = {
     }
     throw new Error('Workspace is still starting');
   },
+  bootstrap: (includeArchived = false) =>
+    req<BootstrapResponse>(`/api/bootstrap${includeArchived ? '?include_archived=true' : ''}`),
   authStatus: () => req<{ required: boolean; authorized: boolean }>('/api/auth/status'),
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
   logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
@@ -102,9 +115,24 @@ export const api = {
   listSessions: (includeArchived = false) =>
     req<{ sessions: Session[]; approvals: PendingApproval[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
   createSession: (body: NewSession) => req<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(body) }),
-  /** With `after` and `header`, returns only newer events and omits a header the client already has. */
-  getSession: (id: string, after = 0, header = '') =>
-    req<SessionDetail>(`/api/sessions/${id}${after ? `?after=${after}&header=${header}` : ''}`),
+  /** With `after` and `header`, returns only newer events and omits a header the client already has; `check` and `children` also ask for the header-outdated and child-session checks. With `limit`, returns a tail page. */
+  getSession: (id: string, after = 0, header = '', limit = 0, around = 0, flags?: { check?: boolean; children?: boolean }) => {
+    const q = new URLSearchParams();
+    if (after) {
+      q.set('after', String(after));
+      if (header) q.set('header', header);
+      if (flags?.check) q.set('check', '1');
+      if (flags?.children) q.set('children', '1');
+    } else if (limit) {
+      q.set('limit', String(limit));
+      if (around) q.set('around', String(around));
+    }
+    const qs = q.toString();
+    return req<SessionDetail>(`/api/sessions/${id}${qs ? `?${qs}` : ''}`);
+  },
+  /** Loads the page of older active events strictly before `before`. */
+  getOlderEvents: (id: string, before: number, limit = 150) =>
+    req<{ events: SessionEvent[]; has_more: boolean }>(`/api/sessions/${id}?before=${before}&limit=${limit}`),
   getEventRequest: (id: string, seq: number) =>
     req<{ request: unknown; header_exact: boolean }>(`/api/sessions/${id}/events/${seq}/request`),
   patchSession: (id: string, body: { title?: string; model_alias?: string; archived?: boolean; pinned?: boolean; effort?: string; approval?: string }) =>
@@ -181,6 +209,10 @@ export const api = {
     req<Attachment>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
   decide: (id: string, decision: Decision, note = '', answers?: QuestionAnswer[]) =>
     req(`/api/approvals/${id}`, { method: 'POST', body: JSON.stringify({ decision, note, ...(answers ? { answers } : {}) }) }),
+  saveCredential: (id: string, values: Record<string, string>) =>
+    req(`/api/approvals/${id}/credential`, { method: 'POST', body: JSON.stringify({ values }) }),
+  credentials: () => req<{ credentials: SavedCredential[] }>('/api/credentials'),
+  removeCredential: (name: string) => req(`/api/credentials/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   killJob: (id: string, jobId: string) => req(`/api/sessions/${id}/jobs/${jobId}`, { method: 'DELETE' }),
   branch: (id: string, seq: number) => req<Session>(`/api/sessions/${id}/branch`, { method: 'POST', body: JSON.stringify({ seq }) }),
   changes: (id: string) => req<{ changes: FileChange[] }>(`/api/sessions/${id}/changes`),
@@ -274,6 +306,9 @@ export const fileURL = (sessionId: string, path: string) => `/api/sessions/${ses
 export const exportURL = (sessionId: string, format: 'md' | 'json') => `/api/sessions/${sessionId}/export?format=${format}`;
 
 
+const RECONNECT_MIN_MS = 500;
+const RECONNECT_MAX_MS = 30_000;
+
 export function connectWS(
   onEvent: (ev: StreamEvent) => void,
   onStatus: (connected: boolean, isReconnect: boolean) => void,
@@ -282,6 +317,7 @@ export function connectWS(
   let openedBefore = false;
   let ws: WebSocket | null = null;
   let timer: number | undefined;
+  let delay = RECONNECT_MIN_MS;
 
   const open = () => {
     if (closed) return;
@@ -289,6 +325,7 @@ export function connectWS(
     ws = new WebSocket(`${proto}//${location.host}/api/ws`);
     ws.onopen = () => {
       if (closed) return;
+      delay = RECONNECT_MIN_MS;
       onStatus(true, openedBefore);
       openedBefore = true;
     };
@@ -303,12 +340,15 @@ export function connectWS(
     ws.onclose = () => {
       if (closed) return;
       onStatus(false, openedBefore);
-      timer = window.setTimeout(open, 1500);
+      // Back off, and spread retries out so several tabs do not come back at once.
+      timer = window.setTimeout(open, delay * (0.5 + Math.random() / 2));
+      delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     };
   };
   // After a change of network the old connection can look alive for minutes.
   const reopen = () => {
     clearTimeout(timer);
+    delay = RECONNECT_MIN_MS;
     if (ws) {
       ws.onopen = ws.onmessage = ws.onclose = null;
       ws.close();

@@ -1,14 +1,23 @@
 {
   "name": "read",
-  "description": "Read a text file with line numbers, or look at a PNG, JPEG, GIF, or WebP image.",
+  "description": "Read a text file or view an image.",
   "parameters": {
     "type": "object",
     "properties": {
-      "path": { "type": "string", "description": "File path: absolute, ~/, or relative to the workspace" },
-      "offset": { "type": "integer", "description": "1-based starting line number" },
-      "limit": { "type": "integer", "description": "Maximum number of lines to return" }
+      "path": {
+        "type": "string"
+      },
+      "offset": {
+        "type": "integer",
+        "description": "1-based start line"
+      },
+      "limit": {
+        "type": "integer"
+      }
     },
-    "required": ["path"]
+    "required": [
+      "path"
+    ]
   },
   "handler": "builtin"
 }

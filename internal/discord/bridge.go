@@ -29,11 +29,22 @@ type Bridge struct {
 
 	mu        sync.Mutex
 	editors   map[uuid.UUID]*StreamEditor
-	pending   map[string]string                // sessionID -> Discord messageID with ⏳ reaction
-	asked     map[uuid.UUID]messageRef         // approval requests waiting for an answer
-	questions map[uuid.UUID]*discordQuestion   // question prompts waiting for an answer
-	names     map[string]string                // thread ID -> the name last given to it
+	pending   map[string]string              // sessionID -> Discord messageID with ⏳ reaction
+	asked     map[uuid.UUID]messageRef       // approval requests waiting for an answer
+	questions map[uuid.UUID]*discordQuestion // question prompts waiting for an answer
+	names     map[string]string              // thread ID -> the name last given to it
+	// noThread holds the sessions found without a thread during the step being streamed.
+	noThread map[uuid.UUID]bool
+
+	// lookup reads a session without its header. A streamed session is asked once a step whether it has a thread.
+	lookup func(context.Context, uuid.UUID) (*store.SessionMeta, error)
+
+	// asideSlots holds one token per side question being answered, so they cannot pile up without end.
+	asideSlots chan struct{}
 }
+
+// maxAside limits how many side questions Chaski answers at once.
+const maxAside = 2
 
 func New(cfg *config.Config, st *store.Store, mgr *agent.Manager, bl *blobs.Store) (*Bridge, error) {
 	return NewWithCredentials(cfg, st, mgr, bl, cfg.Discord.BotToken, cfg.Discord.ChannelID)
@@ -46,18 +57,21 @@ func NewWithCredentials(cfg *config.Config, st *store.Store, mgr *agent.Manager,
 	}
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent | discordgo.IntentsGuilds
 	b := &Bridge{
-		cfg:       cfg,
-		store:     st,
-		agent:     mgr,
-		dg:        dg,
-		msg:       &discordMessenger{dg: dg},
-		blobs:     bl,
-		channelID: channelID,
-		editors:   make(map[uuid.UUID]*StreamEditor),
-		pending:   make(map[string]string),
-		asked:     make(map[uuid.UUID]messageRef),
-		questions: make(map[uuid.UUID]*discordQuestion),
-		names:     make(map[string]string),
+		cfg:        cfg,
+		store:      st,
+		agent:      mgr,
+		dg:         dg,
+		msg:        &discordMessenger{dg: dg},
+		blobs:      bl,
+		channelID:  channelID,
+		editors:    make(map[uuid.UUID]*StreamEditor),
+		pending:    make(map[string]string),
+		asked:      make(map[uuid.UUID]messageRef),
+		questions:  make(map[uuid.UUID]*discordQuestion),
+		names:      make(map[string]string),
+		noThread:   make(map[uuid.UUID]bool),
+		lookup:     st.GetSessionMeta,
+		asideSlots: make(chan struct{}, maxAside),
 	}
 	dg.AddHandler(b.onMessageCreate)
 	dg.AddHandler(b.onInteractionCreate)
@@ -76,7 +90,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	if err := b.dg.Open(); err != nil {
 		return err
 	}
-	b.registerCommands()
+	go b.registerCommands()
 	go b.watchEvents(ctx)
 	go b.watchStreams(ctx)
 	go func() {
@@ -116,8 +130,10 @@ func (b *Bridge) registerCommands() {
 		{Name: "stop", Description: "Stop the active run in this thread"},
 		{Name: "compact", Description: "Compact session context in this thread"},
 	}
-	for _, c := range cmds {
-		_, _ = b.dg.ApplicationCommandCreate(b.dg.State.User.ID, "", c)
+	if _, err := b.dg.ApplicationCommandBulkOverwrite(b.dg.State.User.ID, "", cmds); err != nil {
+		for _, c := range cmds {
+			_, _ = b.dg.ApplicationCommandCreate(b.dg.State.User.ID, "", c)
+		}
 	}
 }
 
@@ -204,7 +220,7 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		return
 	}
 	if question, ok := strings.CutPrefix(content, "!btw "); ok {
-		go b.aside(sess.ID, m.ChannelID, strings.TrimSpace(question))
+		b.startAside(sess.ID, m.ChannelID, strings.TrimSpace(question))
 		return
 	}
 	if content == "!goal" || strings.HasPrefix(content, "!goal ") {
@@ -218,7 +234,7 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 	if b.answerPendingQuestion(sess.ID, m.ChannelID, content) {
 		return
 	}
-	if b.agent.Actor(sess.ID).IsBusy() {
+	if b.agent.IsBusy(sess.ID) {
 		_ = s.MessageReactionAdd(m.ChannelID, m.ID, "⏳")
 		b.mu.Lock()
 		b.pending[sess.ID.String()] = m.ChannelID + ":" + m.ID
@@ -268,7 +284,7 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 	case "btw":
 		if opts := i.ApplicationCommandData().Options; len(opts) > 0 {
 			question := opts[0].StringValue()
-			go b.aside(sess.ID, i.ChannelID, question)
+			b.startAside(sess.ID, i.ChannelID, question)
 			reply = "> " + store.Truncate(question, rolloverLimit)
 		}
 	case "goal":
@@ -346,6 +362,21 @@ func (b *Bridge) goal(sessionID uuid.UUID, command string, attachments ...store.
 	return reply
 }
 
+// startAside answers a side question in the background, at most maxAside at once. More than that are turned away
+// rather than starting another model call.
+func (b *Bridge) startAside(sessionID uuid.UUID, channelID, question string) {
+	select {
+	case b.asideSlots <- struct{}{}:
+	default:
+		_, _ = b.msg.Send(channelID, "Chaski is already answering other side questions; try again in a minute.")
+		return
+	}
+	go func() {
+		defer func() { <-b.asideSlots }()
+		b.aside(sessionID, channelID, question)
+	}()
+}
+
 // aside posts the answer to a side question, in as many messages as it needs.
 func (b *Bridge) aside(sessionID uuid.UUID, channelID, question string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -367,7 +398,7 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		sess, err := b.store.GetSession(ctx, id)
+		sess, err := b.store.GetSessionMeta(ctx, id)
 		if err != nil {
 			return
 		}
@@ -461,15 +492,24 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 					b.showApproval(ctx, req, ev.Status)
 				}
 			case "assistant_delta":
+				// A session without a thread is left alone for the rest of the step, and the database is not asked
+				// under the lock.
 				b.mu.Lock()
-				ed := b.editors[id]
-				if ed == nil {
-					if sess, err := b.store.GetSession(ctx, id); err == nil && sess.DiscordThreadID != nil {
-						ed = NewStreamEditor(b.msg, *sess.DiscordThreadID)
-						b.editors[id] = ed
-					}
-				}
+				ed, alone := b.editors[id], b.noThread[id]
 				b.mu.Unlock()
+				if ed == nil && !alone {
+					thread, err := b.threadOf(ctx, id)
+					b.mu.Lock()
+					if err == nil {
+						if thread == nil {
+							b.noThread[id] = true
+						} else {
+							ed = NewStreamEditor(b.msg, *thread)
+							b.editors[id] = ed
+						}
+					}
+					b.mu.Unlock()
+				}
 				if ed != nil {
 					ed.Append(ev.Delta)
 				}
@@ -487,10 +527,20 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 	}
 }
 
+// threadOf returns the thread a session's replies go to, or nil when it has none.
+func (b *Bridge) threadOf(ctx context.Context, id uuid.UUID) (*string, error) {
+	sess, err := b.lookup(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return sess.DiscordThreadID, nil
+}
+
 func (b *Bridge) finish(id uuid.UUID) {
 	b.mu.Lock()
 	ed := b.editors[id]
 	delete(b.editors, id)
+	delete(b.noThread, id) // the next step asks again
 	b.mu.Unlock()
 	if ed != nil {
 		ed.Finish()

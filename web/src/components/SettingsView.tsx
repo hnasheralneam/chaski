@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import LogoutIcon from '@mui/icons-material/Logout';
+import InstallIcon from '@mui/icons-material/InstallMobileOutlined';
 import { api, type UpdateStatus, UnauthorizedError } from '../api';
+import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { m3Tokens, mono } from '../theme/m3';
-import { rebase, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SystemInfo } from '../lib/settings';
+import { filterSettingsSections, rebase, SETTINGS_SECTION_KEYWORDS, SETTINGS_SECTIONS, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SettingsSectionTitle, type SystemInfo } from '../lib/settings';
 import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { AccessTokenSetting } from './AccessTokenSetting';
 import { ApprovalRules } from './ApprovalRules';
+import { CredentialsSetting } from './CredentialsSetting';
 import { DiscordSetting } from './DiscordSetting';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
+import { SearchField } from './SearchField';
 import { ServerLog } from './ServerLog';
 import { SectionedPage, sectionProps } from './SectionedPage';
 import { Loader } from './Shapes';
@@ -20,17 +24,15 @@ interface Props {
   plugins: PluginSummary[];
   /** Changes when the settings were changed anywhere. */
   version: number;
+  /** Section requested from global search; scrolls to it when `key` changes. */
+  focusSection?: { section: SettingsSectionTitle; key: number };
   onSaved: () => void;
   onError: (e: unknown) => void;
   onLogout?: () => void;
   onConfig?: (r: SettingsResponse) => void;
 }
 
-/** In the order they appear on the page. */
-const SECTIONS = ['Updates', 'Appearance', 'Models', 'Sessions', 'Notifications', 'Discord', 'Permissions', 'Compaction', 'Web access', 'System', 'Server problems'] as const;
-type SectionTitle = (typeof SECTIONS)[number];
-
-function Section({ title, hint, children }: { title: SectionTitle; hint?: string; children: ReactNode }) {
+function Section({ title, hint, children }: { title: SettingsSectionTitle; hint?: string; children: ReactNode }) {
   return (
     <Box {...sectionProps(title)} sx={{ mb: 4 }}>
       <Typography component="h2" variant="subtitle2">{title}</Typography>
@@ -67,7 +69,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ updates, plugins, version, onSaved, onError, onLogout, onConfig }: Props) {
+export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -75,6 +77,8 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const install = useInstallPrompt();
 
   const savedRef = useRef<Draft | null>(null);
 
@@ -95,6 +99,10 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
     api.getSettings().then((r) => { if (current) accept(r, true); }).catch(onError);
     return () => { current = false; };
   }, [version, accept, onError]);
+
+  useEffect(() => {
+    if (focusSection) setQuery('');
+  }, [focusSection]);
 
   if (!draft || !system) {
     return <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading settings" /></Box>;
@@ -137,6 +145,27 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
     </Box>
   );
 
+  const availableSections = updates ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.slice(1);
+  const dynamicKeywords: Partial<Record<SettingsSectionTitle, string>> = {
+    ...SETTINGS_SECTION_KEYWORDS,
+    Models: [
+      SETTINGS_SECTION_KEYWORDS.Models,
+      ...endpoints.flatMap((e) => [e.name, e.base_url, e.provider]),
+      ...draft.models.flatMap((m) => [m.alias, m.model]),
+    ].join(' '),
+    System: [
+      SETTINGS_SECTION_KEYWORDS.System,
+      system.listen_addr,
+      system.gateway_url,
+      system.workspace_path,
+      system.config_dir,
+      ...Object.keys(system.unavailable_tools),
+    ].join(' '),
+  };
+  const visibleSections = filterSettingsSections(availableSections, query, dynamicKeywords);
+  const show = (title: SettingsSectionTitle) => visibleSections.includes(title);
+  const trimmedQuery = query.trim();
+
   const actions = (
     <>
       {dirty && <Button disabled={saving} onClick={() => { setDraft(saved); setError(''); }}>Discard</Button>}
@@ -144,10 +173,43 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
     </>
   );
 
+  const toolbar = (
+    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ pb: 1.5 }}>
+      <Box component="search" aria-label="Search settings" sx={{ flex: 1, maxWidth: 440 }}>
+        <SearchField
+          label="Search settings"
+          value={query}
+          onChange={setQuery}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.preventDefault();
+              setQuery('');
+            }
+          }}
+          autoFocus={false}
+          clearable
+        />
+      </Box>
+      {trimmedQuery && visibleSections.length > 0 && (
+        <Typography role="status" variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+          {visibleSections.length} {visibleSections.length === 1 ? 'section' : 'sections'}
+        </Typography>
+      )}
+    </Stack>
+  );
+
   return (
-    <SectionedPage title="Settings" sections={updates ? SECTIONS : SECTIONS.slice(1)} actions={actions} error={error}>
+    <SectionedPage title="Settings" sections={visibleSections} actions={actions} toolbar={toolbar} scrollTo={focusSection} error={error}>
       <Box component="fieldset" disabled={saving} sx={{ minWidth: 0, m: 0, p: 0, border: 0 }}>
-        {updates && <Section title="Updates">
+        {visibleSections.length === 0 && (
+          <Stack role="status" alignItems="center" spacing={1.5} sx={{ py: 8, textAlign: 'center' }}>
+            <Typography variant="body1" color="text.secondary">
+              No settings match “{trimmedQuery}”.
+            </Typography>
+            <Button size="small" onClick={() => setQuery('')}>Clear search</Button>
+          </Stack>
+        )}
+        {updates && show('Updates') && <Section title="Updates">
           <Stack spacing={1}>
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
               Installed {updates.installed} · {updates.channel === 'git' ? 'Git main' : 'Versioned releases'} · Automatic patches {updates.automatic ? 'on' : 'off'}
@@ -170,9 +232,9 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
             {updates.outcome && <Typography variant="body2">{updates.outcome}</Typography>}
           </Stack>
         </Section>}
-        <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>
+        {show('Appearance') && <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>}
 
-        <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>
+        {show('Models') && <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>
           <ModelSettings
             endpoints={endpoints} limits={limits} managed={system.managed ? { dashboard: (system.enterprise_url || system.relay_url) } : undefined} onEndpoints={setEndpoints}
             onLimits={(id, next) => setLimits((prev) => ({ ...prev, [id]: { ...prev[id], ...next } }))}
@@ -184,9 +246,9 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
             rows={draft.models} defaultAlias={draft.defaultAlias} codingAlias={draft.codingAlias} fallbacks={draft.fallbacks} onRows={(models) => set({ models })} onDefault={(defaultAlias) => set({ defaultAlias })} onCoding={(codingAlias) => set({ codingAlias })}
             onFallbacks={(fallbacks) => set({ fallbacks })}
           />
-        </Section>
+        </Section>}
 
-        <Section title="Sessions">
+        {show('Sessions') && <Section title="Sessions">
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             <TextField select fullWidth size="small" label="Name sessions automatically" value={draft.titles} onChange={(e) => set({ titles: e.target.value as Draft['titles'] })}>
               <MenuItem value="start">When the first message is sent</MenuItem>
@@ -201,34 +263,55 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
             {toggle('Show the model’s thinking', 'showThinking', 'Adds a folded “Thought” row before answers.')}
             {toggle('Remember lasting facts about me', 'autoMemory', 'After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing.')}
           </Stack>
-        </Section>
+        </Section>}
 
-        <Section title="Notifications"><NotificationSetting onError={onError} /></Section>
+        {show('Notifications') && <Section title="Notifications"><NotificationSetting onError={onError} /></Section>}
 
-        <Section title="Discord" hint="Run Chaski sessions from a Discord channel with threaded replies, slash commands, and approval buttons. Changes connect right away.">
+        {show('Discord') && <Section title="Discord" hint="Run Chaski sessions from a Discord channel with threaded replies, slash commands, and approval buttons. Changes connect right away.">
           <DiscordSetting onError={onError} onChanged={onSaved} />
-        </Section>
+        </Section>}
 
-        <Section title="Permissions" hint="Checked from top to bottom; the first match decides, and anything else is allowed. Sessions with full access skip the questions but still obey Deny.">
+        {show('Permissions') && <Section title="Permissions" hint="Checked from top to bottom; the first match decides, and anything else is allowed. Sessions with full access skip the questions but still obey Deny.">
           <ApprovalRules rules={draft.approvals} onChange={(approvals) => set({ approvals })} />
-        </Section>
+        </Section>}
 
-        <Section title="Compaction" hint="Older messages are summarized when a session nears its model's context limit.">
+        {show('Credentials') && <Section title="Credentials" hint="Logins you gave Chaski for its commands. The values stay on the server and are not shown to the model.">
+          <CredentialsSetting version={version} onError={onError} />
+        </Section>}
+
+        {show('Compaction') && <Section title="Compaction" hint="Older messages are summarized when a session nears its model's context limit.">
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             {text('Start at (% of context)', 'thresholdPct', 'Between 10 and 95.')}
             {text('Recent messages to keep (% of context)', 'keepPct', 'The newest messages stay next to the summary.')}
             {text('Shorten tool results over (bytes)', 'pruneBytes', 'Applies to older messages.')}
           </Stack>
-        </Section>
+        </Section>}
 
-        <Section title="Web access" hint="Leave an address empty to turn its tool off for new sessions.">
+        {show('Web access') && <Section title="Web access" hint="Leave an address empty to turn its tool off for new sessions.">
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             {text('SearXNG address', 'searxng', 'Used by web_search.', 'url')}
             {text('Firecrawl address', 'firecrawl', 'Used by web_read.', 'url')}
           </Stack>
-        </Section>
+        </Section>}
 
-        <Section title="System" hint="Access token changes apply immediately. Other settings are read-only — change them in config.yaml or .env, then restart Chaski.">
+        {show('System') && <Section title="System" hint="Access token changes apply immediately. Other settings are read-only — change them in config.yaml or .env, then restart Chaski.">
+          {(install.canInstall || install.isIos) && (
+            <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.5} sx={{ mb: 2.5, pb: 2, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>
+              <Box sx={{ flex: 1 }}>
+                <Typography component="h3" variant="body2" fontWeight={600}>Install Chaski</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {install.canInstall
+                    ? 'Add Chaski to your home screen or desktop for faster access and a full-screen window.'
+                    : 'On iOS Safari, tap Share and choose “Add to Home Screen”.'}
+                </Typography>
+              </Box>
+              {install.canInstall && (
+                <Button variant="contained" size="small" startIcon={<InstallIcon />} onClick={() => void install.promptInstall()}>
+                  Install app
+                </Button>
+              )}
+            </Stack>
+          )}
           <SystemRows system={system} />
           {!system.managed && (
             <Box sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${m3Tokens.outlineVariant}` }}>
@@ -255,9 +338,9 @@ export function SettingsView({ updates, plugins, version, onSaved, onError, onLo
               )}
             </Stack>
           )}
-        </Section>
+        </Section>}
 
-        <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>
+        {show('Server problems') && <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>}
       </Box>
     </SectionedPage>
   );

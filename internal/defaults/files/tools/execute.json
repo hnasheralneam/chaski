@@ -1,15 +1,34 @@
 {
   "name": "execute",
-  "description": "Run a bash command in the workspace. A command that outlives its timeout keeps running in the background, and you are told when it finishes. Pass job_id instead of command to see a background job's output, or with kill to stop it.",
+  "description": "Run a bash command or check/kill a background job_id.",
   "parameters": {
     "type": "object",
     "properties": {
-      "command": { "type": "string", "description": "Shell command, run with bash -lc" },
-      "cwd": { "type": "string", "description": "Optional working directory" },
-      "timeout_sec": { "type": "integer", "description": "Seconds to wait before moving the command to the background (default 60)" },
-      "run_in_background": { "type": "boolean", "description": "Return at once; use for servers and long builds" },
-      "job_id": { "type": "string", "description": "Background job to check" },
-      "kill": { "type": "boolean", "description": "With job_id: stop that job" }
+      "command": {
+        "type": "string"
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "timeout_sec": {
+        "type": "integer"
+      },
+      "run_in_background": {
+        "type": "boolean"
+      },
+      "job_id": {
+        "type": "string"
+      },
+      "kill": {
+        "type": "boolean"
+      },
+      "credentials": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Saved credential names exposed as $NAME"
+      }
     },
     "required": []
   },

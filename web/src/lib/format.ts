@@ -60,7 +60,7 @@ export function telemetryParts(t?: Telemetry): string[] {
   ];
 }
 
-const SUMMARY_KEYS = ['command', 'description', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'title', 'action', 'job_id', 'session_id', 'tool'];
+const SUMMARY_KEYS = ['command', 'description', 'path', 'pattern', 'query', 'url', 'slug', 'task', 'prompt', 'title', 'action', 'job_id', 'session_id', 'tool', 'reason'];
 
 export function parseArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object') return raw as Record<string, any>;
