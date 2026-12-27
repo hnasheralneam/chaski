@@ -1,13 +1,20 @@
 {
   "name": "write",
-  "description": "Create a new file or overwrite an existing file previously read via read.",
+  "description": "Create or overwrite a file.",
   "parameters": {
     "type": "object",
     "properties": {
-      "path": { "type": "string", "description": "File path: absolute, ~/, or relative to the workspace" },
-      "content": { "type": "string", "description": "Full file content to write" }
+      "path": {
+        "type": "string"
+      },
+      "content": {
+        "type": "string"
+      }
     },
-    "required": ["path", "content"]
+    "required": [
+      "path",
+      "content"
+    ]
   },
   "handler": "builtin"
 }

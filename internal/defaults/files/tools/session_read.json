@@ -1,14 +1,23 @@
 {
   "name": "session_read",
-  "description": "Read a range of raw events from a session, also what a compaction checkpoint of this one replaced.",
+  "description": "Read raw events from a session (use \"current\" for this one).",
   "parameters": {
     "type": "object",
     "properties": {
-      "session_id": { "type": "string", "description": "Session UUID, or \"current\" for this session" },
-      "start_seq": { "type": "integer", "description": "Inclusive start seq" },
-      "end_seq": { "type": "integer", "description": "Inclusive end seq" }
+      "session_id": {
+        "type": "string"
+      },
+      "start_seq": {
+        "type": "integer"
+      },
+      "end_seq": {
+        "type": "integer"
+      }
     },
-    "required": ["start_seq", "end_seq"]
+    "required": [
+      "start_seq",
+      "end_seq"
+    ]
   },
   "handler": "builtin"
 }

@@ -1,12 +1,36 @@
 {
   "name": "todo_write",
-  "description": "Record a task list to plan work with three or more steps and show progress; skip it for simple tasks. Send the complete list each time. Keep the step you are on in_progress and mark each step completed as soon as it is done.",
+  "description": "Replace the current multi-step task list.",
   "parameters": {
     "type": "object",
     "properties": {
-      "todos": { "type": "array", "description": "The complete list, replacing the previous one", "items": { "type": "object", "properties": {"content": { "type": "string", "description": "A short imperative line"}, "status": { "type": "string", "enum": ["pending", "in_progress", "completed"]}}, "required": ["content", "status"]} }
+      "todos": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+              ]
+            }
+          },
+          "required": [
+            "content",
+            "status"
+          ]
+        }
+      }
     },
-    "required": ["todos"]
+    "required": [
+      "todos"
+    ]
   },
   "handler": "builtin"
 }

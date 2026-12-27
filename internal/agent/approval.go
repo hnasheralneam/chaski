@@ -35,6 +35,7 @@ var planAllowedBuiltins = map[string]bool{
 	"todo_write": true,
 	"question":   true,
 	"subagent":   true,
+	"tool_help":  true,
 }
 
 func isPlanAllowed(spec config.ToolSpec) bool {
@@ -90,7 +91,7 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	}
 
 	rootID := rootOf(sess)
-	root, err := a.mgr.store.GetSession(ctx, rootID)
+	root, err := a.mgr.store.GetSessionMeta(ctx, rootID)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,12 @@
 {
   "name": "wiki_list",
-  "description": "List wiki pages. With a query, only pages containing all its words, with an excerpt. Pages named space/page are shared with other people.",
+  "description": "List or search wiki pages (space/page are shared).",
   "parameters": {
     "type": "object",
     "properties": {
-      "query": { "type": "string", "description": "Words to search for in page names and contents" }
+      "query": {
+        "type": "string"
+      }
     },
     "required": []
   },
