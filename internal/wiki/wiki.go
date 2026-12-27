@@ -20,7 +20,11 @@ type Commit struct {
 
 type Manager struct {
 	dir string
-	mu  sync.Mutex
+	// change serialises writers end to end, so one change makes one commit, and holds while git runs.
+	change sync.Mutex
+	// files guards the pages in the working tree. Readers share it, and a writer takes it alone only to read and
+	// replace a page, so listing or reading the wiki never waits for a commit.
+	files sync.RWMutex
 }
 
 func New(workspacePath string) (*Manager, error) {
@@ -36,8 +40,8 @@ func New(workspacePath string) (*Manager, error) {
 }
 
 func (m *Manager) List() ([]string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.files.RLock()
+	defer m.files.RUnlock()
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
 		return nil, err
@@ -54,8 +58,8 @@ func (m *Manager) List() ([]string, error) {
 }
 
 func (m *Manager) Read(slug string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.files.RLock()
+	defer m.files.RUnlock()
 	p, err := m.pagePath(slug)
 	if err != nil {
 		return "", err
@@ -71,12 +75,23 @@ func (m *Manager) Write(slug, content string) error {
 // Update replaces a page with what change returns for its present content. Nobody else can write in between. An error
 // from change leaves the page as it is.
 func (m *Manager) Update(slug string, change func(current string, exists bool) (string, error)) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.change.Lock()
+	defer m.change.Unlock()
 	p, err := m.pagePath(slug)
 	if err != nil {
 		return err
 	}
+	if err := m.replace(p, change); err != nil {
+		return err
+	}
+	return m.commit("wiki: update " + slug)
+}
+
+// replace reads the page, asks change for its new text, and writes it, all while no other writer or reader of the
+// working tree runs.
+func (m *Manager) replace(p string, change func(current string, exists bool) (string, error)) error {
+	m.files.Lock()
+	defer m.files.Unlock()
 	raw, err := os.ReadFile(p)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -85,20 +100,20 @@ func (m *Manager) Update(slug string, change func(current string, exists bool) (
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(p, []byte(updated), 0o644); err != nil {
-		return err
-	}
-	return m.commit("wiki: update " + slug)
+	return os.WriteFile(p, []byte(updated), 0o644)
 }
 
 func (m *Manager) Delete(slug string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.change.Lock()
+	defer m.change.Unlock()
 	p, err := m.pagePath(slug)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil {
+	m.files.Lock()
+	err = os.Remove(p)
+	m.files.Unlock()
+	if err != nil {
 		return err
 	}
 	return m.commit("wiki: delete " + slug)
@@ -106,8 +121,6 @@ func (m *Manager) Delete(slug string) error {
 
 // History returns human-only Git commit history for a wiki page (or all pages if slug is empty).
 func (m *Manager) History(slug string, limit int) ([]Commit, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if limit <= 0 {
 		limit = 30
 	}
@@ -135,8 +148,6 @@ func (m *Manager) History(slug string, limit int) ([]Commit, error) {
 
 // Diff returns the human-only Git diff for a specific commit hash.
 func (m *Manager) Diff(hash string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if hash == "" || strings.HasPrefix(hash, "-") {
 		return "", fmt.Errorf("invalid commit hash")
 	}

@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// maxWebResponse caps what a search or scrape answer may carry; anything larger is an error from the service.
+const maxWebResponse = 8 << 20
+
 func runWebSearch(ctx context.Context, baseURL, query string, limit int) (string, error) {
 	if baseURL == "" {
 		return "", fmt.Errorf("searxng_url is not configured")
@@ -44,7 +47,7 @@ func runWebSearch(ctx context.Context, baseURL, query string, limit int) (string
 			Content string `json:"content"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxWebResponse)).Decode(&parsed); err != nil {
 		return "", err
 	}
 	if len(parsed.Results) > limit {
@@ -95,7 +98,7 @@ func runWebRead(ctx context.Context, baseURL, apiKey, targetURL string) (string,
 			Markdown string `json:"markdown"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxWebResponse)).Decode(&parsed); err != nil {
 		return "", err
 	}
 	return parsed.Data.Markdown, nil

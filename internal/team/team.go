@@ -332,5 +332,5 @@ func (c *Client) do(ctx context.Context, method, path string, body any, by Actor
 		}
 		return &Error{resp.StatusCode, e.Error}
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
 }

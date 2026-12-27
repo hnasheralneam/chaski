@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWikiCRUDAndGitHistory(t *testing.T) {
@@ -60,4 +61,33 @@ func TestTheUsersGitSetupDoesNotMatter(t *testing.T) {
 	if hist, err := m.History("a.md", 5); err != nil || len(hist) != 1 {
 		t.Fatalf("%+v %v", hist, err)
 	}
+}
+
+// A change runs git, which can take a while; reading or listing the wiki must not wait for it.
+func TestReadsDoNotWaitForAChange(t *testing.T) {
+	m, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Write("page", "one"); err != nil {
+		t.Fatal(err)
+	}
+	m.change.Lock() // a writer is in the middle of its change
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Read("page")
+		if err == nil {
+			_, err = m.List()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reading the wiki waited for a change to finish")
+	}
+	m.change.Unlock()
 }

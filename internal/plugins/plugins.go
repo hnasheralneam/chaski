@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -75,7 +76,8 @@ type Manager struct {
 	// MCPState reports on the MCP server of a plugin.
 	MCPState func(id string) (state, problem string)
 
-	scan sync.Mutex // held while reading or writing the files, so a slow scan cannot undo a newer one
+	scan      sync.Mutex // held while reading or writing the files, so a slow scan cannot undo a newer one
+	lastStamp string     // fingerprint of the files, guarded by scan; empty makes the next reload read everything
 
 	catalogMu sync.Mutex
 	catalog   *catalogCache
@@ -104,6 +106,13 @@ func (m *Manager) Reload() error {
 }
 
 func (m *Manager) reload() (changed bool, err error) {
+	stamp, entries, err := m.diskStamp()
+	if err != nil {
+		return false, err
+	}
+	if stamp != "" && stamp == m.lastStamp {
+		return false, nil
+	}
 	state, err := loadState(m.statePath())
 	if err != nil {
 		return false, err
@@ -111,10 +120,6 @@ func (m *Manager) reload() (changed bool, err error) {
 	dotEnv, err := config.ReadDotEnv(filepath.Join(m.configDir, ".env"))
 	if err != nil {
 		return false, fmt.Errorf("read .env: %w", err)
-	}
-	entries, err := os.ReadDir(m.dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, err
 	}
 	next := make(map[string]*loaded)
 	for _, e := range entries {
@@ -127,7 +132,74 @@ func (m *Manager) reload() (changed bool, err error) {
 			next[id] = loadPlugin(id, dir, dotEnv)
 		}
 	}
-	return m.set(next, state), nil
+	changed = m.set(next, state)
+	// The stamp from before the load: a file edited while it ran differs from it and is read by the next reload.
+	m.lastStamp = stamp
+	return changed, nil
+}
+
+func appendFileStamp(b *strings.Builder, path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		b.WriteString(";-")
+		return
+	}
+	b.WriteByte(';')
+	b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+	b.WriteByte(':')
+	b.WriteString(strconv.FormatInt(info.Size(), 10))
+}
+
+func (m *Manager) diskStamp() (string, []os.DirEntry, error) {
+	entries, err := os.ReadDir(m.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", nil, err
+	}
+	var b strings.Builder
+	appendFileStamp(&b, m.statePath())
+	appendFileStamp(&b, filepath.Join(m.configDir, ".env"))
+	for _, e := range entries {
+		id := e.Name()
+		if strings.HasPrefix(id, ".") {
+			continue
+		}
+		dir := filepath.Join(m.dir, id)
+		b.WriteByte('|')
+		b.WriteString(id)
+		appendFileStamp(&b, filepath.Join(dir, "plugin.json"))
+		appendFileStamp(&b, filepath.Join(dir, "skill.md"))
+		appendFileStamp(&b, filepath.Join(dir, "approvals.yaml"))
+		appendFileStamp(&b, filepath.Join(dir, "ui", "index.html"))
+		if toolEntries, err := os.ReadDir(filepath.Join(dir, "tools")); err == nil {
+			for _, te := range toolEntries {
+				if te.IsDir() || !strings.HasSuffix(te.Name(), ".json") {
+					continue
+				}
+				b.WriteByte(',')
+				b.WriteString(te.Name())
+				appendFileStamp(&b, filepath.Join(dir, "tools", te.Name()))
+			}
+		}
+	}
+	m.mu.RLock()
+	for _, id := range slices.Sorted(maps.Keys(m.plugins)) {
+		p := m.plugins[id]
+		for _, k := range p.manifest.Env {
+			k = strings.TrimSpace(k)
+			if k == "" {
+				continue
+			}
+			b.WriteByte('$')
+			b.WriteString(k)
+			b.WriteByte('=')
+			b.WriteString(os.Getenv(k))
+		}
+		if p.uiPath != "" {
+			appendFileStamp(&b, p.uiPath)
+		}
+	}
+	m.mu.RUnlock()
+	return b.String(), entries, nil
 }
 
 func (m *Manager) set(plugins map[string]*loaded, state state) (changed bool) {
@@ -193,6 +265,7 @@ func (m *Manager) update(id string, enabled *bool, approve *Grant) (changed bool
 	if err := saveState(m.statePath(), next); err != nil {
 		return false, err
 	}
+	m.lastStamp = ""
 	return m.set(plugins, next), nil
 }
 

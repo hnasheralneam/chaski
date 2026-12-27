@@ -23,6 +23,16 @@ type seenPage struct {
 	ref     string
 }
 
+// ForgetSession drops the shared wiki page versions a session was last known to have read.
+func (r *Registry) ForgetSession(sessionID uuid.UUID) {
+	r.seenPages.Range(func(key, _ any) bool {
+		if p, ok := key.(seenPage); ok && p.session == sessionID {
+			r.seenPages.Delete(key)
+		}
+		return true
+	})
+}
+
 func (r *Registry) registerWikiTools() {
 	type page struct {
 		Slug      string `json:"slug"`

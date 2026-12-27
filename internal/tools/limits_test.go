@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -90,5 +91,43 @@ func TestJobs(t *testing.T) {
 	}
 	if s := buf.String(); len(s) > 150 || !strings.Contains(s, "9900 earlier bytes dropped") {
 		t.Fatalf("buffer = %q", s)
+	}
+}
+
+// A session that runs many background commands keeps only the newest finished ones, so their output does not pile up.
+func TestOnlyTheNewestFinishedJobsAreKept(t *testing.T) {
+	r, ec := newTestRegistry(t, t.TempDir())
+	const total = maxFinishedJobs + 5
+	for i := range total {
+		if _, err := r.runExecute(context.Background(), ec, executeArgs{Command: fmt.Sprintf("echo job-%d", i), RunInBackground: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		running := 0
+		for _, j := range r.Jobs.List(ec.SessionID) {
+			if j.Status == "running" {
+				running++
+			}
+		}
+		if running == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the jobs never finished")
+		}
+	}
+	kept := r.Jobs.List(ec.SessionID)
+	if len(kept) != maxFinishedJobs {
+		t.Fatalf("%d finished jobs are kept, want %d", len(kept), maxFinishedJobs)
+	}
+	// Which ones stay depends on the order they finished in; all of them must be distinct finished jobs.
+	seen := map[string]bool{}
+	for _, j := range kept {
+		n := strings.TrimSpace(strings.TrimPrefix(j.Output, "job-"))
+		if !strings.HasPrefix(j.Output, "job-") || seen[n] || j.Status != "finished" {
+			t.Fatalf("a kept job is not one of the finished ones: %+v", j)
+		}
+		seen[n] = true
 	}
 }

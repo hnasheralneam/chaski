@@ -77,9 +77,7 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		if len(slugs) > 0 {
 			oneShot = slugs[0]
 		}
-		go func() {
-			_ = m.RunPeerTurn(m.ctx, srv, ch, store.PeerMessage{}, oneShot, "Your owner approved sharing "+oneShot+" once to answer: "+req.Question)
-		}()
+		m.startTurn(srv, ch, store.PeerMessage{}, oneShot, "Your owner approved sharing "+oneShot+" once to answer: "+req.Question)
 		return nil
 
 	case "allow_user", "allow_channel", "allow_server":
@@ -109,9 +107,7 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": status, "channel_id": ch.ID})
 		m.emit("peer_grants", map[string]any{"server_id": srv.ID})
-		go func() {
-			_ = m.RunPeerTurn(m.ctx, srv, ch, store.PeerMessage{}, "", "Your owner granted access to "+strings.Join(slugs, ", ")+". Please now answer: "+req.Question)
-		}()
+		m.startTurn(srv, ch, store.PeerMessage{}, "", "Your owner granted access to "+strings.Join(slugs, ", ")+". Please now answer: "+req.Question)
 		return nil
 
 	default:

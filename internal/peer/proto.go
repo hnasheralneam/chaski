@@ -138,7 +138,7 @@ type wireMessage struct {
 	SenderType  string           `json:"sender_type"`
 	Body        string           `json:"body"`
 	Attachments []wireAttachment `json:"attachments,omitempty"`
-	ReplyTo    int64     `json:"reply_to,omitempty"`
-	HopCount   int       `json:"hop_count"`
-	CreatedAt  time.Time `json:"created_at"`
+	ReplyTo     int64            `json:"reply_to,omitempty"`
+	HopCount    int              `json:"hop_count"`
+	CreatedAt   time.Time        `json:"created_at"`
 }

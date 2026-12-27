@@ -206,7 +206,9 @@ func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, env []stri
 		close(job.done)
 		jm.mu.Lock()
 		background, closed := job.background.Load(), jm.closed
-		if !background {
+		if background {
+			jm.trimFinishedLocked(job.SessionID)
+		} else {
 			delete(jm.jobs, job.ID)
 		}
 		jm.mu.Unlock()
@@ -343,6 +345,27 @@ func (jm *JobManager) KillSession(sessionID uuid.UUID) {
 			job.kill()
 			delete(jm.jobs, id)
 		}
+	}
+}
+
+// maxFinishedJobs is how many finished background jobs a session keeps, so the agent can still read their output.
+const maxFinishedJobs = 20
+
+// trimFinishedLocked forgets the oldest finished background jobs of a session above maxFinishedJobs. Running jobs are
+// never dropped. The caller holds mu; finished is only read for jobs whose done channel is closed.
+func (jm *JobManager) trimFinishedLocked(sessionID uuid.UUID) {
+	var finished []*Job
+	for _, job := range jm.jobs {
+		if job.SessionID == sessionID && job.background.Load() && !job.running() {
+			finished = append(finished, job)
+		}
+	}
+	if len(finished) <= maxFinishedJobs {
+		return
+	}
+	slices.SortFunc(finished, func(a, b *Job) int { return a.finished.Compare(b.finished) })
+	for _, job := range finished[:len(finished)-maxFinishedJobs] {
+		delete(jm.jobs, job.ID)
 	}
 }
 

@@ -166,3 +166,31 @@ func TestPluginUIPathTraversalBlocked(t *testing.T) {
 		t.Fatalf("expected UIHTML to fail for traversal path")
 	}
 }
+
+// The stamp is taken before the files are read, so that an edit made during a load is read by the next reload. The
+// variables of a plugin become part of the stamp only once it is loaded, so the first reload after the start reads
+// once more; the one after that finds nothing changed.
+func TestReloadStampIsTakenBeforeTheLoad(t *testing.T) {
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, "plugins", "p", "plugin.json"), `{"name":"P","env":["P_TOKEN"]}`, 0o644)
+	m, err := New(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp, _, _ := m.diskStamp(); stamp == m.lastStamp {
+		t.Fatal("the stamp was taken after the load, so an edit made during it would be missed")
+	}
+	if err := m.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if stamp, _, _ := m.diskStamp(); stamp != m.lastStamp {
+		t.Fatal("the reload after the start must leave a stamp that matches the files")
+	}
+	// A change of state makes the next reload read everything, whatever the files look like.
+	if err := m.SetEnabled("p", false); err != nil {
+		t.Fatal(err)
+	}
+	if m.lastStamp != "" {
+		t.Fatal("a changed state must make the next reload read the files")
+	}
+}

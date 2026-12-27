@@ -26,7 +26,11 @@ type Manager struct {
 	agent  *agent.Manager
 	blobs  *blobs.Store
 
-	mu     sync.Mutex
+	// apply is held while a bridge is being replaced, so that two changes cannot each start one. mu guards the three
+	// fields below and is never held while Discord is being contacted, since Status must not wait for that.
+	apply sync.Mutex
+	mu    sync.Mutex
+
 	bridge *Bridge
 	cancel context.CancelFunc
 	status Status
@@ -53,10 +57,12 @@ func (m *Manager) Start() error {
 
 // Apply connects a new bridge with the given credentials, or disconnects when empty.
 func (m *Manager) Apply(botToken, channelID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.apply.Lock()
+	defer m.apply.Unlock()
 
 	if botToken == "" && channelID == "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
 		m.stopLocked()
 		m.status = Status{}
 		return nil
@@ -64,17 +70,19 @@ func (m *Manager) Apply(botToken, channelID string) error {
 
 	b, err := NewWithCredentials(m.cfg, m.store, m.agent, m.blobs, botToken, channelID)
 	if err != nil {
-		m.status.Error = err.Error()
+		m.report(err)
 		return err
 	}
 	ctx, cancel := context.WithCancel(m.parent)
 	if err := b.Start(ctx); err != nil {
 		cancel()
-		m.status.Error = err.Error()
+		m.report(err)
 		return err
 	}
 
 	// Only replace the previous bridge once the new connection is up.
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.stopLocked()
 	m.bridge = b
 	m.cancel = cancel
@@ -86,8 +94,17 @@ func (m *Manager) Apply(botToken, channelID string) error {
 	return nil
 }
 
-// Stop disconnects any active bridge.
+// report records why a change found no new bridge. The one in use stays as it is.
+func (m *Manager) report(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.status.Error = err.Error()
+}
+
+// Stop disconnects any active bridge, once a change that is still connecting one is through.
 func (m *Manager) Stop() {
+	m.apply.Lock()
+	defer m.apply.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stopLocked()
