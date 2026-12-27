@@ -6,6 +6,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import HistoryIcon from '@mui/icons-material/History';
 import ShareIcon from '@mui/icons-material/GroupAddOutlined';
 import { api } from '../api';
+import { LruCache } from '../lib/cache';
 import type { PeerGrant, SharedPageInfo, SharedSpace } from '../types';
 import { m3Tokens, mono } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -24,7 +25,7 @@ export function WikiView({ isMobile, onError }: Props) {
   const [shared, setShared] = useState<SharedSpace[]>([]);
   /** Where a new page goes: a space, or '' for a personal page. */
   const [newSpace, setNewSpace] = useState('');
-  const requestedSpace = useRef(location.hash.split('/')[2]);
+  const requestedTarget = useRef(location.hash.split('/').slice(2).filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } }).join('/'));
   /** Of the open shared page; null for a personal or unsaved one. */
   const [info, setInfo] = useState<SharedPageInfo | null>(null);
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
@@ -48,11 +49,21 @@ export function WikiView({ isMobile, onError }: Props) {
       const r = await api.wikiList();
       setPages(r.pages || []);
       setShared(r.shared || []);
-      if (requestedSpace.current && r.shared?.some(s => s.slug === requestedSpace.current)) {
-        setNewSpace(requestedSpace.current);
-        const heading = 'wiki-space-' + requestedSpace.current;
-        requestAnimationFrame(() => document.getElementById(heading)?.scrollIntoView({ block: 'nearest' }));
-        requestedSpace.current = '';
+      if (requestedTarget.current) {
+        const target = requestedTarget.current;
+        requestedTarget.current = '';
+        if (target.includes('/')) {
+          const [sp, pg] = target.split('/');
+          if (r.shared?.some((s) => s.slug === sp && s.pages.includes(pg))) {
+            void open(target);
+          }
+        } else if (r.pages?.includes(target)) {
+          void open(target);
+        } else if (r.shared?.some((s) => s.slug === target)) {
+          setNewSpace(target);
+          const heading = 'wiki-space-' + target;
+          requestAnimationFrame(() => document.getElementById(heading)?.scrollIntoView({ block: 'nearest' }));
+        }
       }
       if (r.shared_error) onError(new Error(r.shared_error));
     } catch (e) {
@@ -62,28 +73,49 @@ export function WikiView({ isMobile, onError }: Props) {
 
   useEffect(() => { loadList(); }, [loadList]);
 
+  const pageCache = useRef(new LruCache<string, { content: string; info: SharedPageInfo | null }>(50));
   const opening = useRef('');
-  const open = async (target: string) => {
+  const open = useCallback(async (target: string) => {
     opening.current = target;
     if (!target) {
       setSlug('');
       setDraft(null);
       return;
     }
+    const cached = pageCache.current.get(target);
+    if (cached) {
+      setSlug(target);
+      setSaved(cached.content);
+      setInfo(cached.info);
+      setDraft(null);
+    }
     try {
       const r = await api.wikiRead(target);
+      const nextInfo = r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null;
+      pageCache.current.set(target, { content: r.content, info: nextInfo });
       if (opening.current !== target) return; // another page was picked meanwhile
       setSlug(target);
       setSaved(r.content);
-      setInfo(r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null);
-      setDraft(null);
+      setInfo(nextInfo);
+      setDraft((prev) => (cached && prev !== null ? prev : null));
       setGrants([]);
       if (!target.includes('/')) api.peerGrants({ slug: target }).then((g) => { if (opening.current === target) setGrants(g.grants || []); }).catch(() => {});
     } catch (e) {
-      onError(e);
+      if (!cached) onError(e);
     }
-  };
-  const requestOpen = (target: string) => (dirty ? setLeaveTo(target) : open(target));
+  }, [onError]);
+  const requestOpen = useCallback((target: string) => (dirty ? setLeaveTo(target) : open(target)), [dirty, open]);
+
+  // Respond to #/wiki/... hash navigation while WikiView stays mounted.
+  useEffect(() => {
+    const onHash = () => {
+      if (!location.hash.startsWith('#/wiki/')) return;
+      const target = location.hash.split('/').slice(2).filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } }).join('/');
+      if (target && target !== opening.current) void requestOpen(target);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [requestOpen]);
 
   // A new page is written on first save, so abandoning it leaves nothing behind.
   const start = (ref: string, text: string) => {
@@ -111,7 +143,9 @@ export function WikiView({ isMobile, onError }: Props) {
     if (draft === null) return;
     try {
       const r = await api.wikiWrite(slug, draft, info?.version);
-      setInfo(r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null);
+      const nextInfo = r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null;
+      pageCache.current.set(slug, { content: draft, info: nextInfo });
+      setInfo(nextInfo);
       setSaved(draft);
       setDraft((now) => (now === draft ? null : now)); // keep what was typed meanwhile
       loadList();
@@ -132,6 +166,7 @@ export function WikiView({ isMobile, onError }: Props) {
     setConfirmDelete(false);
     try {
       await api.wikiDelete(slug);
+      pageCache.current.delete(slug);
       open('');
       loadList();
     } catch (e) {

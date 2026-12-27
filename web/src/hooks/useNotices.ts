@@ -44,6 +44,23 @@ export function useNotices(
     if (ids.length) api.readNotices(ids).catch(onError); // the server announces the change
   }, [onError]);
 
+  const dismiss = useCallback((list: Notice[]) => {
+    const ids = list.map((n) => n.id);
+    if (!ids.length) return;
+    const idSet = new Set(ids);
+    setNotices((prev) => prev.filter((n) => !idSet.has(n.id)));
+    api.dismissNotices(ids).catch((e) => {
+      onError(e);
+      void refresh();
+    });
+  }, [onError, refresh]);
+
+  const restore = useCallback((list: Notice[]) => {
+    const ids = list.map((n) => n.id);
+    if (!ids.length) return;
+    api.restoreNotices(ids).catch(onError); // the server announces the change
+  }, [onError]);
+
   useEffect(() => {
     if (!viewing) return;
     const look = () => { if (document.hasFocus()) markRead(notices.filter((n) => n.session_id === viewing)); };
@@ -52,5 +69,5 @@ export function useNotices(
     return () => window.removeEventListener('focus', look);
   }, [notices, viewing, markRead]);
 
-  return { notices, unread: notices.filter((n) => !n.read_at).length, refresh, markRead };
+  return { notices, unread: notices.filter((n) => !n.read_at).length, refresh, markRead, dismiss, restore };
 }

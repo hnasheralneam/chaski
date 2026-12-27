@@ -1,32 +1,43 @@
-import { useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 
 interface Props {
   open: boolean;
+  defaultDisplayName?: string;
   onClose: () => void;
   onJoin: (inviteUrl: string, displayName: string) => Promise<void>;
 }
 
-export function JoinServerDialog({ open, onClose, onJoin }: Props) {
+export function JoinServerDialog({ open, defaultDisplayName = '', onClose, onJoin }: Props) {
   const [inviteUrl, setInviteUrl] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [displayName, setDisplayName] = useState(defaultDisplayName);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setError('');
+      if (!displayName && defaultDisplayName) setDisplayName(defaultDisplayName);
+    }
+  }, [open, defaultDisplayName]);
 
   const submit = async () => {
     if (!inviteUrl.trim() || busy) return;
     setBusy(true);
+    setError('');
     try {
-      await onJoin(inviteUrl.trim(), displayName.trim() || 'Chaski');
+      await onJoin(inviteUrl.trim(), displayName.trim() || defaultDisplayName || 'Chaski');
       setInviteUrl('');
-      setDisplayName('');
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not join group server');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open={open} onClose={() => !busy && onClose()} maxWidth="xs" fullWidth>
       <DialogTitle>Join a group server</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
@@ -39,8 +50,9 @@ export function JoinServerDialog({ open, onClose, onJoin }: Props) {
             label="Invite link"
             placeholder="chaski://chat.example.com?invite=..."
             value={inviteUrl}
-            onChange={(e) => setInviteUrl(e.target.value)}
+            onChange={(e) => { setInviteUrl(e.target.value); setError(''); }}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
+            disabled={busy}
           />
           <TextField
             fullWidth
@@ -49,7 +61,9 @@ export function JoinServerDialog({ open, onClose, onJoin }: Props) {
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
+            disabled={busy}
           />
+          {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>

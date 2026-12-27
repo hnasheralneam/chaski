@@ -5,6 +5,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import RetryIcon from '@mui/icons-material/Refresh';
 import BranchIcon from '@mui/icons-material/CallSplit';
 import EditIcon from '@mui/icons-material/EditOutlined';
+import { copyText } from '../lib/clipboard';
 
 interface Props {
   text: string;
@@ -31,12 +32,9 @@ export const MessageActions = memo(function MessageActions({ text, quiet, models
   const [copied, setCopied] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyText(text)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard access needs a secure context; the text stays selectable.
     }
   };
   return (

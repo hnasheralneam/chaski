@@ -155,6 +155,7 @@ export interface Notice {
   urgent: boolean;
   created_at: string;
   read_at?: string;
+  dismissed_at?: string;
 }
 
 export interface ServerProblem {
@@ -427,6 +428,7 @@ export interface PeerChannel {
   remote_id: string;
   kind: 'channel' | 'dm';
   name: string;
+  role_scope?: string;
   peer_member_id?: string;
   peer_name?: string;
   activation: 'inherit' | 'mention_only' | 'always' | 'muted';
@@ -476,6 +478,20 @@ export interface PeerTypingEvent {
   sender_name: string;
   sender_type: 'human' | 'agent';
   active: boolean;
+}
+
+export interface PeerMessageEvent {
+  server_id: string;
+  channel_id: string;
+  message: PeerMessage;
+  at: number;
+}
+
+export interface PeerErrorEvent {
+  server_id: string;
+  code: string;
+  error: string;
+  at: number;
 }
 
 export interface PeerGrant {

@@ -10,7 +10,7 @@ import type { SettingsResponse, SettingsSectionTitle } from './lib/settings';
 import { clearDraft } from './lib/drafts';
 import { useColors } from './theme/appearance';
 import { m3Tokens, useScheme } from './theme/m3';
-import type { PluginSummary, Session, SessionEvent } from './types';
+import type { Notice, PluginSummary, Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
 import { useAttention } from './hooks/useAttention';
 import { useNotices } from './hooks/useNotices';
@@ -82,6 +82,7 @@ export function App() {
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [renaming, setRenaming] = useState<{ session: Session; title: string } | null>(null);
   const [toast, setToast] = useState('');
+  const [undoNotice, setUndoNotice] = useState<Notice | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSectionTitle; key: number } | undefined>();
   const settingsFocusKey = useRef(0);
   const openSetting = useCallback((section: SettingsSectionTitle) => {
@@ -102,7 +103,7 @@ export function App() {
   const live = useSessions(auth === 'ready', sessionId, showArchived, onError, initialSessions, focus?.id === sessionId ? focus.seq : undefined);
   const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
 
-  const { notices, unread, refresh: refreshNotices, markRead } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError, boot?.notices ?? null);
+  const { notices, unread, refresh: refreshNotices, markRead, dismiss: dismissNotices, restore: restoreNotices } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError, boot?.notices ?? null);
 
   const activeSession = view === 'chat' && sessionId
     ? (detail?.session.id === sessionId ? detail.session : sessions.find((s) => s.id === sessionId))
@@ -295,16 +296,25 @@ export function App() {
     try { return localStorage.getItem('chaski.dismissedBuild'); } catch { return null; }
   });
   const canSeeUpdates = auth === 'ready' && config && (!config.system.managed || (team?.username && team.is_admin));
+  const upgradeActive = updates?.upgrade?.state === 'downloading'
+    || updates?.upgrade?.state === 'waiting'
+    || updates?.upgrade?.state === 'restarting';
   useEffect(() => {
     if (!canSeeUpdates) { setUpdates(undefined); return; }
     let closed = false;
     let timer: number;
+    const delayFor = (s: UpdateStatus) =>
+      s.upgrade?.state === 'downloading' || s.upgrade?.state === 'waiting' || s.upgrade?.state === 'restarting'
+        ? 1500
+        : s.state === 'checking' && !s.failed
+          ? 5000
+          : 300000;
     async function refresh() {
       try {
         const status = await api.updates();
         if (closed) return;
         setUpdates(status);
-        timer = window.setTimeout(refresh, status.state === 'checking' && !status.failed ? 5000 : 300000);
+        timer = window.setTimeout(refresh, delayFor(status));
       } catch {
         if (!closed) {
           setUpdates(undefined);
@@ -315,12 +325,14 @@ export function App() {
     const initial = bootUpdatesRef.current;
     if (initial) {
       bootUpdatesRef.current = undefined;
-      timer = window.setTimeout(refresh, initial.state === 'checking' && !initial.failed ? 5000 : 300000);
+      timer = window.setTimeout(refresh, delayFor(initial));
+    } else if (upgradeActive) {
+      timer = window.setTimeout(refresh, 1500);
     } else {
       refresh();
     }
     return () => { closed = true; clearTimeout(timer); };
-  }, [canSeeUpdates, view, live.settingsVersion]);
+  }, [canSeeUpdates, view, live.settingsVersion, upgradeActive]);
   const availableBuild = canSeeUpdates ? updates?.available : undefined;
   const [upgrading, setUpgrading] = useState(false);
   const upgradeWorkspace = useCallback(async () => {
@@ -362,6 +374,21 @@ export function App() {
     enterpriseUrl: relayUrl,
     byokAllowed: team?.byok_allowed,
   });
+
+  const [visitedViews, setVisitedViews] = useState<string[]>([]);
+  const [visitedPlugins, setVisitedPlugins] = useState<string[]>([]);
+  useEffect(() => {
+    if (auth !== 'ready') {
+      setVisitedViews([]);
+      setVisitedPlugins([]);
+      return;
+    }
+    if (view !== 'chat' && view !== 'plugin') {
+      setVisitedViews((prev) => (prev.includes(view) ? prev : [...prev, view]));
+    } else if (view === 'plugin' && pluginId) {
+      setVisitedPlugins((prev) => (prev.includes(pluginId) ? prev : [...prev, pluginId]));
+    }
+  }, [auth, view, pluginId]);
 
   const list = (
     <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
@@ -413,53 +440,108 @@ export function App() {
             <GroupDraft key={sessionId} events={activeEvents(detail.events)} managed={!!config?.system.managed}
               ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
           {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
-          {view === 'chat' && !settingUp && (
-            <ChatPage
-              sessionId={sessionId}
-              live={live}
-              models={models}
-              modelLabels={modelLabels}
-              modelHints={modelHints}
-              defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
-              effortLevels={config?.effort_levels ?? {}}
-              showThinking={config?.settings.show_thinking ?? false}
-              autoContinue={config?.settings.auto_continue ?? true}
-              focusSeq={focusSeq}
-              isMobile={isMobile}
-              actions={actions}
-              onOpen={openChat}
-              onNew={startNew}
-              onInspect={setInspect}
-              onOpenDrawer={() => setDrawerOpen(true)}
-              attempt={attempt}
-              onError={onError}
-              desktopPlugin={findDesktopPlugin(plugins)}
-              onOpenPlugin={(id) => navigate('plugin', id)}
-              onStartPluginChat={startPluginChat}
-              onToast={setToast}
-              onPalette={openPalette}
-            />
+          {!settingUp && (
+            <Box sx={{ display: view === 'chat' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+              <ChatPage
+                sessionId={sessionId}
+                live={live}
+                models={models}
+                modelLabels={modelLabels}
+                modelHints={modelHints}
+                defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
+                effortLevels={config?.effort_levels ?? {}}
+                showThinking={config?.settings.show_thinking ?? false}
+                autoContinue={config?.settings.auto_continue ?? true}
+                focusSeq={focusSeq}
+                isMobile={isMobile}
+                actions={actions}
+                onOpen={openChat}
+                onNew={startNew}
+                onInspect={setInspect}
+                onOpenDrawer={() => setDrawerOpen(true)}
+                attempt={attempt}
+                onError={onError}
+                desktopPlugin={findDesktopPlugin(plugins)}
+                onOpenPlugin={(id) => navigate('plugin', id)}
+                onStartPluginChat={startPluginChat}
+                onToast={setToast}
+                onPalette={openPalette}
+              />
+            </Box>
           )}
-          {view !== 'chat' && auth === 'ready' && (
-            <Suspense fallback={<ViewFallback />}>
-              {view === 'groups' && <PeersView key={location.hash} isMobile={isMobile} models={models} modelLabels={modelLabels} version={live.peersVersion} typing={live.peerTyping} onStartChat={startPluginChat} onOpenWiki={() => navigate('wiki')} onToast={setToast} onError={onError} />}
-              {view === 'tasks' && <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />}
-              {view === 'usage' && <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />}
-              {view === 'wiki' && <WikiView isMobile={isMobile} onError={onError} />}
-              {view === 'tools' && <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />}
-              {view === 'settings' && <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} />}
-              {view === 'plugin' && pluginId && (
-                <PluginView
-                  key={pluginId}
-                  pluginId={pluginId}
-                  plugin={plugins.find((p) => p.id === pluginId)}
-                  onStartChat={startPluginChat}
-                  onToast={setToast}
-                  onPalette={openPalette}
-                  onError={onError}
-                />
+          {auth === 'ready' && (
+            <>
+              {(visitedViews.includes('groups') || view === 'groups') && (
+                <Box sx={{ display: view === 'groups' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <PeersView
+                      active={view === 'groups'}
+                      isMobile={isMobile}
+                      models={models}
+                      modelLabels={modelLabels}
+                      statusVersion={live.peerStatusVersion}
+                      lastMessage={live.lastPeerMessage}
+                      lastError={live.lastPeerError}
+                      typing={live.peerTyping}
+                      team={team}
+                      onStartChat={startPluginChat}
+                      onOpenWiki={(slug) => { location.hash = slug ? `/wiki/${slug}` : '/wiki'; }}
+                      onToast={setToast}
+                      onError={onError}
+                    />
+                  </Suspense>
+                </Box>
               )}
-            </Suspense>
+              {(visitedViews.includes('tasks') || view === 'tasks') && (
+                <Box sx={{ display: view === 'tasks' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />
+                  </Suspense>
+                </Box>
+              )}
+              {(visitedViews.includes('usage') || view === 'usage') && (
+                <Box sx={{ display: view === 'usage' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />
+                  </Suspense>
+                </Box>
+              )}
+              {(visitedViews.includes('wiki') || view === 'wiki') && (
+                <Box sx={{ display: view === 'wiki' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <WikiView isMobile={isMobile} onError={onError} />
+                  </Suspense>
+                </Box>
+              )}
+              {(visitedViews.includes('tools') || view === 'tools') && (
+                <Box sx={{ display: view === 'tools' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />
+                  </Suspense>
+                </Box>
+              )}
+              {(visitedViews.includes('settings') || view === 'settings') && (
+                <Box sx={{ display: view === 'settings' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} />
+                  </Suspense>
+                </Box>
+              )}
+              {[...new Set([...visitedPlugins, ...(view === 'plugin' && pluginId ? [pluginId] : [])])].map((pid) => (
+                <Box key={pid} sx={{ display: view === 'plugin' && pluginId === pid ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                  <Suspense fallback={<ViewFallback />}>
+                    <PluginView
+                      pluginId={pid}
+                      plugin={plugins.find((p) => p.id === pid)}
+                      onStartChat={startPluginChat}
+                      onToast={setToast}
+                      onPalette={openPalette}
+                      onError={onError}
+                    />
+                  </Suspense>
+                </Box>
+              ))}
+            </>
           )}
           {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
@@ -475,7 +557,7 @@ export function App() {
           <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
         </Suspense>
       )}
-      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onDismiss={(n) => markRead([n])} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
+      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onDismiss={(n) => { dismissNotices([n]); setUndoNotice(n); }} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
       <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>
@@ -489,6 +571,17 @@ export function App() {
         </DialogActions>
       </Dialog>
       <Snackbar open={Boolean(toast)} autoHideDuration={6000} onClose={() => setToast('')} message={toast} />
+      <Snackbar
+        open={Boolean(undoNotice)}
+        autoHideDuration={6000}
+        onClose={() => setUndoNotice(null)}
+        message={undoNotice ? `Dismissed “${undoNotice.title}”` : ''}
+        action={undoNotice ? (
+          <Button color="inherit" size="small" onClick={() => { restoreNotices([undoNotice]); setUndoNotice(null); }}>
+            Undo
+          </Button>
+        ) : undefined}
+      />
     </>
   );
 }
