@@ -1,0 +1,9 @@
+{
+  "name": "Playwright",
+  "description": "Full Playwright browser automation via @playwright/mcp (tabs, dialogs, file uploads, network logs, and accessibility snapshots).",
+  "icon": "globe",
+  "env": ["PLAYWRIGHT_MCP_URL"],
+  "mcp": {
+    "url": "${PLAYWRIGHT_MCP_URL}"
+  }
+}
