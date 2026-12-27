@@ -2,17 +2,52 @@
 <style>
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; flex-wrap: wrap; }
-  #status { flex: 1; min-width: 160px; color: var(--muted); }
-  #screen { flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 16px; overflow: hidden; background: #000; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
+  #status { flex: 1; min-width: 120px; color: var(--muted); font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  header button, #keys button { padding: 6px 10px; font-size: 13px; min-height: 36px; min-width: 36px; white-space: nowrap; touch-action: manipulation; }
+  button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+  #keys { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; flex-shrink: 0; }
+  #keys::-webkit-scrollbar { display: none; }
+  #keys[hidden] { display: none; }
+  #keys .sep { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; margin: 0 2px; }
+  #screen { flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 16px; overflow: hidden; background: #000; position: relative; }
+  #screen.zoomed { overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
   body.mine #screen { outline: 3px solid var(--primary); }
   #screen[hidden] { display: none; }
   #empty { margin: auto; max-width: 460px; padding: 24px; text-align: center; color: var(--muted); }
+  #rotate-hint { display: none; font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
+  #rotate-hint[data-show="1"] { display: block; }
 </style>
 <header>
   <span id="status" role="status">Connecting…</span>
-  <button id="control" hidden>Take control</button>
+  <div class="actions">
+    <button id="zoom" type="button" hidden title="Toggle fit to screen vs 1:1 size">1:1</button>
+    <button id="rotate" type="button" hidden title="Rotate to landscape for a larger view">Rotate</button>
+    <button id="kbd" type="button" hidden aria-pressed="false" title="Show on-screen keyboard and special keys">Keys</button>
+    <button id="control" type="button" hidden>Take control</button>
+  </div>
 </header>
+<div id="rotate-hint" role="note">Tip: rotate your device to landscape for a larger desktop view.</div>
+<div id="keys" hidden role="toolbar" aria-label="Special keys">
+  <button type="button" data-mod="ctrl" aria-pressed="false">Ctrl</button>
+  <button type="button" data-mod="alt" aria-pressed="false">Alt</button>
+  <button type="button" data-mod="shift" aria-pressed="false">Shift</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button type="button" data-key="Escape">Esc</button>
+  <button type="button" data-key="Tab">Tab</button>
+  <button type="button" data-key="Return">Enter</button>
+  <button type="button" data-key="BackSpace">Bksp</button>
+  <button type="button" data-key="Delete">Del</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button type="button" data-key="Left" aria-label="Left arrow">←</button>
+  <button type="button" data-key="Up" aria-label="Up arrow">↑</button>
+  <button type="button" data-key="Down" aria-label="Down arrow">↓</button>
+  <button type="button" data-key="Right" aria-label="Right arrow">→</button>
+  <span class="sep" aria-hidden="true"></span>
+  <button type="button" id="cad">Ctrl+Alt+Del</button>
+  <button type="button" id="osk" title="Focus desktop to raise keyboard">Keyboard</button>
+</div>
 <div id="screen" hidden></div>
 <div id="empty" hidden></div>
 <script type="module">/*SCRIPT*/</script>
