@@ -109,6 +109,46 @@ func (a *SessionActor) CancelQueued(id string) bool {
 	return false
 }
 
+// InterruptQueued cancels the active turn and moves a waiting message to the front so it runs next.
+// It reports false if the actor has ended or the message is no longer waiting.
+func (a *SessionActor) InterruptQueued(id string) bool {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return false
+	}
+	idx := -1
+	for i := range a.queue {
+		if a.queue[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		a.mu.Unlock()
+		return false
+	}
+	if idx > 0 {
+		msg := a.queue[idx]
+		copy(a.queue[1:idx+1], a.queue[:idx])
+		a.queue[0] = msg
+	}
+	a.held = false
+	cancel := a.cancelTurn
+	done := a.turnDone
+	a.broadcastQueueLocked()
+	a.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	a.signal()
+	return true
+}
+
 func (a *SessionActor) isClosed() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

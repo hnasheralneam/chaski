@@ -16,9 +16,10 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Server) registerPeerRoutes(mux *http.ServeMux) {
+func (s *Server) registerPeerRoutes(mux *routeMux) {
 	mux.HandleFunc("GET /api/peers/servers", s.handlePeerListServers)
 	mux.HandleFunc("POST /api/peers/servers/join", s.handlePeerJoinServer)
+	mux.HandleFunc("POST /api/peers/servers/rejoin-managed", s.handlePeerRejoinManaged)
 	mux.HandleFunc("PATCH /api/peers/servers/{id}", s.handlePeerUpdateServer)
 	mux.HandleFunc("DELETE /api/peers/servers/{id}", s.handlePeerLeaveServer)
 	mux.HandleFunc("GET /api/peers/servers/{id}/channels", s.handlePeerListChannels)
@@ -48,7 +49,38 @@ func (s *Server) handlePeerListServers(w http.ResponseWriter, r *http.Request) {
 		id = s.peers.IdentityID()
 	}
 	totalUnread, _ := s.store.TotalPeerUnread(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"identity_id": id, "servers": servers, "total_unread": totalUnread})
+	managedChatURL := ""
+	if s.team != nil {
+		if raw := s.team.Info().ChatURL; raw != "" {
+			if norm, _, err := peer.ParseInviteURI(raw); err == nil {
+				managedChatURL = norm
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"identity_id":      id,
+		"servers":          servers,
+		"total_unread":     totalUnread,
+		"managed_chat_url": managedChatURL,
+	})
+}
+
+func (s *Server) handlePeerRejoinManaged(w http.ResponseWriter, r *http.Request) {
+	if s.peers == nil || s.team == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("team chat is unavailable"))
+		return
+	}
+	info := s.team.Info()
+	if info.ChatURL == "" {
+		writeErr(w, http.StatusNotFound, errors.New("no team chat server is configured"))
+		return
+	}
+	srv, err := s.peers.RejoinManaged(r.Context(), info.ChatURL, cmp.Or(info.DisplayName, info.Username), s.team.ChatInvite)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, srv)
 }
 
 func (s *Server) handlePeerJoinServer(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +119,18 @@ func (s *Server) handlePeerUpdateServer(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Mode != nil && *req.Mode != "inbox_only" && *req.Mode != "auto_reply" {
+		writeErr(w, http.StatusBadRequest, errors.New("mode must be inbox_only or auto_reply"))
+		return
+	}
+	if req.DefaultActivation != nil && *req.DefaultActivation != "mention_only" && *req.DefaultActivation != "always" {
+		writeErr(w, http.StatusBadRequest, errors.New("default_activation must be mention_only or always"))
+		return
+	}
+	if req.DailyTurnLimit != nil && *req.DailyTurnLimit < 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("daily_turn_limit must be non-negative"))
 		return
 	}
 	patch := store.PeerServerPatch{
@@ -164,17 +208,20 @@ func (s *Server) handlePeerCreateChannel(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	var err error
+	var (
+		ch  store.PeerChannel
+		err error
+	)
 	if req.Kind == "dm" {
-		err = s.peers.OpenDM(r.Context(), id, req.PeerMemberID)
+		ch, err = s.peers.OpenDM(r.Context(), id, req.PeerMemberID)
 	} else {
-		err = s.peers.CreateChannel(r.Context(), id, req.Name)
+		ch, err = s.peers.CreateChannel(r.Context(), id, req.Name)
 	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeOK(w)
+	writeJSON(w, http.StatusOK, ch)
 }
 
 func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +253,6 @@ func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	_ = s.store.UpdatePeerChannel(r.Context(), id, nil, true)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"channel":          ch,
 		"messages":         msgs,
@@ -249,6 +295,12 @@ func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
 	if err := s.peers.SendHumanMessage(r.Context(), id, body, req.Attachments...); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if ch, err := s.store.GetPeerChannel(r.Context(), id); err == nil {
+		if srv, err := s.store.GetPeerServer(r.Context(), ch.ServerID); err == nil && srv.Status != "connected" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "queued": true})
+			return
+		}
 	}
 	writeOK(w)
 }

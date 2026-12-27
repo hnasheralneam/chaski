@@ -147,6 +147,36 @@ func (s *Server) handleReadNotices(w http.ResponseWriter, r *http.Request) {
 	writeOK(w)
 }
 
+func (s *Server) handleDismissNotices(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.DismissNotices(r.Context(), body.IDs); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handleRestoreNotices(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.store.RestoreNotices(r.Context(), body.IDs); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeOK(w)
+}
+
 func (s *Server) handlePushKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"key": s.push.PublicKey()})
 }

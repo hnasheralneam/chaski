@@ -114,8 +114,32 @@ func (m *Manager) CancelQueued(sessionID uuid.UUID, id string) bool {
 	return a != nil && a.CancelQueued(id)
 }
 
+// InterruptQueued cancels the active turn and moves a waiting message to the front so it runs next.
+// It reports false if the message is no longer waiting or the session has no actor.
+func (m *Manager) InterruptQueued(sessionID uuid.UUID, id string) bool {
+	a := m.lookup(sessionID)
+	return a != nil && a.InterruptQueued(id)
+}
+
 // IsBusy reports whether the session has a turn running. A session without an actor has none.
 func (m *Manager) IsBusy(sessionID uuid.UUID) bool {
 	a := m.lookup(sessionID)
 	return a != nil && a.IsBusy()
+}
+
+// ActiveCount returns the number of sessions currently running a turn.
+func (m *Manager) ActiveCount() int {
+	m.mu.Lock()
+	actors := make([]*SessionActor, 0, len(m.actors))
+	for _, a := range m.actors {
+		actors = append(actors, a)
+	}
+	m.mu.Unlock()
+	n := 0
+	for _, a := range actors {
+		if a.IsBusy() {
+			n++
+		}
+	}
+	return n
 }

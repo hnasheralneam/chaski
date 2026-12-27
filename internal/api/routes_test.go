@@ -19,6 +19,7 @@ import (
 	"chaski/internal/compaction"
 	"chaski/internal/config"
 	"chaski/internal/llm"
+	"chaski/internal/llmtest"
 	"chaski/internal/mcp"
 	"chaski/internal/notify"
 	"chaski/internal/schedule"
@@ -41,19 +42,15 @@ type site struct {
 // newSite serves the whole API with a model that answers "ok", or waits when the message says so.
 func newSite(t *testing.T, token string) *site {
 	ctx, st, ws := context.Background(), storetest.New(t), t.TempDir()
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			fmt.Fprint(w, `{"data":[{"model_name":"m","model_info":{"max_input_tokens":9000,"supports_vision":true}}]}`)
-			return
+	gateway := llmtest.New(func(req llmtest.Request) llmtest.Reply {
+		if last := req.Last(); last.Role == "user" && strings.Contains(last.Content, "HANG") {
+			return llmtest.Reply{Hang: true}
 		}
-		body, _ := io.ReadAll(r.Body)
-		if i := strings.LastIndex(string(body), `"role":"user"`); i >= 0 && strings.Contains(string(body), "HANG") && !strings.Contains(string(body), "Side question") {
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-			return
-		}
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
-	}))
+		return llmtest.Reply{Text: "ok"}
+	})
+	gateway.Model = "m"
+	gateway.MaxInputTokens = 9000
+	model := httptest.NewServer(gateway)
 	t.Cleanup(model.Close)
 	w, err := wiki.New(ws)
 	if err != nil {
@@ -231,9 +228,15 @@ func TestRunningASession(t *testing.T) {
 	s.do("DELETE", at+"/queue/"+qid, "", 200)
 	s.do("DELETE", at+"/queue/"+qid, "", 409)
 	s.do("PATCH", at+"/queue/"+qid, `{"text":"x"}`, 409)
+	s.do("POST", at+"/queue/"+qid+"/interrupt", "", 409)
+	raw = s.do("POST", at+"/messages", `{"text":"answer now"}`, 202)
+	qid2 := strings.Split(strings.Split(raw, `"id":"`)[1], `"`)[0]
+	s.do("POST", at+"/queue/"+qid2+"/interrupt", "", 200)
+	s.until(at, `"kind":"run/interrupted"`)
+	s.until(at, "answer now")
+	s.until(at, `"status":"idle"`)
 	s.do("DELETE", at+"/jobs/none", "", 404)
 	s.do("POST", at+"/stop", "", 200)
-	s.until(at, `"kind":"run/interrupted"`)
 	s.do("POST", at+"/queue/send", "", 200)
 	if raw := s.do("GET", at, "", 200); !strings.Contains(raw, `"header_outdated":true`) {
 		t.Fatal(raw)
@@ -259,6 +262,10 @@ func TestOtherEndpoints(t *testing.T) {
 	s.do("POST", "/api/push/test", "", 200)
 	s.do("POST", "/api/notices/read", `{"ids":[1]}`, 200)
 	s.do("POST", "/api/notices/read", `nope`, 400)
+	s.do("POST", "/api/notices/dismiss", `{"ids":[1]}`, 200)
+	s.do("POST", "/api/notices/dismiss", `nope`, 400)
+	s.do("POST", "/api/notices/restore", `{"ids":[1]}`, 200)
+	s.do("POST", "/api/notices/restore", `nope`, 400)
 	s.do("POST", "/api/push/subscriptions", `{"endpoint":"http://insecure","p256dh":"a","auth":"b"}`, 400)
 	s.do("POST", "/api/push/subscriptions", `{"endpoint":"https://push.example","p256dh":"a","auth":"b"}`, 200)
 	s.do("DELETE", "/api/push/subscriptions", `{"endpoint":"https://push.example"}`, 200)

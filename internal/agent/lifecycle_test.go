@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -85,6 +86,51 @@ func TestQueueEditAndCancel(t *testing.T) {
 	evs := h.wait("the edited message", func(evs []store.Event) bool { return count(evs, store.KindAssistantMessage, "ok") == 1 })
 	if count(evs, store.KindUserMessage, "fixed") != 1 || count(evs, store.KindUserMessage, "typo") != 0 || count(evs, store.KindUserMessage, "never mind") != 0 {
 		t.Fatal("the queue was not sent as edited")
+	}
+}
+
+func TestInterruptQueued(t *testing.T) {
+	h := newHarness(t, &config.Config{}, func(n int, req wireReq) string {
+		if n == 1 {
+			return "HANG"
+		}
+		last := req.Messages[len(req.Messages)-1]
+		return text("re: " + last.Content)
+	})
+	h.mgr.Queue(h.sess.ID, "first", "web")
+	h.asked(1)
+	later := h.mgr.Queue(h.sess.ID, "later", "web")
+	urgent := h.mgr.Queue(h.sess.ID, "urgent", "web")
+	if h.mgr.InterruptQueued(h.sess.ID, "nope") {
+		t.Fatal("unknown queued id should not interrupt")
+	}
+	if !h.mgr.InterruptQueued(h.sess.ID, urgent.ID) {
+		t.Fatal("expected InterruptQueued to succeed for waiting message")
+	}
+	evs := h.wait("both queued answers", func(evs []store.Event) bool {
+		return count(evs, store.KindAssistantMessage, "re: urgent") == 1 && count(evs, store.KindAssistantMessage, "re: later") == 1
+	})
+	h.idle()
+	if h.mgr.InterruptQueued(h.sess.ID, later.ID) {
+		t.Fatal("already-sent queued id should not interrupt")
+	}
+	var order []string
+	for _, ev := range evs {
+		if ev.Kind == store.KindUserMessage {
+			var p struct {
+				Content string `json:"content"`
+			}
+			if json.Unmarshal(ev.Payload, &p) == nil && p.Content != "" {
+				order = append(order, p.Content)
+			}
+		}
+	}
+	want := []string{"first", "urgent", "later"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("message order = %v, want %v", order, want)
+	}
+	if count(evs, store.KindRunInterrupted, "") != 1 {
+		t.Fatalf("expected 1 interrupted run, got %d", count(evs, store.KindRunInterrupted, ""))
 	}
 }
 
@@ -290,7 +336,7 @@ func TestQueueEditsWithoutAnActorStartNone(t *testing.T) {
 	h.mgr.mu.Lock()
 	before := len(h.mgr.actors)
 	h.mgr.mu.Unlock()
-	if h.mgr.EditQueued(id, "m1", "text") || h.mgr.CancelQueued(id, "m1") || h.mgr.IsBusy(id) {
+	if h.mgr.EditQueued(id, "m1", "text") || h.mgr.CancelQueued(id, "m1") || h.mgr.InterruptQueued(id, "m1") || h.mgr.IsBusy(id) {
 		t.Fatal("a session without an actor reported queue work")
 	}
 	h.mgr.mu.Lock()

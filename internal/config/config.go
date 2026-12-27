@@ -262,8 +262,19 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if cfg.Workspace.ConfigDir == "" {
 		cfg.Workspace.ConfigDir = "."
 	}
+	if cfg.Database.DSN == "" {
+		cfg.Database.DSN = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	}
 	// The shipped config names its model through LITELLM_MODEL, which may be empty until one is added in the browser.
 	maps.DeleteFunc(cfg.LiteLLM.Models, func(_ string, m ModelConfig) bool { return strings.TrimSpace(m.Model) == "" })
+	if len(cfg.LiteLLM.Models) == 0 {
+		if m := strings.TrimSpace(os.Getenv("LITELLM_MODEL")); m != "" {
+			if cfg.LiteLLM.Models == nil {
+				cfg.LiteLLM.Models = map[string]ModelConfig{}
+			}
+			cfg.LiteLLM.Models["main"] = ModelConfig{Model: m}
+		}
+	}
 	if cfg.LiteLLM.DefaultAlias == "" {
 		cfg.LiteLLM.DefaultAlias = "main"
 	}
