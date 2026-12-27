@@ -58,7 +58,12 @@ export interface Telemetry {
   prompt_tokens: number;
   cached_tokens: number;
   completion_tokens: number;
+  reasoning_tokens?: number;
+  preflight_ms?: number;
+  headers_ms?: number;
   ttft_ms: number;
+  ttft_reasoning_ms?: number;
+  ttft_content_ms?: number;
   decode_ms: number;
   total_ms: number;
   prefill_tps: number;
@@ -364,11 +369,13 @@ export interface SessionDetail {
   context_limit: number;
   /** Set once the model is known to accept only some reasoning efforts. */
   effort_levels: string[] | null;
-  children: Session[] | null;
+  children?: Session[] | null;
   jobs: Job[] | null;
   approvals: Approval[] | null;
-  /** The session still uses an older prompt or tool set than a new one would. */
-  header_outdated: boolean;
+  /** The session still uses an older prompt or tool set than a new one would. Absent from a delta response. */
+  header_outdated?: boolean;
+  /** Older events exist before events[0] and can be loaded on scroll-up. */
+  has_more?: boolean;
 }
 
 export interface SearchHit {

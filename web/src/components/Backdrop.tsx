@@ -49,7 +49,7 @@ export function Backdrop({ source, children }: { source: Exclude<BackdropSource,
       if (!live) return;
       setPicture(next);
       setState('done');
-      setAppearance({ pictureColor: pictureColor(img) });
+      setAppearance({ pictureColor: await pictureColor(img) });
       try { localStorage.setItem(KEY, JSON.stringify({ source, day: today(), picture: next } satisfies Kept)); } catch { /* a new one next time */ }
     })().catch(() => { if (live) setState('failed'); });
     return () => { live = false; };

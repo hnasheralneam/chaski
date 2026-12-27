@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import InspectIcon from '@mui/icons-material/DataObject';
@@ -48,7 +48,7 @@ function StepInput({ step }: { step: ToolStep }) {
   return <Box component="pre" sx={{ ...blockSx, maxHeight: 200, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>{body}</Box>;
 }
 
-export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
+export const ToolStepRow = memo(function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const pending = !step.result && running;
   const lost = !step.result && !running;
@@ -122,4 +122,4 @@ export function ToolStepRow({ step, running, live, workspace, onInspect, onOpenS
       </Collapse>
     </Box>
   );
-}
+});

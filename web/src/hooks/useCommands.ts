@@ -15,11 +15,13 @@ import SystemIcon from '@mui/icons-material/BrightnessAutoOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import KeyIcon from '@mui/icons-material/VpnKeyOutlined';
+import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import { exportURL } from '../api';
 import type { Command } from '../components/CommandPalette';
 import { DESTINATIONS, type View } from '../components/NavRail';
 import type { SessionActions } from '../components/SessionMenu';
 import { pluginIcon } from '../lib/pluginIcons';
+import { SETTINGS_SECTION_KEYWORDS, SETTINGS_SECTIONS, type SettingsSectionTitle } from '../lib/settings';
 import type { PluginSummary, Session } from '../types';
 
 interface Options {
@@ -31,6 +33,8 @@ interface Options {
   actions: SessionActions;
   onNew: () => void;
   onNavigate: (view: View, id?: string | null) => void;
+  onOpenSetting?: (section: SettingsSectionTitle) => void;
+  showUpdates?: boolean;
   onStop: (id: string) => void;
   onLogout?: () => void;
   enterpriseUrl?: string;
@@ -51,7 +55,7 @@ function download(url: string) {
 }
 
 /** What the command palette can run right now. */
-export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onStop, onLogout, enterpriseUrl, byokAllowed }: Options): Command[] {
+export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onOpenSetting, showUpdates, onStop, onLogout, enterpriseUrl, byokAllowed }: Options): Command[] {
   const { mode, setMode } = useColorScheme();
   const commands: Command[] = [{ id: 'new', group: 'Go to', label: 'New session', keywords: 'chat create start', Icon: AddIcon, run: onNew }];
 
@@ -83,6 +87,20 @@ export function useCommands({ view, pluginId, plugins, session, actions, onNew, 
 
   for (const t of THEMES) {
     if (t.mode !== (mode ?? 'system')) commands.push({ id: `theme-${t.mode}`, group: 'Theme', label: t.label, keywords: 'appearance mode color', Icon: t.Icon, run: () => setMode(t.mode) });
+  }
+  if (onOpenSetting) {
+    const sections = showUpdates ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.slice(1);
+    for (const section of sections) {
+      commands.push({
+        id: `setting-${section}`,
+        group: 'Settings',
+        label: section,
+        keywords: `settings ${SETTINGS_SECTION_KEYWORDS[section]}`,
+        searchOnly: true,
+        Icon: SettingsIcon,
+        run: () => onOpenSetting(section),
+      });
+    }
   }
   if (enterpriseUrl) {
     const go = (hash = '') => {

@@ -13,6 +13,8 @@ export interface Command {
   label: string;
   /** Other words that find this command. */
   keywords?: string;
+  /** Hide when the search box is empty so secondary items only appear while searching. */
+  searchOnly?: boolean;
   Icon: typeof SearchIcon;
   run: () => void;
 }
@@ -111,9 +113,15 @@ function Palette({ commands, sessions, currentId, onClose, onSelect }: Omit<Prop
     };
   }, [query]);
 
-  const commandItems: Item[] = commands
-    .filter((c) => !query || matches(`${c.label} ${c.keywords ?? ''}`, query))
+  const matchedCommands = commands.filter((c) => (query ? matches(`${c.label} ${c.keywords ?? ''}`, query) : !c.searchOnly));
+  const commandItems: Item[] = matchedCommands
+    .filter((c) => !c.searchOnly)
     .map((c) => ({ id: c.id, group: query ? 'Commands' : c.group, content: <Row Icon={c.Icon} label={c.label} />, run: c.run }));
+  const settingItems: Item[] = query
+    ? matchedCommands
+      .filter((c) => c.searchOnly)
+      .map((c) => ({ id: c.id, group: c.group, content: <Row Icon={c.Icon} label={c.label} />, run: c.run }))
+    : [];
   const sessionItems: Item[] = sessions
     .filter((s) => (query ? matches(s.title, query) : s.id !== currentId))
     .slice(0, RECENT)
@@ -121,7 +129,7 @@ function Palette({ commands, sessions, currentId, onClose, onSelect }: Omit<Prop
   // Message results arrive last and stay below the rest, so the highlighted row never moves under the user.
   const fresh = result?.q === query ? result : null;
   const hitItems: Item[] = (fresh?.hits ?? []).map((h) => ({ id: `hit-${h.session_id}-${h.seq}`, group: 'Messages', content: <Hit hit={h} />, run: () => onSelect(h.session_id, h.seq) }));
-  const items = query ? [...commandItems, ...sessionItems, ...hitItems] : [...sessionItems, ...commandItems];
+  const items = query ? [...commandItems, ...settingItems, ...sessionItems, ...hitItems] : [...sessionItems, ...commandItems];
   const active = Math.min(cursor, items.length - 1);
 
   const pick = (item?: Item) => {

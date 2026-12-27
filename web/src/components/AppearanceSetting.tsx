@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Button, ButtonBase, FormControlLabel, Stack, Switch, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { useColorScheme } from '@mui/material/styles';
 import SystemIcon from '@mui/icons-material/BrightnessAutoOutlined';
@@ -29,6 +29,8 @@ const COLORS: [string, string][] = [
 const BACKDROPS: { value: BackdropSource; label: string }[] = [
   { value: 'off', label: 'None' }, { value: 'bing', label: 'Bing' }, { value: 'nasa', label: 'NASA' }, { value: 'any', label: 'Both' },
 ];
+
+type PreviewStyle = (typeof STYLES)[number] & { colors: [string, string, string] };
 
 /** Three colors in one circle, like Android's palette previews. */
 function Preview({ colors: [top, left, right], size }: { colors: [string, string, string]; size: number }) {
@@ -69,10 +71,16 @@ export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
   const systemColor = useSystemColor();
   const source = sourceColor(a);
   const custom = source !== null && a.color !== 'picture' && a.color !== 'system' && !COLORS.some(([, c]) => c === a.color);
-  const previews = useMemo(() => STYLES.map((s) => {
-    const c = generate(source ?? BASE_COLOR, s.id)[scheme];
-    return { ...s, colors: [c.accent, c.secondaryContainer, c.tertiary] as [string, string, string] };
-  }), [source, scheme]);
+  // The style previews are generated when the color maths has loaded, which most browsers never need.
+  const [previews, setPreviews] = useState<PreviewStyle[]>([]);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(STYLES.map(async (s) => {
+      const c = (await generate(source ?? BASE_COLOR, s.id))[scheme];
+      return { ...s, colors: [c.accent, c.secondaryContainer, c.tertiary] as [string, string, string] };
+    })).then((list) => { if (live) setPreviews(list); }).catch(() => { /* the styles stay out until generation works */ });
+    return () => { live = false; };
+  }, [source, scheme]);
 
   const styles = (group: 'one' | 'many') => (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1, maxWidth: 480 }}>
@@ -91,7 +99,7 @@ export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
 
   const surprise = () => {
     const others = STYLES.filter((s) => s.id !== 'mono' && s.id !== a.style);
-    setAppearance({ color: randomColor(), style: others[Math.floor(Math.random() * others.length)].id });
+    void randomColor().then((color) => setAppearance({ color, style: others[Math.floor(Math.random() * others.length)].id }));
   };
   const original = chaski[scheme];
 

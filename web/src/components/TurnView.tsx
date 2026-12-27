@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useState } from 'react';
 import type { Streaming } from '../hooks/useSessions';
 import { Box, Button, ButtonBase, Collapse, Paper, Stack, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
@@ -121,8 +121,14 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
   }, [focusSeq, turn]);
 
   const { replace, branch } = actions;
-  const typed = user && (user.source === 'web' || user.source === 'discord');
-  const onRetry = replace && typed ? (model?: string) => replace(user, user.payload.content || '', model) : undefined;
+  // The callbacks stay the same between draws, so memoized rows below skip re-rendering while the answer streams.
+  const typed = Boolean(user && (user.source === 'web' || user.source === 'discord'));
+  const canRetry = Boolean(replace) && typed;
+  const retry = useCallback((model?: string) => (user && replace ? replace(user, user.payload.content || '', model) : undefined), [user, replace]);
+  const onRetry = canRetry ? retry : undefined;
+  const startOver = useCallback(() => retry() ?? Promise.resolve(), [retry]);
+  const replaceUser = useCallback((text: string) => (user && replace ? replace(user, text) : Promise.resolve()), [user, replace]);
+  const onBranch = useCallback(() => { if (answer) branch?.(answer.seq); }, [answer, branch]);
   const ending = last && !running ? turn.ending : undefined;
   const offerUnsent = last && !running && Boolean(actions.sendUnsent) && turn.unsent.length > 0;
   const shared = { running, liveOutput, workspace, showThinking, actions, endingSeq: ending?.seq, offerUnsent };
@@ -131,7 +137,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
 
   return (
     <Box component="article" data-turn={turn.key} sx={{ scrollMarginTop: 16 }}>
-      {user && <UserMessage event={user} onReplace={replace && ((text) => replace(user, text))} />}
+      {user && <UserMessage event={user} onReplace={replace && replaceUser} />}
 
       {foldable ? (
         <>
@@ -156,7 +162,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
         <Box sx={{ '&:hover .message-actions': { opacity: 1 } }}>
           <Markdown text={answer.payload.content} />
           <Box sx={{ mt: 0.75, ml: -0.75 }}>
-            <MessageActions text={answerText} models={models} modelLabels={modelLabels} onRetry={running ? undefined : onRetry} onBranch={branch && (() => branch(answer.seq))}>
+            <MessageActions text={answerText} models={models} modelLabels={modelLabels} onRetry={running ? undefined : onRetry} onBranch={branch && onBranch}>
               {stats.length > 0 && (
                 <ButtonBase
                   onClick={() => actions.inspect(answer)}
@@ -179,7 +185,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
           modelLabels={modelLabels}
           onContinue={actions.resume}
           onAlwaysContinue={actions.alwaysContinue}
-          onStartOver={onRetry && (() => onRetry())}
+          onStartOver={canRetry ? startOver : undefined}
         />
       )}
       {offerUnsent && (

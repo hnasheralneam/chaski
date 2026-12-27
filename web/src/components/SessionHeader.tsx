@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import BackIcon from '@mui/icons-material/ArrowBack';
+import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import FilesIcon from '@mui/icons-material/DifferenceOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -19,9 +20,13 @@ interface Props {
   onOpenDrawer: () => void;
   onOpenFiles: () => void;
   onOpenParent: (id: string) => void;
+  /** Toggle for the side desktop VNC panel, shown when the session uses the desktop MCP. */
+  onToggleDesktop?: () => void;
+  desktopOpen?: boolean;
+  desktopActive?: boolean;
 }
 
-export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent }: Props) {
+export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const session = detail?.session ?? null;
   const used = detail?.token_stats.total_tokens ?? 0;
@@ -54,6 +59,33 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
           </Stack>
         </Tooltip>
       )}
+      {session && onToggleDesktop && !isMobile && (
+        <Tooltip title={desktopOpen ? 'Hide desktop' : desktopActive ? 'Show live desktop' : 'Show desktop'}>
+          <IconButton
+            aria-label={desktopOpen ? 'Hide desktop viewer' : 'Show desktop viewer'}
+            aria-pressed={Boolean(desktopOpen)}
+            color={desktopOpen ? 'primary' : 'default'}
+            onClick={onToggleDesktop}
+            sx={{ position: 'relative' }}
+          >
+            <DesktopIcon sx={{ fontSize: 21 }} />
+            {desktopActive && !desktopOpen && (
+              <Box
+                aria-hidden
+                sx={{
+                  position: 'absolute',
+                  top: 7,
+                  right: 7,
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  bgcolor: m3Tokens.tertiary,
+                }}
+              />
+            )}
+          </IconButton>
+        </Tooltip>
+      )}
       {session && (!isMobile || session.parent_id) && <Tooltip title="Changed files"><IconButton aria-label="Changed files" onClick={onOpenFiles}><FilesIcon sx={{ fontSize: 21 }} /></IconButton></Tooltip>}
       {session && !session.parent_id && (
         <IconButton aria-label="Session actions" edge="end" onClick={(e) => setAnchor(e.currentTarget)}><MoreVertIcon /></IconButton>
@@ -69,6 +101,12 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
             <ListItemIcon><FilesIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Changed files</ListItemText>
           </MenuItem>,
+          ...(onToggleDesktop ? [
+            <MenuItem key="desktop" onClick={() => { setAnchor(null); onToggleDesktop(); }}>
+              <ListItemIcon><DesktopIcon fontSize="small" /></ListItemIcon>
+              <ListItemText>{desktopActive ? 'Open live desktop' : 'Open desktop'}</ListItemText>
+            </MenuItem>,
+          ] : []),
         ]}
       />
     </Stack>

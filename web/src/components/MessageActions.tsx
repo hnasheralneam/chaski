@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { IconButton, Menu, MenuItem, Stack, Tooltip } from '@mui/material';
 import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import CheckIcon from '@mui/icons-material/Check';
@@ -27,7 +27,7 @@ function Action({ label, icon, onClick }: { label: string; icon: ReactNode; onCl
 }
 
 /** Copy, edit, retry, and branch controls under a message. */
-export function MessageActions({ text, quiet, models = [], modelLabels = {}, onEdit, onRetry, onBranch, children }: Props) {
+export const MessageActions = memo(function MessageActions({ text, quiet, models = [], modelLabels = {}, onEdit, onRetry, onBranch, children }: Props) {
   const [copied, setCopied] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const copy = async () => {
@@ -59,4 +59,4 @@ export function MessageActions({ text, quiet, models = [], modelLabels = {}, onE
       )}
     </Stack>
   );
-}
+});

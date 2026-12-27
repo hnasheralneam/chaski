@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Box, Button, ButtonBase, Collapse, InputBase, Paper, Stack, Typography } from '@mui/material';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import JobIcon from '@mui/icons-material/TerminalOutlined';
@@ -40,7 +40,7 @@ interface Props {
   sending?: boolean;
 }
 
-export function UserMessage({ event, onReplace, sending: onItsWay }: Props) {
+export const UserMessage = memo(function UserMessage({ event, onReplace, sending: onItsWay }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const Icon = AUTOMATIC[event.source as keyof typeof AUTOMATIC];
@@ -88,4 +88,4 @@ export function UserMessage({ event, onReplace, sending: onItsWay }: Props) {
       </MessageActions>}
     </Stack>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Box, ButtonBase, Collapse, Typography } from '@mui/material';
 import ThinkIcon from '@mui/icons-material/PsychologyOutlined';
 import { m3Tokens } from '../theme/m3';
@@ -20,12 +20,12 @@ function summary(text: string, live: boolean): string {
   return pick.trim().split('\n')[0].replace(/[*_`#]+/g, '');
 }
 
-export function ThinkingRow({ text, live = false }: { text: string; live?: boolean }) {
+export const ThinkingRow = memo(function ThinkingRow({ text, live = false }: { text: string; live?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Box sx={{ my: 0.5 }}>
       <ButtonBase
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         sx={{ maxWidth: '100%', height: 32, gap: 0.75, pr: 1, borderRadius: '16px', justifyContent: 'flex-start', color: 'text.secondary', '&:hover, &.Mui-focusVisible': { color: 'text.primary' } }}
       >
@@ -33,9 +33,13 @@ export function ThinkingRow({ text, live = false }: { text: string; live?: boole
         <Typography variant="body2" sx={{ flexShrink: 0 }}>{live ? 'Thinking' : 'Thought'}</Typography>
         {!open && <Typography variant="body2" noWrap sx={{ minWidth: 0, opacity: 0.8, ...(live && shimmer) }}>{summary(text, live)}</Typography>}
       </ButtonBase>
-      <Collapse in={open} unmountOnExit>
-        <Box sx={{ pl: 2.75, py: 0.5, color: 'text.secondary', '& > *': { fontSize: 13.5 } }}><Markdown text={text} streaming={live} /></Box>
-      </Collapse>
+      {live ? (
+        open && <Box sx={{ pl: 2.75, py: 0.5, color: 'text.secondary', '& > *': { fontSize: 13.5 } }}><Markdown text={text} streaming /></Box>
+      ) : (
+        <Collapse in={open} timeout={150} unmountOnExit>
+          <Box sx={{ pl: 2.75, py: 0.5, color: 'text.secondary', '& > *': { fontSize: 13.5 } }}><Markdown text={text} /></Box>
+        </Collapse>
+      )}
     </Box>
   );
-}
+});

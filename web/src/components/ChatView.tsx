@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Fab, Stack, Typography } from '@mui/material';
+import { Box, CircularProgress, Fab, Stack, Typography } from '@mui/material';
 import DownIcon from '@mui/icons-material/ArrowDownward';
 import type { Live } from '../hooks/useSessions';
 import { useFeed, type Feed } from '../lib/feed';
@@ -27,6 +27,8 @@ interface Props {
   actions: ChatActions;
   /** A message on its way to the server. */
   pending?: SessionEvent;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => Promise<void> | void;
 }
 
 /** How many turns are drawn at a time. */
@@ -51,7 +53,7 @@ function Working({ label, since }: { label: (waitedMs: number) => string; since:
   );
 }
 
-export function ChatView({ detail, events, live, focusSeq, showThinking, models, modelLabels, actions, pending }: Props) {
+export function ChatView({ detail, events, live, focusSeq, showThinking, models, modelLabels, actions, pending, loadingOlder, onLoadOlder }: Props) {
   const { streaming, output } = useFeed(live);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -91,13 +93,24 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
 
   const firstRef = useRef(first);
   firstRef.current = first;
-  const reveal = (index: number) => {
+  const hasMoreRef = useRef(Boolean(detail.has_more));
+  hasMoreRef.current = Boolean(detail.has_more);
+  const loadingOlderRef = useRef(Boolean(loadingOlder));
+  loadingOlderRef.current = Boolean(loadingOlder);
+  const onLoadOlderRef = useRef(onLoadOlder);
+  onLoadOlderRef.current = onLoadOlder;
+
+  const saveAnchor = () => {
     const top = scroller.current?.querySelector<HTMLElement>('[data-turn]');
     if (top) anchor.current = { key: Number(top.dataset.turn), top: top.getBoundingClientRect().top };
+  };
+  const reveal = (index: number) => {
+    saveAnchor();
     setFrom(built.current[index].key);
   };
 
-  // What the reader sees stays in place when turns appear above it.
+  // What the reader sees stays in place when turns appear above it (either revealed locally or loaded from the server).
+  const firstTurnKey = turns[0]?.key ?? 0;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -108,7 +121,7 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
       if (turn) el.scrollTop += turn.getBoundingClientRect().top - anchor.current.top;
     }
     goal.current = anchor.current = undefined;
-  }, [from]);
+  }, [from, firstTurnKey]);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
@@ -117,7 +130,15 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     pinned.current = atBottom;
     setShowJump(!atBottom);
     // The turn being read is the last one to start in the upper third, or the last of all at the bottom.
-    if (el.scrollTop < 600 && firstRef.current > 0 && !anchor.current) reveal(Math.max(0, firstRef.current - PAGE));
+    if (el.scrollTop < 600 && !anchor.current) {
+      if (firstRef.current > 0) {
+        reveal(Math.max(0, firstRef.current - PAGE));
+      } else if (hasMoreRef.current && !loadingOlderRef.current && onLoadOlderRef.current) {
+        saveAnchor();
+        setFrom(0);
+        void onLoadOlderRef.current();
+      }
+    }
     const line = el.getBoundingClientRect().top + el.clientHeight / 3;
     const shown = [...el.querySelectorAll<HTMLElement>('[data-turn]')];
     const turn = shown.filter((t) => atBottom || t.getBoundingClientRect().top <= line).at(-1) ?? shown[0];
@@ -147,6 +168,17 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     return () => ro.disconnect();
   }, [onScroll]);
 
+  // Keep the latest message visible when the mobile on-screen keyboard resizes the visual viewport.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      if (pinned.current) requestAnimationFrame(toBottom);
+    };
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, []);
+
   useEffect(() => {
     if (!focusSeq) return;
     const turn = turns.find((t) => t.key <= focusSeq && focusSeq <= t.endSeq);
@@ -161,6 +193,11 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
       <Box ref={scroller} onScroll={onScroll} sx={{ height: '100%', overflow: 'auto', scrollbarColor: `${m3Tokens.outline} transparent` }}>
         <Stack ref={content} spacing={4} sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2, pb: 4 }}>
+          {loadingOlder && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
+              <CircularProgress size={20} aria-label="Loading earlier messages" />
+            </Box>
+          )}
           <MarkdownSession value={detail.session.id}>{turns.slice(first).map((t) => {
             const isLast = t === lastTurn;
             return (
