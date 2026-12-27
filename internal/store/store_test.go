@@ -12,6 +12,32 @@ import (
 	"chaski/internal/store/storetest"
 )
 
+func TestTimesAreUTC(t *testing.T) {
+	// pgx would give times in the server's zone, and the web app orders sessions by them.
+	saved := time.Local
+	time.Local = time.FixedZone("ahead", 6*60*60)
+	defer func() { time.Local = saved }()
+
+	st := storetest.New(t)
+	sess, err := st.CreateSession(context.Background(), NewSession{Title: "zones", WorkspacePath: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := st.AppendEvent(context.Background(), sess.ID, EventInput{Kind: KindUserMessage, Source: "web", Payload: map[string]any{"content": "hi"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.GetSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]time.Time{"created": sess.CreatedAt, "event": ev.CreatedAt, "updated": after.UpdatedAt} {
+		if at.Location() != time.UTC {
+			t.Errorf("%s time %s is in %s", name, at, at.Location())
+		}
+	}
+}
+
 func TestStoreParallelWritesFTSAndNotify(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

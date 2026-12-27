@@ -35,12 +35,24 @@ func (s *Store) Migrate(ctx context.Context) error {
 			name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 			return err
 		}
-		for _, name := range names {
-			var applied bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1)`, name).Scan(&applied); err != nil {
+		rows, err := tx.Query(ctx, `SELECT name FROM schema_migrations`)
+		if err != nil {
+			return err
+		}
+		applied := make(map[string]bool, len(names))
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
 				return err
 			}
-			if applied {
+			applied[n] = true
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, name := range names {
+			if applied[name] {
 				continue
 			}
 			sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)

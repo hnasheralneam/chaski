@@ -70,60 +70,43 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID uuid.UUID, in EventIn
 		}
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	var lastSeq int64
-	if err := tx.QueryRow(ctx, `SELECT last_seq FROM sessions WHERE id = $1 FOR UPDATE`, sessionID).Scan(&lastSeq); err != nil {
-		return nil, fmt.Errorf("lock session %s: %w", sessionID, err)
-	}
-	nextSeq := lastSeq + 1
-
+	// One statement, so the append holds a pooled connection and the session row's lock for a single round trip.
+	// Appenders to one session queue on the UPDATE's row lock, and each reads the last_seq the previous one left.
+	// pg_notify reaches listeners when the statement commits, together with the event.
 	var ev Event
-	err = tx.QueryRow(ctx, `
-		INSERT INTO session_events (session_id, seq, kind, source, payload, telemetry, search_text)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, session_id, seq, kind, source, payload, telemetry, created_at
-	`, sessionID, nextSeq, in.Kind, in.Source, payloadBytes, telemetryBytes, searchText).Scan(
+	var ignored string // pg_notify returns void; it sits in the list so that it runs with the statement
+	err = s.pool.QueryRow(ctx, `
+		WITH s AS (
+			UPDATE sessions SET last_seq = last_seq + 1, updated_at = now(), seen_at = NULL
+			WHERE id = $1
+			RETURNING id, last_seq
+		), e AS (
+			INSERT INTO session_events (session_id, seq, kind, source, payload, telemetry, search_text)
+			SELECT s.id, s.last_seq, $2, $3, $4, $5, $6 FROM s
+			RETURNING id, session_id, seq, kind, source, payload, telemetry, created_at
+		)
+		SELECT e.id, e.session_id, e.seq, e.kind, e.source, e.payload, e.telemetry, e.created_at,
+			pg_notify($7, format('{"kind":%s,"seq":%s,"session_id":%s,"type":"event"}',
+				to_json(e.kind), e.seq, to_json(e.session_id::text)))
+		FROM e
+	`, sessionID, in.Kind, in.Source, payloadBytes, telemetryBytes, searchText, NotifyChannel).Scan(
 		&ev.ID, &ev.SessionID, &ev.Seq, &ev.Kind, &ev.Source,
-		&ev.Payload, &ev.Telemetry, &ev.CreatedAt,
+		&ev.Payload, &ev.Telemetry, &ev.CreatedAt, &ignored,
 	)
 	if err != nil {
-		return nil, err
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE sessions SET last_seq = $2, updated_at = now(), seen_at = NULL
-		WHERE id = $1 AND last_seq = $3`, sessionID, nextSeq, lastSeq); err != nil {
-		return nil, err
-	}
-
-	note, _ := json.Marshal(map[string]any{
-		"type":       "event",
-		"session_id": sessionID.String(),
-		"seq":        nextSeq,
-		"kind":       in.Kind,
-	})
-	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel, string(note)); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		// No row comes back only for a session that does not exist, which callers tell by ErrNoRows.
+		return nil, fmt.Errorf("lock session %s: %w", sessionID, err)
 	}
 	return &ev, nil
 }
 
-// ReadEventsRange returns events in seq order from the database. Request bodies are omitted because they are rebuilt from the log on demand.
+// ReadEventsRange returns events in seq order from the database.
 func (s *Store) ReadEventsRange(ctx context.Context, sessionID uuid.UUID, startSeq, endSeq int64) ([]Event, error) {
 	if startSeq < 1 {
 		startSeq = 1
 	}
 	query := `
-		SELECT id, session_id, seq, kind, source, payload - 'request_json', telemetry, created_at
+		SELECT id, session_id, seq, kind, source, payload, telemetry, created_at
 		FROM session_events
 		WHERE session_id = $1 AND seq >= $2`
 	args := []any{sessionID, startSeq}

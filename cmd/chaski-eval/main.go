@@ -237,7 +237,7 @@ func (r *run) answerApprovals() {
 func (r *run) waitForJobs() {
 	for quiet := 0; quiet < 10 && r.ctx.Err() == nil; time.Sleep(200 * time.Millisecond) {
 		quiet++
-		if sess, err := r.store.GetSession(r.ctx, r.session); err != nil || sess.Status != "idle" {
+		if sess, err := r.store.GetSessionMeta(r.ctx, r.session); err != nil || sess.Status != "idle" {
 			quiet = 0
 		}
 		for _, j := range r.mgr.Jobs(r.session) {

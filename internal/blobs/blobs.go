@@ -36,8 +36,9 @@ var ErrNotImage = errors.New("not a PNG, JPEG, GIF, or WebP image")
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type Store struct {
-	dir string
-	db  *store.Store
+	dir  string
+	db   *store.Store
+	urls dataURLs
 }
 
 func New(dir string, db *store.Store) *Store {
@@ -136,13 +137,19 @@ func encode(img image.Image) ([]byte, string, error) {
 	return buf.Bytes(), "image/jpeg", err
 }
 
-// DataURL returns an image in the form model requests carry it.
+// DataURL returns an image in the form model requests carry it. The images used most recently are kept encoded.
 func (s *Store) DataURL(a store.Attachment) (string, error) {
+	k := urlKey{a.SHA256, a.Mime}
+	if url, ok := s.urls.get(k); ok {
+		return url, nil
+	}
 	data, err := s.Read(a.SHA256)
 	if err != nil {
 		return "", err
 	}
-	return "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+	url := "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	s.urls.put(k, url)
+	return url, nil
 }
 
 // Receive stores a file the user sent. Images become part of the conversation; anything else is saved under its
