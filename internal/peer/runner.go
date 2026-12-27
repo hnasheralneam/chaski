@@ -14,6 +14,7 @@ import (
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 const peerSystemPrompt = `You are a Chaski peer assistant representing your owner in an external group or direct chat.
@@ -103,9 +104,9 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	wire := buildPeerMessages(srv, ch, granted, history, ownerInstruction)
 	silent := false
 	var finalText string
-	_ = m.SendFrame(srv.ID, wireFrame{Type: "typing", ChannelID: ch.RemoteID, SenderType: "agent", Active: true})
+	_ = m.SendFrame(srv.ID, proto.Frame{Type: proto.FrameTyping, ChannelID: ch.RemoteID, SenderType: "agent", Active: true})
 	defer func() {
-		_ = m.SendFrame(srv.ID, wireFrame{Type: "typing", ChannelID: ch.RemoteID, SenderType: "agent", Active: false})
+		_ = m.SendFrame(srv.ID, proto.Frame{Type: proto.FrameTyping, ChannelID: ch.RemoteID, SenderType: "agent", Active: false})
 	}()
 
 	for step := 0; step < 5; step++ {
@@ -144,8 +145,8 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	if ownerInstruction != "" {
 		hop = 0
 	}
-	return m.SendFrame(srv.ID, wireFrame{
-		Type: "message.send", ChannelID: ch.RemoteID, SenderType: "agent", Body: finalText, HopCount: hop,
+	return m.SendFrame(srv.ID, proto.Frame{
+		Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: finalText, HopCount: hop,
 	})
 }
 

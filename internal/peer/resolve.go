@@ -8,6 +8,7 @@ import (
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 type ResolveInput struct {
@@ -55,8 +56,8 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 			return err
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": "replied_custom", "channel_id": ch.ID})
-		return m.SendFrame(srv.ID, wireFrame{
-			Type: "message.send", ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
+		return m.SendFrame(srv.ID, proto.Frame{
+			Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
 		})
 
 	case "allow_once":
@@ -65,8 +66,8 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 				return err
 			}
 			m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
-			return m.SendFrame(srv.ID, wireFrame{
-				Type: "message.send", ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
+			return m.SendFrame(srv.ID, proto.Frame{
+				Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
 			})
 		}
 		if err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", strings.Join(slugs, ",")); err != nil {

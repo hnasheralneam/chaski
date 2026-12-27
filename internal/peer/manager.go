@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 const (
@@ -57,9 +58,9 @@ const maxPeerTurns = 4
 
 type serverConn struct {
 	cancel  context.CancelFunc
-	sendCh  chan wireFrame
+	sendCh  chan proto.Frame
 	mu      sync.RWMutex
-	members []wireMember
+	members []proto.Member
 	token   string
 }
 
@@ -125,7 +126,7 @@ func (m *Manager) emit(eventType string, data any) {
 }
 
 func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string) (store.PeerServer, error) {
-	baseURL, inviteCode, err := ParseInviteURI(inviteURI)
+	baseURL, inviteCode, err := proto.ParseInviteURI(inviteURI)
 	if err != nil {
 		return store.PeerServer{}, err
 	}
@@ -168,7 +169,7 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 
 // JoinManaged joins the organization's chat server, once: a user who leaves it is not brought back.
 func (m *Manager) JoinManaged(ctx context.Context, address, displayName string, invite func(context.Context) (string, error)) error {
-	normalized, _, err := ParseInviteURI(address)
+	normalized, _, err := proto.ParseInviteURI(address)
 	if err != nil {
 		return err
 	}
@@ -216,7 +217,7 @@ func (m *Manager) LeaveServer(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (m *Manager) Members(serverID uuid.UUID) []wireMember {
+func (m *Manager) Members(serverID uuid.UUID) []proto.Member {
 	m.mu.Lock()
 	sc := m.conns[serverID]
 	m.mu.Unlock()
@@ -225,12 +226,19 @@ func (m *Manager) Members(serverID uuid.UUID) []wireMember {
 	}
 	sc.mu.RLock()
 	defer sc.mu.RUnlock()
-	out := make([]wireMember, len(sc.members))
+	out := make([]proto.Member, len(sc.members))
 	copy(out, sc.members)
 	return out
 }
 
-func (m *Manager) SendFrame(serverID uuid.UUID, f wireFrame) error {
+func (m *Manager) SendFrame(serverID uuid.UUID, f proto.Frame) error {
+	if f.Type == proto.FrameMessageSend {
+		body, err := proto.ValidateMessageBody(f.Body, len(f.Attachments))
+		if err != nil {
+			return err
+		}
+		f.Body = body
+	}
 	m.mu.Lock()
 	sc := m.conns[serverID]
 	m.mu.Unlock()
@@ -250,12 +258,12 @@ func (m *Manager) SendHumanMessage(ctx context.Context, channelID uuid.UUID, bod
 	if err != nil {
 		return err
 	}
-	var wireAtts []wireAttachment
+	var wireAtts []proto.Attachment
 	for _, a := range attachments {
-		wireAtts = append(wireAtts, wireAttachment{ID: a.ID, Name: a.Name, ContentType: a.ContentType, Size: a.Size})
+		wireAtts = append(wireAtts, proto.Attachment{ID: a.ID, Name: a.Name, ContentType: a.ContentType, Size: a.Size})
 	}
-	return m.SendFrame(ch.ServerID, wireFrame{
-		Type: "message.send", ChannelID: ch.RemoteID, SenderType: "human", Body: body, Attachments: wireAtts, HopCount: 0,
+	return m.SendFrame(ch.ServerID, proto.Frame{
+		Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "human", Body: body, Attachments: wireAtts, HopCount: 0,
 	})
 }
 
@@ -267,8 +275,8 @@ func (m *Manager) SendTyping(ctx context.Context, channelID uuid.UUID, senderTyp
 	if senderType != "agent" {
 		senderType = "human"
 	}
-	return m.SendFrame(ch.ServerID, wireFrame{
-		Type: "typing", ChannelID: ch.RemoteID, SenderType: senderType, Active: active,
+	return m.SendFrame(ch.ServerID, proto.Frame{
+		Type: proto.FrameTyping, ChannelID: ch.RemoteID, SenderType: senderType, Active: active,
 	})
 }
 
@@ -283,7 +291,7 @@ func (m *Manager) MarkChannelRead(ctx context.Context, channelID uuid.UUID, seq 
 	if err := m.store.UpdatePeerChannel(ctx, channelID, nil, true); err != nil {
 		return err
 	}
-	_ = m.SendFrame(ch.ServerID, wireFrame{Type: "channel.read", ChannelID: ch.RemoteID, Seq: seq})
+	_ = m.SendFrame(ch.ServerID, proto.Frame{Type: proto.FrameChannelRead, ChannelID: ch.RemoteID, Seq: seq})
 	m.emit("peer_status", map[string]any{"server_id": ch.ServerID})
 	return nil
 }
@@ -362,17 +370,17 @@ func (m *Manager) DownloadAttachment(ctx context.Context, serverID uuid.UUID, at
 }
 
 func (m *Manager) CreateChannel(ctx context.Context, serverID uuid.UUID, name string) error {
-	return m.SendFrame(serverID, wireFrame{Type: "channel.create", Name: name})
+	return m.SendFrame(serverID, proto.Frame{Type: proto.FrameChannelCreate, Name: name})
 }
 
 func (m *Manager) OpenDM(ctx context.Context, serverID uuid.UUID, peerMemberID string) error {
-	return m.SendFrame(serverID, wireFrame{Type: "dm.open", PeerID: peerMemberID})
+	return m.SendFrame(serverID, proto.Frame{Type: proto.FrameDMOpen, PeerID: peerMemberID})
 }
 
 func (m *Manager) startConn(srv store.PeerServer, invite string) {
 	m.stopConn(srv.ID)
 	cctx, cancel := context.WithCancel(m.ctx)
-	sc := &serverConn{cancel: cancel, sendCh: make(chan wireFrame, 64)}
+	sc := &serverConn{cancel: cancel, sendCh: make(chan proto.Frame, 64)}
 	m.mu.Lock()
 	m.conns[srv.ID] = sc
 	m.mu.Unlock()
@@ -388,62 +396,66 @@ func (m *Manager) stopConn(id uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCode, expectedFingerprint string) (*websocket.Conn, wireFrame, error) {
+func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCode, expectedFingerprint string) (*websocket.Conn, proto.Frame, error) {
+	displayName, err := proto.ValidateDisplayName(displayName)
+	if err != nil {
+		return nil, proto.Frame{}, err
+	}
 	wsURL := strings.TrimRight(baseURL, "/") + "/v1/ws"
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
-		return nil, wireFrame{}, fmt.Errorf("connect %s: %w", wsURL, err)
+		return nil, proto.Frame{}, fmt.Errorf("connect %s: %w", wsURL, err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	if err := conn.WriteJSON(wireFrame{
-		Type: "hello", Protocol: ProtocolVersion, PubKey: encodeKey(m.identity.Pub),
+	if err := conn.WriteJSON(proto.Frame{
+		Type: proto.FrameHello, Protocol: proto.ProtocolVersion, PubKey: proto.EncodeKey(m.identity.Pub),
 		DisplayName: displayName, InviteCode: inviteCode,
 	}); err != nil {
 		conn.Close()
-		return nil, wireFrame{}, err
+		return nil, proto.Frame{}, err
 	}
-	var ch wireFrame
+	var ch proto.Frame
 	if err := conn.ReadJSON(&ch); err != nil {
 		conn.Close()
-		return nil, wireFrame{}, err
+		return nil, proto.Frame{}, err
 	}
-	if ch.Type == "error" {
+	if ch.Type == proto.FrameError {
 		conn.Close()
-		return nil, wireFrame{}, errors.New(ch.ErrMessage)
+		return nil, proto.Frame{}, errors.New(ch.ErrMessage)
 	}
-	if ch.Type != "challenge" {
+	if ch.Type != proto.FrameChallenge {
 		conn.Close()
-		return nil, wireFrame{}, fmt.Errorf("unexpected handshake frame: %s", ch.Type)
+		return nil, proto.Frame{}, fmt.Errorf("unexpected handshake frame: %s", ch.Type)
 	}
 	if ch.ServerFingerprint == "" {
 		conn.Close()
-		return nil, wireFrame{}, errors.New("server did not identify itself")
+		return nil, proto.Frame{}, errors.New("server did not identify itself")
 	}
 	if expectedFingerprint != "" && ch.ServerFingerprint != expectedFingerprint {
 		conn.Close()
-		return nil, wireFrame{}, fmt.Errorf("server fingerprint changed: expected %s, got %s", expectedFingerprint, ch.ServerFingerprint)
+		return nil, proto.Frame{}, fmt.Errorf("server fingerprint changed: expected %s, got %s", expectedFingerprint, ch.ServerFingerprint)
 	}
 	sig := m.identity.SignChallenge(ch.Nonce, ch.ServerFingerprint)
-	if err := conn.WriteJSON(wireFrame{Type: "auth", Signature: sig}); err != nil {
+	if err := conn.WriteJSON(proto.Frame{Type: proto.FrameAuth, Signature: sig}); err != nil {
 		conn.Close()
-		return nil, wireFrame{}, err
+		return nil, proto.Frame{}, err
 	}
-	var ready wireFrame
+	var ready proto.Frame
 	if err := conn.ReadJSON(&ready); err != nil {
 		conn.Close()
-		return nil, wireFrame{}, err
+		return nil, proto.Frame{}, err
 	}
-	if ready.Type == "error" {
+	if ready.Type == proto.FrameError {
 		conn.Close()
-		return nil, wireFrame{}, errors.New(ready.ErrMessage)
+		return nil, proto.Frame{}, errors.New(ready.ErrMessage)
 	}
-	if ready.Type != "ready" {
+	if ready.Type != proto.FrameReady {
 		conn.Close()
-		return nil, wireFrame{}, fmt.Errorf("expected ready, got %s", ready.Type)
+		return nil, proto.Frame{}, fmt.Errorf("expected ready, got %s", ready.Type)
 	}
 	if ready.ServerFingerprint != ch.ServerFingerprint || ready.ServerID != ch.ServerID {
 		conn.Close()
-		return nil, wireFrame{}, errors.New("server identity changed during the handshake")
+		return nil, proto.Frame{}, errors.New("server identity changed during the handshake")
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	return conn, ready, nil
@@ -488,7 +500,7 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 	}
 }
 
-func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerServer, ready wireFrame) {
+func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerServer, ready proto.Frame) {
 	httpBase := wsToHTTP(srv.URL)
 	client := &http.Client{Timeout: 10 * time.Second}
 	for _, rc := range ready.Channels {
@@ -506,7 +518,7 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 			continue
 		}
 		var out struct {
-			Messages []wireMessage `json:"messages"`
+			Messages []proto.Message `json:"messages"`
 		}
 		if resp.StatusCode == 200 {
 			_ = json.NewDecoder(io.LimitReader(resp.Body, 11<<20)).Decode(&out)
@@ -542,12 +554,12 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 	}()
 
 	for {
-		var f wireFrame
+		var f proto.Frame
 		if err := conn.ReadJSON(&f); err != nil {
 			break
 		}
 		switch f.Type {
-		case "channel.new":
+		case proto.FrameChannelNew:
 			if f.Channel != nil {
 				_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 					ServerID: srv.ID, RemoteID: f.Channel.ID, Kind: f.Channel.Kind, Name: f.Channel.Name,
@@ -555,7 +567,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				})
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
-		case "channels.sync":
+		case proto.FrameChannelsSync:
 			for _, rc := range f.Channels {
 				_, _ = m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 					ServerID: srv.ID, RemoteID: rc.ID, Kind: rc.Kind, Name: rc.Name,
@@ -563,7 +575,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				})
 			}
 			m.emit("peer_status", map[string]any{"server_id": srv.ID})
-		case "member.new":
+		case proto.FrameMemberNew:
 			if f.Member != nil {
 				sc.mu.Lock()
 				replaced := false
@@ -580,7 +592,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				sc.mu.Unlock()
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
-		case "member.removed":
+		case proto.FrameMemberRemoved:
 			if f.MemberID != "" {
 				sc.mu.Lock()
 				kept := sc.members[:0]
@@ -593,7 +605,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				sc.mu.Unlock()
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
-		case "presence.update":
+		case proto.FramePresenceUpdate:
 			if f.MemberID != "" {
 				sc.mu.Lock()
 				for i := range sc.members {
@@ -605,7 +617,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				sc.mu.Unlock()
 				m.emit("peer_status", map[string]any{"server_id": srv.ID})
 			}
-		case "typing":
+		case proto.FrameTyping:
 			if ch, err := m.store.GetPeerChannelByRemote(ctx, srv.ID, f.ChannelID); err == nil {
 				m.emit("peer_typing", map[string]any{
 					"server_id":   srv.ID,
@@ -616,7 +628,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 					"active":      f.Active,
 				})
 			}
-		case "message.new":
+		case proto.FrameMessageNew:
 			if f.Message != nil {
 				m.handleIncomingMessage(ctx, srv.ID, *f.Message)
 			}
@@ -625,7 +637,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 	<-done
 }
 
-func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID, wm wireMessage) {
+func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID, wm proto.Message) {
 	srv, err := m.store.GetPeerServer(ctx, serverID)
 	if err != nil {
 		return
@@ -671,7 +683,7 @@ func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID,
 	m.startTurn(srv, ch, msg, "", "")
 }
 
-func wireToStoreAttachments(atts []wireAttachment) []store.PeerAttachment {
+func wireToStoreAttachments(atts []proto.Attachment) []store.PeerAttachment {
 	if len(atts) == 0 {
 		return nil
 	}

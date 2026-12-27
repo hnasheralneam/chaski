@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 type Identity struct {
@@ -18,7 +20,7 @@ func LoadOrCreateIdentity(configDir string) (Identity, error) {
 	p := filepath.Join(configDir, "peer_identity.key")
 	raw, err := os.ReadFile(p)
 	if err == nil {
-		b, err := decodeKey(strings.TrimSpace(string(raw)))
+		b, err := proto.DecodeKey(strings.TrimSpace(string(raw)))
 		if err != nil || len(b) != ed25519.PrivateKeySize {
 			return Identity{}, errors.New("corrupt peer_identity.key")
 		}
@@ -35,14 +37,14 @@ func LoadOrCreateIdentity(configDir string) (Identity, error) {
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		return Identity{}, err
 	}
-	if err := os.WriteFile(p, []byte(encodeKey(priv)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(proto.EncodeKey(priv)+"\n"), 0o600); err != nil {
 		return Identity{}, err
 	}
 	return Identity{Pub: pub, Priv: priv}, nil
 }
 
-func (id Identity) PeerID() string { return PeerID(id.Pub) }
+func (id Identity) PeerID() string { return proto.PeerID(id.Pub) }
 
 func (id Identity) SignChallenge(nonce, serverFingerprint string) string {
-	return encodeKey(ed25519.Sign(id.Priv, ChallengePayload(nonce, serverFingerprint)))
+	return proto.EncodeKey(ed25519.Sign(id.Priv, proto.ChallengePayload(nonce, serverFingerprint)))
 }

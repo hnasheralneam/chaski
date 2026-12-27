@@ -19,6 +19,7 @@ import (
 	"chaski/internal/wiki"
 
 	"github.com/gorilla/websocket"
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 type recordingLLM struct {
@@ -42,22 +43,22 @@ func (r *recordingLLM) StreamChat(_ context.Context, req llm.ChatRequest, _ func
 type fakeRelay struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
-	sent    []wireFrame
+	sent    []proto.Frame
 	fp      string
 	up      websocket.Upgrader
-	members []wireMember
+	members []proto.Member
 }
 
 func newFakeRelay() *fakeRelay {
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	fr := &fakeRelay{
-		fp: PeerID(pub),
+		fp: proto.PeerID(pub),
 		up: websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/ws", fr.handleWS)
 	mux.HandleFunc("/v1/channels/", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"messages": []wireMessage{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"messages": []proto.Message{}})
 	})
 	fr.srv = httptest.NewServer(mux)
 	return fr
@@ -72,30 +73,30 @@ func (f *fakeRelay) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-	var hello wireFrame
+	var hello proto.Frame
 	if err := conn.ReadJSON(&hello); err != nil {
 		return
 	}
-	_ = conn.WriteJSON(wireFrame{Type: "challenge", Nonce: "n1", ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: f.fp})
-	var auth wireFrame
+	_ = conn.WriteJSON(proto.Frame{Type: "challenge", Nonce: "n1", ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: f.fp})
+	var auth proto.Frame
 	if err := conn.ReadJSON(&auth); err != nil {
 		return
 	}
-	pubBytes, _ := decodeKey(hello.PubKey)
-	memberID := PeerID(ed25519.PublicKey(pubBytes))
+	pubBytes, _ := proto.DecodeKey(hello.PubKey)
+	memberID := proto.PeerID(ed25519.PublicKey(pubBytes))
 	f.mu.Lock()
-	f.members = append(f.members, wireMember{ID: memberID, DisplayName: hello.DisplayName, Role: "member"})
-	members := append([]wireMember(nil), f.members...)
+	f.members = append(f.members, proto.Member{ID: memberID, DisplayName: hello.DisplayName, Role: "member"})
+	members := append([]proto.Member(nil), f.members...)
 	f.mu.Unlock()
 
-	_ = conn.WriteJSON(wireFrame{
+	_ = conn.WriteJSON(proto.Frame{
 		Type: "ready", MemberID: memberID, SessionToken: "tok",
 		ServerID: "srv1", ServerName: "Test Club", ServerFingerprint: f.fp,
-		Channels: []wireChannel{{ID: "general", Kind: "channel", Name: "general"}},
+		Channels: []proto.Channel{{ID: "general", Kind: "channel", Name: "general"}},
 		Members:  members,
 	})
 	for {
-		var frame wireFrame
+		var frame proto.Frame
 		if err := conn.ReadJSON(&frame); err != nil {
 			return
 		}
@@ -106,11 +107,11 @@ func (f *fakeRelay) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestParseInviteURI(t *testing.T) {
-	u, code, err := ParseInviteURI("chaski://chat.example.com?invite=abc123")
+	u, code, err := proto.ParseInviteURI("chaski://chat.example.com?invite=abc123")
 	if err != nil || u != "wss://chat.example.com" || code != "abc123" {
 		t.Fatalf("got u=%q code=%q err=%v", u, code, err)
 	}
-	u, code, err = ParseInviteURI("chaski://localhost:8090?invite=xyz")
+	u, code, err = proto.ParseInviteURI("chaski://localhost:8090?invite=xyz")
 	if err != nil || u != "ws://localhost:8090" || code != "xyz" {
 		t.Fatalf("localhost got u=%q code=%q err=%v", u, code, err)
 	}

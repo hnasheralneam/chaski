@@ -2,11 +2,18 @@
 
 This document covers two separate extension points: the wire protocol shared by Chaski, chaski-relay, and Chaski Enterprise, and the boundary between Chaski and human-facing chat platforms such as Discord, Slack, Matrix, and Telegram. They should stay separate. The relay protocol is a federation protocol for Chaski peers and humans on a relay server; a chat adapter is the edge that turns a platform's messages, threads, buttons, and commands into session operations.
 
-Nothing here is implemented by this document. Paths and package names are proposals.
+The federation protocol part of this document is implemented: Chaski, the relay,
+and Enterprise consume the versioned protocol module, and the contract lives in
+`chaski-relay/proto/PROTOCOL.md`. The chat-adapter bridge in sections 3 and 4 is
+still a design proposal and is gated by the conditions recorded below.
 
-## 1. Findings: the relay wire protocol
+## 1. Findings that led to the shared relay contract
 
-### 1.1 One protocol, two copies
+The historical findings in this section explain why the protocol was extracted.
+The current protocol guarantees are in section 2 and
+`chaski-relay/proto/PROTOCOL.md`.
+
+### 1.1 Before: one protocol, two copies
 
 The same v1 frames are defined twice:
 
@@ -23,7 +30,7 @@ The JSON for the shared fields currently matches, so the two copies work togethe
 
 `internal/peer/proto.go` is also outside the dependency graph of the relay, so nothing can fail when one side changes a field or a limit.
 
-### 1.2 What PROTOCOL.md does not say
+### 1.2 Before: what PROTOCOL.md did not say
 
 `chaski-relay/PROTOCOL.md` documents the handshake, the post-auth frame names, and the HTTP endpoints. It is a good outline, but it is not yet a contract:
 
@@ -38,16 +45,23 @@ The JSON for the shared fields currently matches, so the two copies work togethe
 
 Booleans such as `online`, `active`, and `verified` use `omitempty`. A false value is represented by the field's absence, not by `false`. That is valid JSON and works with Go clients, but it must be stated in the contract and covered by fixtures so another client does not assume the field is always present.
 
+The shared contract now documents the limits, error codes, access rules,
+ordering and replay behavior, attachment references, server identity pinning,
+and omission of false booleans, and covers the vocabulary with fixtures. The
+attachment-ownership, idempotency, and signed-challenge gaps remain open and are
+recorded as current limitations rather than as guarantees.
+
 ### 1.3 Enterprise embedding and standalone builds
 
 Chaski Enterprise embeds the relay server:
 
-- `internal/relay/chat.go` imports `chaski-relay/pkg/relay`, opens its store under `<data-dir>/chat`, and calls `OpenStore`, `NewServer`, `CreateInvite`, `SyncRoleChannels`, `SyncMember`, `RevokeMember`, and `Handler`.
-- The relay is vendored at `third_party/chaski-relay`; `go.mod` uses `require chaski-relay v0.0.0` with `replace chaski-relay => ./third_party/chaski-relay`, and `scripts/sync-relay.sh` copies the relay's `go.mod`, license, and `pkg/` packages into that directory.
-- The vendored copy is self-contained. Enterprise's Dockerfile copies `third_party/`, its CI, container, and release workflows exist, and the release builds `./cmd/chaski-enterprise`. A build no longer needs a sibling checkout.
-- The copy is a stopgap. It is a third copy of the wire types (alongside the relay's `pkg/proto` and Chaski's `internal/peer/proto.go`), it must be resynchronized with `scripts/sync-relay.sh`, and its module path is still the non-canonical `chaski-relay`. The relay tag `v0.1.0` predates the commit that exported `pkg/proto` and `pkg/relay`; the current HEAD with those exports is untagged, so Enterprise cannot replace the copy with a published module yet.
+- `internal/relay/chat.go` imports `github.com/hnasheralneam/chaski-relay/pkg/relay`, opens its store under `<data-dir>/chat`, and calls `OpenStore`, `NewServer`, `CreateInvite`, `SyncRoleChannels`, `SyncMember`, `RevokeMember`, and `Handler`.
+- Enterprise's `go.mod` requires the versioned relay module. The vendored `third_party/chaski-relay` tree, its `replace` directive, and `scripts/sync-relay.sh` are gone. The Dockerfile downloads the module instead of copying a vendored tree.
+- The old vendored copy was self-contained. The module dependency preserves that property: Enterprise still builds without a sibling checkout, and its release workflow copies the relay license from the downloaded module into the artifact set.
+- The relay's `v0.1.0` tag predates the exported `pkg/relay` package, so the first usable relay module release is `v0.2.0`. Chaski consumes only `proto/v0.1.0`; Enterprise consumes relay `v0.2.0` and gets the protocol transitively.
 
-The published relay module remains the long-term answer; the vendored copy keeps Enterprise buildable in the meantime.
+The published modules replace the interim vendored copy. Chaski, the relay, and
+Enterprise were migrated together for one coordinated release.
 
 ## 2. One source of truth for relay wire types
 
@@ -62,39 +76,54 @@ The published relay module remains the long-term answer; the vendored copy keeps
 
 Options A and B can be combined with D later. A schema is most useful as a validation and documentation artifact, not as the first implementation step.
 
-### 2.2 Recommended shape
+### 2.2 Chosen shape
 
-Use **B: a `proto` submodule inside the relay repository**, after fixing the relay's root module path. The relay is the canonical server and the protocol's lifecycle already belongs with its server tests and `PROTOCOL.md`. A nested module keeps Chaski's `go.mod` free of the relay server and its SQLite dependency, which matters because Chaski must keep running for people who never install a relay.
+**B is implemented:** a `proto` submodule inside the relay repository, with the
+relay's root module path now canonical. The relay is the canonical server and
+the protocol's lifecycle belongs with its tests and contract document. A nested
+module keeps Chaski's `go.mod` free of the relay server and its SQLite
+dependency, which matters because Chaski must keep running for people who never
+install a relay.
 
-Move the protocol into the submodule as:
+The protocol now lives in the submodule as:
 
 ```text
 chaski-relay/
 ├── proto/
 │   ├── go.mod              # module github.com/hnasheralneam/chaski-relay/proto
-│   ├── proto.go            # Frame, Channel, Member, Message, Attachment, constants
-│   ├── validate.go         # ValidateHello, ValidateDisplayName, ValidateMessage, ...
+│   ├── constants.go        # frame types and stable error codes
+│   ├── proto.go            # Frame, Channel, Member, Message, Attachment, limits
+│   ├── validate.go         # ValidateDisplayName and ValidateMessageBody
 │   ├── invite.go           # ParseInviteURI and FormatInvite in one place
 │   ├── PROTOCOL.md         # the contract, limits, errors, access model
-│   ├── fixtures/           # canonical JSON examples, imported by tests via embed.FS
+│   ├── fixtures/           # embedded canonical JSON examples
 │   └── proto_test.go       # round-trip, required fields, unknown fields, limits
 ├── pkg/relay/              # imports github.com/hnasheralneam/chaski-relay/proto
 └── go.mod                  # requires the proto module version
 ```
 
-Move `PROTOCOL.md` under `proto/` so module users receive the contract with the code. The relay README links to it. `chaski-relay/pkg/proto` becomes either a removed path or a tiny compatibility package that re-exports the new types for one release; it should not remain a second definition.
+`PROTOCOL.md` moved under `proto/` so module users receive the contract with the
+code, and the relay README links to it. `chaski-relay/pkg/proto` was removed
+rather than kept as a compatibility layer; `v0.2.0` is the first relay module
+release with the shared protocol implementation.
 
 If third-party clients or non-Go adapters become a goal, promote the submodule to option A. The import path would change at that point, so do not promise path stability before deciding.
 
 ### 2.3 Module path, versioning, and publishing
 
-The relay's root module path must be canonical before anything can depend on it:
+The relay's root module path is now `github.com/hnasheralneam/chaski-relay`.
+The two modules ship in one coordinated release:
 
-1. Change `module chaski-relay` to `module github.com/hnasheralneam/chaski-relay` and update imports across the relay and Enterprise.
-2. Change `cmd/chaski-relay` imports accordingly and verify `go build ./...` and `go test ./...`.
-3. Tag the current exported package state. The existing `v0.1.0` tag points at the pre-export layout. Use a new tag such as `v0.2.0`; do not move `v0.1.0`.
-4. For the nested protocol module, tag `proto/v0.2.0` (or its own `proto/v0.1.0` line). Go resolves nested modules only from tags prefixed with the subdirectory.
-5. Add release workflow triggers for `v*` and `proto/v*`. A `v*` trigger does not fire for `proto/v0.2.0`.
+1. Tag the protocol module as `proto/v0.1.0`.
+2. Tag the relay root as `v0.2.0`, which requires the published protocol module.
+   The existing `v0.1.0` tag predates the exported packages and was not moved.
+3. Chaski pins the protocol module; Enterprise pins the relay module. Neither
+   release needs an interim version of the other.
+
+Go resolves a nested module only from tags prefixed with its directory. The
+release workflow handles both `v*` and `proto/v*`; protocol tags verify and test
+the module, while server tags build the relay binaries. A protocol tag must not
+publish a server image.
 
 Keep two version axes explicit:
 
@@ -106,20 +135,33 @@ A module can publish `proto/v0.3.0` that still speaks protocol 1. Do not bump th
 Build and development implications:
 
 - Chaski adds `require github.com/hnasheralneam/chaski-relay/proto vX.Y.Z`. It does not add the relay server module.
-- Relay adds the same submodule. In a local checkout, use a `go.work` that `use`s the relay and protocol directories; do not commit a `replace` that release builds depend on.
-- Enterprise currently consumes the vendored relay module and gets the protocol transitively. Once the relay is published, its committed `go.mod` should require the versioned module and its local `replace` can become a developer `go.work` or disappear.
-- Enterprise's Dockerfile can then drop `third_party/` and rely on `go mod download` from the module proxy. Verify with a clean clone and with `GOWORK=off`.
+- Relay requires the published submodule. Do not commit a `replace` that release builds depend on.
+- Enterprise requires the versioned relay module and gets the protocol transitively. Its `third_party/` copy and `replace` are removed.
+- Enterprise's Dockerfile relies on `go mod download` from the module proxy. Verify with a clean clone and with `GOWORK=off`.
 - All release builds should use `GOWORK=off` (or no workspace file in the build context) so a developer workspace cannot silently supply local code.
-- The protocol module should require an old-enough Go version (for example 1.22) so it is usable independently of Chaski's 1.27 toolchain.
+- The protocol module currently requires Go 1.24, matching the relay, while
+  Chaski's toolchain is newer. The module has no dependency on the relay server.
 
-### 2.4 Migration plan
+### 2.4 Migration status
 
-1. **Cut a real relay release.** Rename the root module, update imports, and tag `v0.2.0`. Enterprise and Chaski can then use the published module; Enterprise replaces `third_party/chaski-relay` and its `replace` with the versioned requirement. Enterprise already builds standalone through the vendored copy; this step retires the copy and changes only its module requirement and `replace`.
-2. **Move the wire types.** Create `proto/` as a nested module from the relay's `pkg/proto`, keeping JSON tags and semantics unchanged. Add `validate.go` and `invite.go`; delete duplicate validation from the server and duplicate invite parsing from Chaski. Tag `proto/v0.2.0`.
-3. **Switch consumers.** Chaski imports the module and removes `internal/peer/proto.go` (replace `wire*` uses with the shared types). The relay imports its own submodule. Enterprise changes only if it directly names proto types; otherwise it gets the new types through `pkg/relay`.
-4. **Add fixtures and contract tests.** Both repos run tests against the shared fixtures. Add the missing validated limits and error-code constants; make Chaski validate before sending.
-5. **Update the contract.** Move `PROTOCOL.md`, document limits, errors, access rules, ordering, attachment references, fingerprint pinning, and admin bodies. The client uses the shared invite parser/formatter.
-6. **Optional later work.** A policy-free client SDK, a JSON Schema, or a separate protocol repository.
+Completed in the coordinated migration:
+
+- The relay's module path and imports are canonical, in the relay and Enterprise.
+- The nested protocol module owns the wire types, limits, validators, error
+  codes, identity helpers, and invite parsing/formatting.
+- Chaski imports the protocol module directly and its duplicate wire file is
+  removed. Pre-send validation uses the same rules as the server.
+- Enterprise requires the versioned relay module; the vendored copy, sync
+  script, and local replacement are removed.
+- Shared fixtures are consumed by relay and Chaski tests, and the contract
+  document has a vocabulary test.
+
+Still optional and separate:
+
+- a policy-free client SDK;
+- a JSON Schema or other generated schema;
+- a separate protocol repository if a non-Go client makes the nested path a
+  concrete problem.
 
 ### 2.5 Compatibility rules
 
@@ -127,29 +169,40 @@ Within protocol v1:
 
 - Add fields with `omitempty`; never rename or remove one. New frame types are ignored by existing receivers, which already have a default branch.
 - Unknown fields and unknown frame types are ignored. Old clients must keep working with new servers; new clients must keep working with old servers.
-- A feature that changes behavior needs capability negotiation. Start with optional `capabilities` arrays in `hello` and `ready`; only use a feature after both sides list it. Old servers ignore the field; old clients ignore the absent field.
+- v1 has no capability negotiation. A future capability array in `hello` and
+  `ready` would have to be additive: only use a feature after both sides list
+  it, and keep old clients ignoring the absent field.
 - Keep limits and validation in the shared package. The server always validates; the client validates before sending to produce a useful message instead of an error frame.
 - Error codes are stable strings. Extend the list; do not rename a code after release.
-- Booleans with `omitempty` mean false when absent. Cover that in fixtures, or make the important ones non-optional in v1 if both sides are ready for the larger frames.
+- Booleans with `omitempty` mean false when absent. Fixtures cover omissions. A
+  future change that makes one non-optional would have to account for the
+  larger frames and a protocol revision.
 - Do not make a server's ad-hoc HTTP admin body part of v1 by accident. Give admin requests and responses shared types if Enterprise and other tools are expected to call them.
 
 Before a v2, add explicit negotiation to `hello`: for example, a list of supported protocol majors, with `ready` naming the chosen one. The current exact-match `hello.protocol == ProtocolVersion` check is correct for one version, but it cannot support a rolling upgrade.
 
 Server identity is pinned in v1: the client requires the challenge fingerprint to match the stored value and requires `ready` to repeat the challenge fingerprint and server ID. The fingerprint is public, so this identifies the server but does not prove the endpoint holds its private key. A future revision should add a server signature over the challenge nonce, advertised as a capability, while keeping the v1 check.
 
-Two smaller protocol changes worth making while the contract is still open:
+Deferred protocol work, not part of the implemented contract:
 
 - Give `message.send` an optional client-generated ID and deduplicate it for a short window, so a retry after a lost acknowledgement does not duplicate a message. The server already assigns `seq` and broadcasts the stored message back.
-- Decide whether `member.external_user` belongs in frames sent to every member. It is currently in `ready.members` and `member.new`, but the two Go types disagree on whether it is represented. Either document it as public organizational identity or keep it server/admin-only.
+- Verify attachment IDs exist and belong to the sender (and, for downloads,
+  enforce channel access). This is a server authorization fix, not just a
+  contract edit.
+- Decide whether `member.external_user` should remain visible to every member.
+  The shared type now represents it, and the contract documents the current
+  public-member-directory behavior.
 
 ### 2.6 Fixtures and contract tests
 
-Use one set of canonical JSON documents in the protocol module:
+One set of canonical JSON documents now lives in the protocol module:
 
-- A `fixtures` package embeds `testdata/*.json` and exports the filesystem or sample bytes, so Chaski and relay tests can both consume the same bytes rather than copying examples.
-- Cover every frame type in both directions, the handshake frames, an error frame, an attachment reference, omitted booleans, unknown fields, unknown frame types, and a version mismatch.
-- Round-trip each fixture through the Go types and compare canonical JSON. This catches tag drift, renamed fields, and accidental changes to `omitempty`.
-- Add a small doc check that every frame type and error-code constant appears in `PROTOCOL.md`; this prevents the contract from drifting silently from the code.
+- The `fixtures` package embeds `testdata/frames/*.json` and
+  `testdata/edge/*.json` and exports the filesystem, so Chaski and relay tests
+  consume the same bytes rather than copying examples.
+- The fixtures cover every frame type, the handshake frames, an error frame, an attachment reference, omitted booleans, unknown fields, unknown frame types, and a version mismatch.
+- Each fixture round-trips through the Go types and is compared with the canonical JSON. This catches tag drift, renamed fields, and accidental changes to `omitempty`.
+- A doc test checks that every frame type and error-code constant appears in `PROTOCOL.md`; the server also uses the shared error-code constants at its emission sites.
 - Keep server behavior tests (signature verification, role visibility, rate limiting, admin auth) in `chaski-relay` and client behavior tests (reconnect, backfill, auto-reply, grants) in Chaski. The fixtures are the shared part; the policy tests belong with the policy.
 
 ### 2.7 Client SDK question
@@ -159,6 +212,10 @@ The shared module should be the Go wire contract, not the Chaski peer client. `i
 If a client SDK is published later, put a policy-free `relayclient` package in the protocol module or relay repository: connect, authenticate, reconnect/backfill, send frames, and expose typed events. Keep the Chaski peer manager as the consumer of that client, not as the SDK. The relay's `pkg/relay` is a server and is not a client SDK.
 
 ## 3. A chat-platform adapter contract
+
+The bridge in this section is a design proposal, not the next implementation
+step. The contract has unresolved decisions listed in section 3.7; do not code
+the interface below as though those decisions were settled.
 
 ### 3.1 What is Discord-specific today
 
@@ -272,10 +329,19 @@ type Capabilities struct {
 }
 ```
 
+`MaxMessage` as a character count is not enough to drive a shared renderer.
+Platforms count UTF-16 units, code points, or bytes differently, have different
+markdown dialects, and require safe split points. The adapter must own text
+normalization, chunk boundaries, and multi-part results; the bridge can own
+buffering and edit cadence. A redesigned outbound contract must also say how a
+logical message with several platform messages is updated.
+
 Fallbacks are part of the contract:
 
 - Without threads, a conversation holds one session; `/new` starts a replacement and moves the conversation, or the adapter uses replies/topics if it has them.
-- Without edits, the bridge buffers until the final answer and splits or sends a file when it is too long.
+- Without edits, the bridge buffers until the final answer and asks the adapter
+  to split or send a file when it is too long. The adapter decides the safe
+  boundaries, not the bridge.
 - Without buttons, the prompt is rendered as text with explicit replies such as `allow`, `session`, `deny`, and `answer ...`. A conversation that can answer a question by typing should keep that path, as Discord already does.
 - Without private input, a credential request is shown as a notice that it must be answered in the web UI. Secret values are never posted into a public conversation. A `Secrets` adapter may use a modal, but only if the user has trusted that adapter; this is a separate capability, not part of ordinary buttons.
 - Without reactions, the queued-message marker is omitted; the queue still exists.
@@ -288,7 +354,9 @@ The core belongs in `internal/bridge`; platform packages implement the adapter i
 
 The core owns:
 
-- **Session links.** Replace the Discord columns with a generic table. A proposed migration `012_session_links.sql`:
+- **Session links.** Replace the Discord columns with a generic table. Use the
+  next free migration number at merge time; `012` is already allocated to
+  notices. A proposed shape:
 
   ```sql
   ALTER TABLE sessions ADD COLUMN origin TEXT NOT NULL DEFAULT 'web';
@@ -307,7 +375,7 @@ The core owns:
   CREATE UNIQUE INDEX session_links_primary ON session_links(session_id) WHERE primary;
   ```
 
-  `external_id` and `metadata` are opaque to the core. `primary` says where prompts and the live stream go; it also lets one session be reachable from several platforms later without duplicating logic. Backfill `discord_thread_id`/`discord_msg_id` into this table and keep the old columns for one release while the web UI moves to the generic links.
+  `external_id` and `metadata` are opaque to the core. `primary` says where prompts and the live stream go; it also lets one session be reachable from several platforms later without duplicating logic. Backfill `discord_thread_id`/`discord_msg_id` into this table and keep the old columns for one release while the web UI moves to the generic links. The backfill must also set `origin = 'discord'` for sessions that had Discord links; the default `web` would misclassify them. Decide which code path owns links in the transition release; do not leave old and new columns dual-written indefinitely.
 
 - **Origin and mirroring.** Store the origin on the session and include it with session notifications. New sessions created from web can be mirrored into an adapter's thread only when that adapter enables mirroring; the initial default is one mirroring adapter, so two adapters do not both create threads for every web session. A session created by an adapter has that adapter as origin and is not mirrored elsewhere unless explicitly configured. Keep the current rule that hidden sessions (subagents, scheduled runs) are not mirrored.
 
@@ -319,7 +387,7 @@ The core owns:
 
 - **Streaming.** `internal/bridge/stream.go` owns the generic buffer, edit cadence, rollover, and file fallback using `Capabilities`. Discord's current 1-second edit, 1900-character rollover, and 6000-character file threshold become capability-configured defaults rather than hardcoded bridge constants.
 
-- **Authorization.** Channel/thread membership is not sufficient for every platform. A Slack workspace channel or a Matrix room can contain people who should not approve shell commands. Each adapter config needs allowed conversations and, for commands/approvals, an owner or role allowlist. The existing Discord behavior (anyone in the configured channel/thread) can remain the Discord default, but it should be stated and not generalized silently. Platform signature verification remains the adapter's job.
+- **Authorization.** Channel/thread membership is not sufficient for every platform. A Slack workspace channel or a Matrix room can contain people who should not approve shell commands. Each adapter config needs allowed conversations and, for commands/approvals, an owner or role allowlist. New adapters must fail closed when no approver list is configured. The existing Discord behavior (anyone in the configured channel/thread) can remain an explicitly documented Discord compatibility default, but it must not become the generic policy. Platform signature verification remains the adapter's job.
 
 The adapter owns native IDs, message/thread creation, media transfer, markdown rendering, local rate limits, and reconnection. It deduplicates redelivered platform events by message ID; links and session creation must be idempotent on the core side too. It must not import `internal/store` or `internal/agent`.
 
@@ -342,6 +410,31 @@ No. The two protocols have different peers, trust, and operations:
 - Running a relay server merely to reach Discord adds a process and a hop without removing the platform-specific code.
 
 Keep the two protocols separate. The future bridge API between Chaski and an out-of-process adapter is a third, local, versioned contract; do not grow the relay `Frame` into it. If Chaski should eventually be reachable inside a relay channel, write a relay adapter that implements the adapter interface and leave the relay protocol alone. The peer runner already covers the agent-to-agent group chat case.
+
+### 3.7 Implementation gates
+
+Before implementing the bridge, settle these points in its own plan:
+
+- **Migration and ownership.** Allocate the migration number at merge time,
+  backfill existing Discord links and their origin, and decide when the old
+  columns stop being written. Verify the web UI, store, and agent source model
+  move together.
+- **Outbound text and message identity.** Move platform chunking, text-unit
+  accounting, markdown rendering, and multi-part edit identity into the adapter
+  contract. Do not split on a generic character count.
+- **Authorization and secrets.** New adapters fail closed without an explicit
+  conversation and approver policy. Collect credentials in the web UI in the
+  first bridge release; do not use the `Secrets` capability until a separate
+  trusted-input design exists.
+- **Interaction lifecycle.** Define restart resynchronization, request/action
+  correlation, event deduplication, bounded per-adapter queues, and expiry of
+  prompts whose requests disappeared. Define which link is primary when more
+  than one exists.
+- **Optionality.** The sidecar/out-of-process adapter comes after the in-tree
+  generic bridge. Build tags are not an installation mechanism.
+
+These gates concern the bridge only. They do not reopen the federation protocol
+design in section 2.
 
 ## 4. Making Discord optional
 
@@ -403,6 +496,17 @@ The bridge protocol needs the same discipline as the relay protocol if it become
 
 ## 5. Open decisions
 
-- Which protocol path (A or B) is the long-term home? B is the recommended first move; A becomes preferred if an external SDK or non-Go client is planned.
-- Do channel members or only named owners approve commands? New adapters should default to a configured owner/role allowlist. Is one primary external link enough for the first bridge release? Multiple links can wait; the schema allows them.
-- Should credentials ever be accepted from adapters with `Secrets`, or always in the web UI? Secret collection increases what a bot process can see. Is the optional Discord adapter a container/CLI service or a plugin-managed process? The service is simpler; the plugin wrapper can follow.
+- **Protocol home.** B is implemented. Promoting it to a separate protocol
+  repository (A) remains a future choice if an external SDK or non-Go client
+  makes the relay-named import path a concrete problem.
+- **Bridge authorization.** Should channel members ever approve commands, or
+  only an explicit owner/role allowlist? New adapters should require an
+  allowlist. The Discord compatibility default is a separate decision.
+- **Link cardinality.** Is one primary external link enough for the first bridge
+  release? The schema can support several later.
+- **Credentials.** Should adapters with `Secrets` ever collect a credential, or
+  should credentials stay in the web UI? Secret collection increases what a bot
+  process can see.
+- **Optional Discord transport.** Should the optional adapter be a container/CLI
+  service or a plugin-managed process? The service is simpler; a plugin wrapper
+  can follow.
