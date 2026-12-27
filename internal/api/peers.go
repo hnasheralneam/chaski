@@ -13,8 +13,8 @@ import (
 	"chaski/internal/peer"
 	"chaski/internal/store"
 
-	"github.com/hnasheralneam/chaski-relay/proto"
 	"github.com/google/uuid"
+	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
 func (s *Server) registerPeerRoutes(mux *routeMux) {
