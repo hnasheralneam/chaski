@@ -1,0 +1,1 @@
+ALTER TABLE peer_channels ADD COLUMN IF NOT EXISTS role_scope TEXT NOT NULL DEFAULT '';
