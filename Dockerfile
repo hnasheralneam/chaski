@@ -29,6 +29,9 @@ RUN apk add --no-cache ca-certificates git bash ripgrep tzdata nodejs npm chromi
     && chown -R chaski:chaski /data /projects /home/chaski
 COPY --from=builder /chaski /usr/local/bin/chaski
 COPY --chmod=755 scripts/chaski-entrypoint.sh /usr/local/bin/chaski-entrypoint.sh
+# Hardened runtimes drop every capability, including CAP_CHOWN and CAP_SETUID, so start as the unprivileged user
+# instead of relying on the entrypoint's root path.
+USER chaski
 VOLUME ["/data"]
 EXPOSE 8085
 ENV CHASKI_HOME=/data

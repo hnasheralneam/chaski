@@ -47,9 +47,9 @@ Booleans such as `online`, `active`, and `verified` use `omitempty`. A false val
 
 The shared contract now documents the limits, error codes, access rules,
 ordering and replay behavior, attachment references, server identity pinning,
-and omission of false booleans, and covers the vocabulary with fixtures. The
-attachment-ownership, idempotency, and signed-challenge gaps remain open and are
-recorded as current limitations rather than as guarantees.
+and boolean encoding, and covers the vocabulary with fixtures. Attachment
+ownership and download authorization are enforced; idempotency and a
+server-signed challenge remain open and are recorded as current limitations.
 
 ### 1.3 Enterprise embedding and standalone builds
 
@@ -155,6 +155,10 @@ Completed in the coordinated migration:
   script, and local replacement are removed.
 - Shared fixtures are consumed by relay and Chaski tests, and the contract
   document has a vocabulary test.
+- The relay release also carries the behavior the contract now describes:
+  attachment ownership and download access checks, the hop-count cap, explicit
+  online false values, channel normalization, admin-managed admission, and
+  `server.update`.
 
 Still optional and separate:
 
@@ -175,8 +179,10 @@ Within protocol v1:
 - Keep limits and validation in the shared package. The server always validates; the client validates before sending to produce a useful message instead of an error frame.
 - Error codes are stable strings. Extend the list; do not rename a code after release.
 - Booleans with `omitempty` mean false when absent. Fixtures cover omissions. A
-  future change that makes one non-optional would have to account for the
-  larger frames and a protocol revision.
+  future change that makes another one non-optional would have to account for
+  the larger frames and a protocol revision. `presence.update.online` is the
+  explicit exception: it carries true or false, while receivers still treat an
+  absent value from an older sender as false.
 - Do not make a server's ad-hoc HTTP admin body part of v1 by accident. Give admin requests and responses shared types if Enterprise and other tools are expected to call them.
 
 Before a v2, add explicit negotiation to `hello`: for example, a list of supported protocol majors, with `ready` naming the chosen one. The current exact-match `hello.protocol == ProtocolVersion` check is correct for one version, but it cannot support a rolling upgrade.
@@ -186,9 +192,6 @@ Server identity is pinned in v1: the client requires the challenge fingerprint t
 Deferred protocol work, not part of the implemented contract:
 
 - Give `message.send` an optional client-generated ID and deduplicate it for a short window, so a retry after a lost acknowledgement does not duplicate a message. The server already assigns `seq` and broadcasts the stored message back.
-- Verify attachment IDs exist and belong to the sender (and, for downloads,
-  enforce channel access). This is a server authorization fix, not just a
-  contract edit.
 - Decide whether `member.external_user` should remain visible to every member.
   The shared type now represents it, and the contract documents the current
   public-member-directory behavior.
@@ -356,7 +359,7 @@ The core owns:
 
 - **Session links.** Replace the Discord columns with a generic table. Use the
   next free migration number at merge time; `012` is already allocated to
-  notices. A proposed shape:
+  notices and `013` to peer-channel role scopes. A proposed shape:
 
   ```sql
   ALTER TABLE sessions ADD COLUMN origin TEXT NOT NULL DEFAULT 'web';
@@ -474,7 +477,7 @@ internal/bridge/discord/
 ├── adapter.go        current Discord bridge, using only the adapter contract
 ├── messages.go       platform message conversion and attachment download
 └── interactions.go   Discord buttons/modals/interaction state
-internal/store/migrations/012_session_links.sql
+internal/store/migrations/NNNN_session_links.sql
 internal/store/links.go
 internal/agent/message.go     interactive source registry
 internal/api/sessions.go      expose links/origin; accept adapter sources

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -75,6 +76,21 @@ type Server struct {
 	seen  seenGate  // limits how often opening a session writes seen_at
 }
 
+// routeMux records every registered pattern so the route inventory test can walk the full API surface.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func newRouteMux() *routeMux {
+	return &routeMux{ServeMux: http.NewServeMux()}
+}
+
+func (m *routeMux) HandleFunc(pattern string, handler http.HandlerFunc) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.HandleFunc(pattern, handler)
+}
+
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		updates: d.Updates,
@@ -87,23 +103,64 @@ func NewServer(ctx context.Context, d Deps) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+	mux := newRouteMux()
+	s.routes(mux)
+	if s.webFS != nil {
+		mux.Handle("/", spaHandler(s.webFS))
+	}
+	return s.guard(s.authMiddleware(compress(mux)))
+}
 
-	mux.HandleFunc("GET /api/updates", func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Server.Managed {
-			info := s.team.Info()
-			if info.Username == "" || !info.IsAdmin {
-				w.WriteHeader(http.StatusForbidden)
+func (s *Server) routes(mux *routeMux) {
+
+	updateGuard := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.cfg.Server.Managed {
+				info := s.team.Info()
+				if info.Username == "" || !info.IsAdmin {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+			}
+			if s.updates == nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET /api/updates", updateGuard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.updates.Status())
+	}))
+	mux.HandleFunc("POST /api/updates/check", updateGuard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.updates.CheckNow(r.Context()))
+	}))
+	mux.HandleFunc("POST /api/updates/upgrade", updateGuard(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Interrupt bool   `json:"interrupt"`
+			Version   string `json:"version"`
+		}
+		if r.Body != nil && r.ContentLength != 0 {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				writeErr(w, http.StatusBadRequest, err)
 				return
 			}
 		}
-		if s.updates == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		st, err := s.updates.StartUpgrade(req.Version, req.Interrupt)
+		if err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, updates.ErrUpgradeInProgress) {
+				code = http.StatusConflict
+			}
+			writeJSON(w, code, map[string]any{"error": err.Error(), "status": st})
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, s.updates.Status())
-	})
+		writeJSON(w, http.StatusOK, st)
+	}))
+	mux.HandleFunc("POST /api/updates/upgrade/cancel", updateGuard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.updates.CancelUpgrade())
+	}))
 	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
@@ -121,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.handlePostMessage)
 	mux.HandleFunc("PATCH /api/sessions/{id}/queue/{qid}", s.handleEditQueue)
 	mux.HandleFunc("DELETE /api/sessions/{id}/queue/{qid}", s.handleDeleteQueue)
+	mux.HandleFunc("POST /api/sessions/{id}/queue/{qid}/interrupt", s.handleInterruptQueue)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.handleStopSession)
 	mux.HandleFunc("POST /api/sessions/{id}/resume", s.handleResumeSession)
 	mux.HandleFunc("POST /api/sessions/{id}/queue/send", s.handleSendQueue)
@@ -157,6 +215,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
 	mux.HandleFunc("GET /api/notices", s.handleNotices)
 	mux.HandleFunc("POST /api/notices/read", s.handleReadNotices)
+	mux.HandleFunc("POST /api/notices/dismiss", s.handleDismissNotices)
+	mux.HandleFunc("POST /api/notices/restore", s.handleRestoreNotices)
 	mux.HandleFunc("GET /api/push/key", s.handlePushKey)
 	mux.HandleFunc("POST /api/push/subscriptions", s.handlePushSubscribe)
 	mux.HandleFunc("DELETE /api/push/subscriptions", s.handlePushUnsubscribe)
@@ -203,11 +263,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("there is no such API endpoint"))
 	})
-	if s.webFS != nil {
-		mux.Handle("/", spaHandler(s.webFS))
-	}
-
-	return s.guard(s.authMiddleware(compress(mux)))
 }
 
 // pagePolicy keeps sandboxed graphics and plugin pages, which are inline documents, from sending their frame to

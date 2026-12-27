@@ -111,6 +111,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx, shutdown := context.WithCancel(ctx)
+	defer shutdown()
 
 	if err := checkPi(ctx, cfg.Pi.Binary); err != nil {
 		log.Fatalf("Chaski needs the Pi coding agent, but %v", err)
@@ -214,7 +216,7 @@ func main() {
 		if info.ChatURL == "" {
 			return
 		}
-		err := peerMgr.JoinManaged(ctx, info.ChatURL, info.Username, shared.ChatInvite)
+		err := peerMgr.JoinManaged(ctx, info.ChatURL, cmp.Or(info.DisplayName, info.Username), shared.ChatInvite)
 		if err != nil && !chatFailed {
 			log.Printf("join the organization's chat server: %v", err)
 		}
@@ -239,8 +241,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("embed web/dist: %v", err)
 	}
+	upd := updates.New(ctx, homeDir, version)
+	upd.SetRuntime(mgr.ActiveCount, func(_ bool) {
+		shutdown()
+	})
 	srv := api.NewServer(ctx, api.Deps{
-		Updates: updates.New(ctx, homeDir, version),
+		Updates: upd,
 		Config:  cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}

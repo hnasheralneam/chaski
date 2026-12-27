@@ -51,6 +51,18 @@ func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
 	writeOK(w)
 }
 
+func (s *Server) handleInterruptQueue(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if !s.agent.InterruptQueued(id, r.PathValue("qid")) {
+		writeErr(w, http.StatusConflict, errNotQueued)
+		return
+	}
+	writeOK(w)
+}
+
 func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {

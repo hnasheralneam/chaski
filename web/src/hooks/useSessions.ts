@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LruCache } from '../lib/cache';
 import { Feed } from '../lib/feed';
 import { instant } from '../lib/projects';
 import { ApiError, api, connectWS, UnauthorizedError } from '../api';
-import type { PeerTypingEvent, PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
+import type { PeerErrorEvent, PeerMessage, PeerMessageEvent, PeerTypingEvent, PendingApproval, Session, SessionDetail, StreamEvent } from '../types';
 
 /** Runs fn at most once at a time; calls made meanwhile collapse into one trailing run. cancel drops a pending one. */
 function coalesce(fn: () => Promise<void>, delayMs: number): { schedule: () => void; cancel: () => void } {
@@ -84,7 +85,11 @@ export function useSessions(
   const [pluginsVersion, setPluginsVersion] = useState(0);
   const [noticesVersion, setNoticesVersion] = useState(0);
   const [peersVersion, setPeersVersion] = useState(0);
+  const [peerStatusVersion, setPeerStatusVersion] = useState(0);
+  const [lastPeerMessage, setLastPeerMessage] = useState<PeerMessageEvent | null>(null);
+  const [lastPeerError, setLastPeerError] = useState<PeerErrorEvent | null>(null);
   const [peerTyping, setPeerTyping] = useState<Record<string, (PeerTypingEvent & { at: number })[]>>({});
+  const typingPruneTimers = useRef<Map<string, number>>(new Map());
   const [connected, setConnected] = useState(true);
 
   const activeRef = useRef(activeId);
@@ -98,6 +103,7 @@ export function useSessions(
   const commitRef = useRef<Streaming | null>(null);
   const detailRef = useRef<SessionDetail | null>(null);
   detailRef.current = detail;
+  const detailCacheRef = useRef(new LruCache<string, SessionDetail>(20));
 
   const retryRef = useRef<number | undefined>(undefined);
   // What the next delta fetch should ask the server to check, because the events that answer it arrived since.
@@ -150,17 +156,22 @@ export function useSessions(
       next.events = next.events || [];
       // Events are immutable, so keep existing objects and let memoized rows skip rendering.
       setDetail((prev) => {
-        if (prev?.session.id !== id) return next;
-        const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
-        const session = { ...next.session, request_header: next.session.request_header ?? prev.session.request_header };
-        return {
-          ...next,
-          session,
-          has_more: prev.has_more,
-          header_outdated: next.header_outdated ?? prev.header_outdated,
-          children: next.children ?? prev.children,
-          events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)],
-        };
+        const merged = prev?.session.id !== id
+          ? next
+          : (() => {
+              const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
+              const session = { ...next.session, request_header: next.session.request_header ?? prev.session.request_header };
+              return {
+                ...next,
+                session,
+                has_more: prev.has_more,
+                header_outdated: next.header_outdated ?? prev.header_outdated,
+                children: next.children ?? prev.children,
+                events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)],
+              };
+            })();
+        detailCacheRef.current.set(id, merged);
+        return merged;
       });
       // Opening the session marks it read in the list right away.
       if (next.session.seen_at) {
@@ -181,7 +192,10 @@ export function useSessions(
         return;
       }
       const missing = e instanceof ApiError && (e.status === 404 || e.status === 400);
-      if (missing) setDetail(null);
+      if (missing) {
+        detailCacheRef.current.delete(id);
+        setDetail(null);
+      }
       // A loaded conversation stays readable through a passing failure.
       setLoadError({ missing, message: e instanceof ApiError ? e.message : 'Chaski cannot be reached' });
       if (!missing) {
@@ -224,7 +238,9 @@ export function useSessions(
       setDetail((prev) => {
         if (prev?.session.id !== id) return prev;
         const head = prev.events[0]?.seq ?? Infinity;
-        return { ...prev, has_more: older.has_more, events: [...incoming.filter((e) => e.seq < head), ...prev.events] };
+        const merged = { ...prev, has_more: older.has_more, events: [...incoming.filter((e) => e.seq < head), ...prev.events] };
+        detailCacheRef.current.set(id, merged);
+        return merged;
       });
     } catch (e) {
       onError(e);
@@ -240,9 +256,20 @@ export function useSessions(
     commitRef.current = null;
     loadingOlderRef.current = false;
     setLoadingOlder(false);
-    setDetail(null);
     setLoadError(null);
-    if (ready && activeId) refreshDetail();
+    if (!ready) {
+      detailCacheRef.current.clear();
+      detailRef.current = null;
+      setDetail(null);
+    } else if (activeId) {
+      const cached = detailCacheRef.current.get(activeId) ?? null;
+      detailRef.current = cached;
+      setDetail(cached);
+      refreshDetail();
+    } else {
+      detailRef.current = null;
+      setDetail(null);
+    }
     return () => {
       clearTimeout(retryRef.current);
       clearTimeout(drawRef.current);
@@ -314,17 +341,49 @@ export function useSessions(
         case 'peer_typing': {
           const d = ev.data as PeerTypingEvent | undefined;
           if (d?.channel_id && d.member_id) {
+            const key = `${d.channel_id}:${d.member_id}`;
+            const prevTimer = typingPruneTimers.current.get(key);
+            if (prevTimer) window.clearTimeout(prevTimer);
             setPeerTyping((prev) => {
               const cur = (prev[d.channel_id] || []).filter((t) => t.member_id !== d.member_id && Date.now() - t.at < 8000);
               return { ...prev, [d.channel_id]: d.active ? [...cur, { ...d, at: Date.now() }] : cur };
             });
+            if (d.active) {
+              const timer = window.setTimeout(() => {
+                typingPruneTimers.current.delete(key);
+                setPeerTyping((prev) => {
+                  const list = prev[d.channel_id];
+                  if (!list) return prev;
+                  const next = list.filter((t) => Date.now() - t.at < 8000);
+                  return next.length === list.length ? prev : { ...prev, [d.channel_id]: next };
+                });
+              }, 8200);
+              typingPruneTimers.current.set(key, timer);
+            } else {
+              typingPruneTimers.current.delete(key);
+            }
           }
           return;
         }
-        case 'peer_message':
+        case 'peer_message': {
+          const d = ev.data as { server_id?: string; channel_id?: string; message?: PeerMessage } | undefined;
+          if (d?.server_id && d?.channel_id && d?.message) {
+            setLastPeerMessage({ server_id: d.server_id, channel_id: d.channel_id, message: d.message, at: Date.now() });
+          }
+          setPeersVersion((v) => v + 1);
+          return;
+        }
+        case 'peer_error': {
+          const d = ev.data as { server_id?: string; code?: string; error?: string } | undefined;
+          if (d?.error) {
+            setLastPeerError({ server_id: d.server_id || '', code: d.code || '', error: d.error, at: Date.now() });
+          }
+          return;
+        }
         case 'peer_status':
         case 'peer_request':
         case 'peer_grants':
+          setPeerStatusVersion((v) => v + 1);
           setPeersVersion((v) => v + 1);
           return;
         case 'tool_output': {
@@ -397,8 +456,10 @@ export function useSessions(
       drop();
       queueList.cancel();
       queueDetail.cancel();
+      for (const timer of typingPruneTimers.current.values()) window.clearTimeout(timer);
+      typingPruneTimers.current.clear();
     };
   }, [ready, refreshDetail, refreshSessions]);
 
-  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerTyping, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
 }

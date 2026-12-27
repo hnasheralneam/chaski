@@ -36,6 +36,24 @@ func TestNotices(t *testing.T) {
 	if list, _ = st.Notices(ctx); list[0].ReadAt == nil || list[1].ReadAt != nil {
 		t.Fatal("only the named notice must be read")
 	}
+	dismissedID := list[1].ID
+	if err := st.DismissNotices(ctx, []int64{dismissedID}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = st.Notices(ctx); err != nil || len(list) != 99 {
+		t.Fatalf("expected 99 notices after dismiss, got %d, %v", len(list), err)
+	}
+	for _, n := range list {
+		if n.ID == dismissedID {
+			t.Fatal("dismissed notice must not be returned")
+		}
+	}
+	if err := st.RestoreNotices(ctx, []int64{dismissedID}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = st.Notices(ctx); err != nil || len(list) != 100 || list[1].ID != dismissedID || list[1].ReadAt != nil {
+		t.Fatalf("restored notice missing or read state changed: len=%d, list[1]=%+v, err=%v", len(list), list[1], err)
+	}
 	if err := st.DeleteSession(ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}

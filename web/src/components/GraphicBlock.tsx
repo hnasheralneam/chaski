@@ -4,6 +4,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import CodeIcon from '@mui/icons-material/Code';
 import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
+import { copyText } from '../lib/clipboard';
 import FullscreenIcon from '@mui/icons-material/OpenInFull';
 import PreviewIcon from '@mui/icons-material/VisibilityOutlined';
 import { embedImages, imagePaths, loadImage } from '../lib/graphicImages';
@@ -148,12 +149,9 @@ export const GraphicBlock = memo(function GraphicBlock({ code, kind, streaming =
   );
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
+    if (await copyText(code)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard access needs a secure context; the text stays selectable.
     }
   };
 

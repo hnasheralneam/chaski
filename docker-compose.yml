@@ -10,6 +10,7 @@ services:
         condition: service_healthy
     # Taken from an .env file next to this one.
     environment:
+      CHASKI_REPO: "${CHASKI_REPO:-}"
       CHASKI_CHANNEL: "${CHASKI_CHANNEL:-}"
       CHASKI_UPDATE_CHECKS: "${CHASKI_UPDATE_CHECKS:-yes}"
       CHASKI_PIN: "${CHASKI_PIN:-}"

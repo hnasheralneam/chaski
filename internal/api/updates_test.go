@@ -44,10 +44,21 @@ func TestUpdateAccess(t *testing.T) {
 					t.Fatal("team sync timed out")
 				}
 			}
-			w := httptest.NewRecorder()
-			s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/api/updates", nil))
-			if w.Code != tc.want {
-				t.Fatal(w.Code, w.Body.String())
+			for _, tcReq := range []struct {
+				method string
+				path   string
+				want   int
+			}{
+				{"GET", "/api/updates", tc.want},
+				{"POST", "/api/updates/check", tc.want},
+				{"POST", "/api/updates/upgrade", map[bool]int{true: http.StatusBadRequest, false: tc.want}[tc.want == 200]},
+				{"POST", "/api/updates/upgrade/cancel", tc.want},
+			} {
+				w := httptest.NewRecorder()
+				s.Handler().ServeHTTP(w, httptest.NewRequest(tcReq.method, "http://localhost"+tcReq.path, nil))
+				if w.Code != tcReq.want {
+					t.Fatalf("%s %s: got %d, want %d: %s", tcReq.method, tcReq.path, w.Code, tcReq.want, w.Body.String())
+				}
 			}
 		})
 	}

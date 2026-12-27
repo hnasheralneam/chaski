@@ -30,7 +30,7 @@ Option                 Variable               Meaning
   --bin-dir FOLDER     CHASKI_INSTALL_DIR     direct: where the program goes
   --version VERSION    CHASKI_VERSION         a release such as v0.2.0, or latest
   --channel CHANNEL    CHASKI_CHANNEL         release (default), or git for the newest build of main
-  --auto-patch         CHASKI_AUTO_PATCH=yes  install patch releases every night (Linux with systemd)
+  --auto-patch         CHASKI_AUTO_PATCH=yes  install patch releases every night (systemd on Linux, launchd on macOS, or cron on other Linux/BSD)
                        CHASKI_UPDATE_CHECKS   no turns off the daily check for updates
   -h, --help                                  show this
 USAGE
@@ -126,9 +126,10 @@ quit() {
   exit 1
 }
 
-LOG="" TMP_DIR="" KEEP_LOG=no
+LOG="" TMP_DIR="" KEEP_LOG=no PATCH_LOCK_DIR=""
 clean_up() {
   stop_spinner
+  if [ -n "$PATCH_LOCK_DIR" ]; then rmdir "$PATCH_LOCK_DIR" 2>/dev/null || true; fi
   if [ -n "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
   if [ -n "$LOG" ] && [ "$KEEP_LOG" = no ]; then rm -f "$LOG"; fi
 }
@@ -770,26 +771,50 @@ settings_file() {
   SETTINGS="$DIR/.env"
   if [ "$MODE" = direct ]; then SETTINGS="$DIR/data/.env"; fi
   UNIT="chaski-$(printf '%s' "$DIR" | cksum | cut -d ' ' -f1)"
-  UNITS="${XDG_CONFIG_HOME:-${HOME:-$DIR}/.config}/systemd/user"
+  if [ "$(id -u)" = 0 ] && [ "$OS" = linux ] && [ -d /run/systemd/system ]; then
+    UNITS=/etc/systemd/system
+    SC_SCOPE=""
+    SC_TARGET=multi-user.target
+  else
+    UNITS="${XDG_CONFIG_HOME:-${HOME:-$DIR}/.config}/systemd/user"
+    SC_SCOPE=--user
+    SC_TARGET=default.target
+  fi
+  LAUNCH_AGENTS="${HOME:-$DIR}/Library/LaunchAgents"
 }
 
 # --- Updates -----------------------------------------------------------------
 
 systemd_user() { [ "$OS" = linux ] && have systemctl && systemctl --user show-environment >/dev/null 2>&1 </dev/null; }
+systemd_system() { [ "$(id -u)" = 0 ] && [ "$OS" = linux ] && have systemctl && [ -d /run/systemd/system ]; }
+systemd_ok() { systemd_system || systemd_user; }
+has_launchd() { [ "$OS" = darwin ] && have launchctl; }
+has_cron() { have crontab; }
+patch_scheduler() {
+  if systemd_ok; then printf systemd
+  elif has_launchd; then printf launchd
+  elif has_cron; then printf cron
+  fi
+}
 
 service_possible() {
   case "$DIR:$PATH" in *[\"\'\%\\]*) return 1 ;; esac
-  systemd_user
+  systemd_ok
 }
 
 auto_possible() { # WHY says why not
-  WHY="automatic patches need an unpinned official release, update checks, and Linux with a systemd user session"
-  if [ "$CHECKS" = no ] || [ "$CHANNEL" != release ] || [ -n "$PIN" ] || [ "$REPO" != hnasheralneam/chaski ] ||
-     [ -n "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ] || ! systemd_user; then return 1; fi
-  WHY="automatic patches need flock, curl, and sha256sum"
-  have flock && have curl && have sha256sum || return 1
+  WHY="automatic patches need an unpinned release, update checks, and a scheduler (systemd, launchd, or cron)"
+  if [ "$CHECKS" = no ] || [ "$CHANNEL" != release ] || [ -n "$PIN" ] ||
+     [ -n "${CHASKI_IMAGE:-}${CHASKI_DOWNLOAD_URL:-}" ] || [ -z "$(patch_scheduler)" ]; then return 1; fi
+  case "$REPO" in
+    */*/*|''|/*|*/|*[!a-zA-Z0-9._/-]*) WHY="automatic patches need a valid owner/repo in CHASKI_REPO"; return 1 ;;
+    */*) ;;
+    *) WHY="automatic patches need a valid owner/repo in CHASKI_REPO"; return 1 ;;
+  esac
+  WHY="automatic patches need curl and a SHA-256 tool (sha256sum, shasum, or sha256)"
+  have curl && (have sha256sum || have shasum || have sha256) || return 1
   WHY="automatic patches need a folder and a PATH without quotes, % and backslashes"
-  service_possible
+  case "$DIR:$PATH" in *[\"\'\%\\]*) return 1 ;; esac
 }
 
 load_updates() {
@@ -848,12 +873,38 @@ save_updates() {
 
 # hold_patches keeps the nightly update from running at the same time.
 hold_patches() {
-  [ -f "$UNITS/$UNIT-patch.timer" ] || return 0
+  plist="$LAUNCH_AGENTS/io.chaski.$UNIT.patch.plist"
+  has_patcher=no
+  if [ -f "$UNITS/$UNIT-patch.timer" ] || [ -f "$plist" ]; then
+    has_patcher=yes
+  elif has_cron && crontab -l 2>/dev/null | grep -q "# chaski-patch:$UNIT\$"; then
+    has_patcher=yes
+  fi
+  [ "$has_patcher" = yes ] || return 0
   if have flock; then
     exec 8>"$DIR/.patch.lock"
     flock -n 8 || die "A patch is being installed right now. Run this script again in a few minutes."
+  else
+    mkdir "$DIR/.patch.lock.d" 2>/dev/null || die "A patch is being installed right now. Run this script again in a few minutes."
+    PATCH_LOCK_DIR="$DIR/.patch.lock.d"
   fi
-  if [ "$AUTO" = no ]; then systemctl --user disable --now "$UNIT-patch.timer" >/dev/null 2>&1 || true; fi
+  if [ "$AUTO" = no ]; then
+    if [ -f "$UNITS/$UNIT-patch.timer" ]; then
+      systemctl $SC_SCOPE disable --now "$UNIT-patch.timer" >/dev/null 2>&1 || true
+    fi
+    if [ -f "$plist" ]; then
+      if has_launchd; then
+        launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1 || launchctl unload "$plist" >/dev/null 2>&1 || true
+      fi
+      rm -f "$plist"
+    fi
+    if has_cron && crontab -l 2>/dev/null | grep -q "# chaski-patch:$UNIT\$"; then
+      filtered="$(crontab -l 2>/dev/null | grep -v "# chaski-patch:$UNIT\$" || true)"
+      if [ -n "$filtered" ]; then printf '%s\n' "$filtered" | crontab - >/dev/null 2>&1 || true
+      else crontab -r >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
 }
 
 # --- The plan ----------------------------------------------------------------
@@ -1016,7 +1067,7 @@ Run this in a terminal, or with --yes, to have them installed${MANAGER:+ (with $
 # stop_unfinished frees the ports that an unfinished installation holds. Its data stays.
 stop_unfinished() {
   if [ -f "$DIR/docker-compose.yml" ] && engine_works && { [ "$ENGINE" = docker ] || [ -x "$DIR/compose" ]; }; then compose down >/dev/null 2>&1 || true; fi # volumes stay
-  if [ -f "$UNITS/$UNIT.service" ]; then systemctl --user stop "$UNIT.service" >/dev/null 2>&1 || true; fi
+  if [ -f "$UNITS/$UNIT.service" ]; then systemctl $SC_SCOPE stop "$UNIT.service" >/dev/null 2>&1 || true; fi
 }
 
 # save_plan is the first change to the folder. From here on, another run continues.
@@ -1493,8 +1544,8 @@ LAUNCHER
 }
 
 restart_service() {
-  systemctl --user daemon-reload && systemctl --user enable "$UNIT.service" && systemctl --user restart "$UNIT.service" && return 0
-  WHY="See: systemctl --user status $UNIT.service"
+  systemctl $SC_SCOPE daemon-reload && systemctl $SC_SCOPE enable "$UNIT.service" && systemctl $SC_SCOPE restart "$UNIT.service" && return 0
+  WHY="See: systemctl ${SC_SCOPE:+$SC_SCOPE }status $UNIT.service"
   return 1
 }
 
@@ -1516,7 +1567,7 @@ Restart=on-failure
 RestartSec=3
 
 [Install]
-WantedBy=default.target
+WantedBy=$SC_TARGET
 UNIT
 }
 
@@ -1555,23 +1606,25 @@ install_direct() {
   write_launcher
   if [ "$STATE" != upgrade ]; then printf '%s\n' "$BIN_DIR" >"$DIR/.chaski-bin-dir"; fi
 
+  if [ "$ENGINE" = podman ] && [ -x "$DIR/compose" ]; then start_at_boot; fi
   if [ "$STATE" = upgrade ] && [ "${CHASKI_START:-}" != service ]; then START=no; fi
-  if [ "$AUTO" = yes ] || [ -f "$UNITS/$UNIT.service" ]; then START=service; fi
+  if [ -f "$UNITS/$UNIT.service" ] || { [ "$AUTO" = yes ] && service_possible; }; then START=service; fi
   if [ "$START" = service ]; then
-    service_possible || die "running in the background needs Linux with a systemd user session. Set CHASKI_START=no, and start Chaski with: $START_WITH"
+    service_possible || die "running in the background needs Linux with systemd. Set CHASKI_START=no, and start Chaski with: $START_WITH"
     write_service
     must "Start Chaski in the background" restart_service
-    must "Wait until Chaski answers" wait_for_chaski journalctl --user -u "$UNIT.service" -n 30 --no-pager
+    must "Wait until Chaski answers" wait_for_chaski journalctl $SC_SCOPE -u "$UNIT.service" -n 30 --no-pager
     if [ "$AUTO" = yes ]; then write_patcher; fi
-    keep_running
+    if [ -n "$SC_SCOPE" ]; then keep_running; fi
+  elif [ "$AUTO" = yes ]; then
+    write_patcher
   fi
-  if [ "$ENGINE" = podman ] && [ -x "$DIR/compose" ]; then start_at_boot; fi
   rm -f "$DIR/.installing"
 
   if [ "$START" = service ]; then
     finish "Chaski is running."
-    say "Stop it with:   systemctl --user stop $UNIT.service"
-    say "Its messages:   journalctl --user -u $UNIT.service"
+    say "Stop it with:   systemctl ${SC_SCOPE:+$SC_SCOPE }stop $UNIT.service"
+    say "Its messages:   journalctl ${SC_SCOPE:+$SC_SCOPE }-u $UNIT.service"
   elif [ "$STATE" = upgrade ]; then
     finish "Chaski is upgraded. If it is running, restart it."
     say "Start it with:  $START_WITH"
@@ -1595,25 +1648,13 @@ install_direct() {
 
 # --- Automatic patches -------------------------------------------------------
 
-write_patcher() {
-  mkdir -p "$UNITS"
-  cat >"$UNITS/$UNIT-patch.service" <<UNIT
-[Service]
-Type=oneshot
-WorkingDirectory=$DIR
-Environment="PATH=$PATH"
-ExecStart=/bin/sh .chaski-patch "$MODE" "$UNIT" "$(local_address)/api/auth/status" "${BIN:-}"
-TimeoutStartSec=20min
-UNIT
-  cat >"$UNITS/$UNIT-patch.timer" <<UNIT
-[Timer]
-OnCalendar=*-*-* 04:00:00
-RandomizedDelaySec=45m
-Persistent=true
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
 
-[Install]
-WantedBy=timers.target
-UNIT
+write_patcher() {
+  scheduler="$(patch_scheduler)"
+  [ -n "$scheduler" ] || die "no supported scheduler found for automatic patches (need systemd, launchd, or cron)"
   cat >"$DIR/.chaski-patch" <<'PATCH'
 #!/bin/sh
 set -eu
@@ -1621,10 +1662,28 @@ mode=$1
 unit=$2
 url=$3
 bin=$4
-exec 9>.patch.lock
-flock -n 9 || exit 0
+repo=${5:-}
+
+lock_dir=""
+release_lock() {
+  if [ -n "$lock_dir" ]; then rmdir "$lock_dir" 2>/dev/null || true; lock_dir=""; fi
+}
+if command -v flock >/dev/null 2>&1; then
+  exec 9>.patch.lock
+  flock -n 9 || exit 0
+else
+  mkdir .patch.lock.d 2>/dev/null || exit 0
+  lock_dir=.patch.lock.d
+fi
+trap release_lock EXIT
+
 settings=.env
 if [ "$mode" = direct ]; then settings=data/.env; fi
+if [ -z "$repo" ] && [ -f "$settings" ]; then
+  repo="$(sed -n 's/^[[:space:]]*CHASKI_REPO[[:space:]]*=[[:space:]]*//p' "$settings" | sed -n '1{s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//;p;}')"
+fi
+repo="${repo:-hnasheralneam/chaski}"
+repo_lc="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
 if grep -qx CHASKI_ENGINE=podman "$settings"; then
   docker() { if [ "$1" = compose ]; then shift; ./compose "$@"; else podman "$@"; fi; }
 fi
@@ -1632,6 +1691,53 @@ grep -qx CHASKI_AUTO_PATCH=yes "$settings" || exit 0
 grep -qx CHASKI_CHANNEL=release "$settings" || exit 0
 grep -qx CHASKI_UPDATE_CHECKS=yes "$settings" || exit 0
 grep -qx CHASKI_PIN= "$settings" || exit 0
+
+checksum() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d ' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d ' ' -f1
+  elif command -v sha256 >/dev/null 2>&1; then sha256 -q "$1"
+  else return 1
+  fi
+}
+
+os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$os_name" in
+  linux) os=linux ;;
+  darwin) os=darwin ;;
+  freebsd) os=freebsd ;;
+  openbsd) os=openbsd ;;
+  netbsd) os=netbsd ;;
+  *) exit 1 ;;
+esac
+
+scheduler=unmanaged
+sc_scope=--user
+if [ "$os" = linux ] && command -v systemctl >/dev/null 2>&1; then
+  if [ "$(id -u)" = 0 ] && [ -d /run/systemd/system ]; then
+    scheduler=systemd
+    sc_scope=""
+  elif systemctl --user show-environment >/dev/null 2>&1 </dev/null; then
+    scheduler=systemd
+  fi
+elif [ "$os" = darwin ] && command -v launchctl >/dev/null 2>&1; then
+  scheduler=launchd
+fi
+
+restart_service() {
+  case "$scheduler" in
+    systemd)
+      systemctl $sc_scope reset-failed "$unit.service" >/dev/null 2>&1 || true
+      systemctl $sc_scope restart "$unit.service" ;;
+    launchd)
+      launchctl kickstart -k "gui/$(id -u)/io.chaski.$unit" >/dev/null 2>&1 || true ;;
+    *)
+      if command -v pgrep >/dev/null 2>&1 && pgrep -f "$bin --home" >/dev/null 2>&1; then
+        pkill -TERM -f "$bin --home" >/dev/null 2>&1 || true
+        sleep 1
+        nohup "$bin" --home data >>data/chaski.log 2>&1 </dev/null &
+      fi ;;
+  esac
+}
 
 report() {
   message="$(date -u +%FT%TZ) $*"
@@ -1655,7 +1761,7 @@ ready() {
 
 restore() {
   if [ "$mode" = direct ]; then
-    mv -f "$bin.previous" "$bin" && systemctl --user reset-failed "$unit.service" && systemctl --user restart "$unit.service"
+    mv -f "$bin.previous" "$bin" && restart_service
   else
     cp "$tmp/previous" .env && docker compose up -d --no-deps --pull never chaski
   fi
@@ -1673,31 +1779,41 @@ finish_patch() {
   fi
   if [ -n "${staged:-}" ]; then rm -f "$staged"; fi
   rm -rf "$tmp"
+  release_lock
   exit 1
 }
 tmp="$(mktemp -d)"
 trap finish_patch EXIT
 trap 'exit 1' INT TERM
 if [ "$mode" = direct ]; then
-  systemctl --user is-active --quiet "$unit.service"
+  if [ "$scheduler" = systemd ]; then
+    systemctl $sc_scope is-active --quiet "$unit.service"
+  fi
   tag="$("$bin" --latest-patch)"
 else
-  tag="$(docker compose exec -T --user chaski chaski chaski --latest-patch)"
+  req="$(docker compose exec -T --user chaski chaski sh -c 'cat /data/.update-request 2>/dev/null || true' | tr -d '[:space:]')"
+  if [ -n "$req" ] && printf '%s\n' "$req" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    tag="$req"
+    docker compose exec -T --user chaski chaski rm -f /data/.update-request >/dev/null 2>&1 || true
+  else
+    tag="$(docker compose exec -T --user chaski chaski chaski --latest-patch)"
+  fi
 fi
 if [ -z "$tag" ]; then
   trap - EXIT
   rm -rf "$tmp"
+  release_lock
   exit 0
 fi
-echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
 if [ "$mode" = direct ]; then
   case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) exit 1 ;; esac
-  asset="chaski-linux-$arch"
-  base="https://github.com/hnasheralneam/chaski/releases/download/$tag"
+  asset="chaski-$os-$arch"
+  base="https://github.com/$repo/releases/download/$tag"
   curl -fsSL "$base/$asset" -o "$tmp/$asset"
   curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
-  want="$(awk -v f="$asset" '$2 == f {print $1}' "$tmp/SHA256SUMS")"
-  got="$(sha256sum "$tmp/$asset" | cut -d ' ' -f1)"
+  want="$(awk -v f="$asset" '$2 == f || $2 == "*" f {print $1}' "$tmp/SHA256SUMS")"
+  got="$(checksum "$tmp/$asset")"
   [ -n "$want" ] && [ "$want" = "$got" ] || exit 1
   chmod 755 "$tmp/$asset"
   [ "$("$tmp/$asset" --version)" = "chaski $tag" ]
@@ -1707,12 +1823,12 @@ if [ "$mode" = direct ]; then
   ln -f "$bin" "$bin.previous"
   rollback=yes
   mv -f "$staged" "$bin"
-  systemctl --user restart "$unit.service"
+  restart_service
 else
-  image="ghcr.io/hnasheralneam/chaski:${tag#v}"
+  image="ghcr.io/$repo_lc:${tag#v}"
   docker pull "$image"
   digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
-  case "$digest" in ghcr.io/hnasheralneam/chaski@sha256:*) ;; *) exit 1 ;; esac
+  case "$digest" in "ghcr.io/$repo_lc@sha256:"*) ;; *) exit 1 ;; esac
   [ "$(docker run --rm "$digest" --version)" = "chaski $tag" ]
   old_id="$(docker inspect --format '{{.Image}}' "$(docker compose ps -q chaski)")"
   old="$(docker image inspect --format '{{index .RepoDigests 0}}' "$old_id")"
@@ -1733,13 +1849,95 @@ ready
 rollback=no
 trap - EXIT INT TERM
 rm -rf "$tmp"
+release_lock
 report "Installed $tag."
 PATCH
-  must "Turn on automatic patches" start_patcher
-  say "    Check them with: systemctl --user status $UNIT-patch.timer"
+  chmod 755 "$DIR/.chaski-patch"
+  case "$scheduler" in
+    systemd)
+      mkdir -p "$UNITS"
+      cat >"$UNITS/$UNIT-patch.service" <<UNIT
+[Service]
+Type=oneshot
+WorkingDirectory=$DIR
+Environment="PATH=$PATH"
+ExecStart=/bin/sh .chaski-patch "$MODE" "$UNIT" "$(local_address)/api/auth/status" "${BIN:-}" "$REPO"
+TimeoutStartSec=20min
+UNIT
+      cat >"$UNITS/$UNIT-patch.timer" <<UNIT
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=45m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+      must "Turn on automatic patches" start_patcher
+      say "    Check them with: systemctl ${SC_SCOPE:+$SC_SCOPE }status $UNIT-patch.timer" ;;
+    launchd)
+      mkdir -p "$LAUNCH_AGENTS"
+      PATCH_PLIST="$LAUNCH_AGENTS/io.chaski.$UNIT.patch.plist"
+      cat >"$PATCH_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.chaski.$UNIT.patch</string>
+  <key>WorkingDirectory</key>
+  <string>$(xml_escape "$DIR")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$(xml_escape "$PATH")</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>$(xml_escape "$DIR/.chaski-patch")</string>
+    <string>$MODE</string>
+    <string>$UNIT</string>
+    <string>$(xml_escape "$(local_address)/api/auth/status")</string>
+    <string>$(xml_escape "${BIN:-}")</string>
+    <string>$(xml_escape "$REPO")</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+</dict>
+</plist>
+PLIST
+      must "Turn on automatic patches" start_launchd_patcher
+      say "    Check them with: launchctl print gui/$(id -u)/io.chaski.$UNIT.patch" ;;
+    cron)
+      CRON_LINE="0 4 * * * cd $(quoted "$DIR") && /bin/sh .chaski-patch $(quoted "$MODE") $(quoted "$UNIT") $(quoted "$(local_address)/api/auth/status") $(quoted "${BIN:-}") $(quoted "$REPO") # chaski-patch:$UNIT"
+      must "Turn on automatic patches" start_cron_patcher
+      say "    Check them with: crontab -l | grep chaski-patch:$UNIT" ;;
+  esac
 }
 
-start_patcher() { systemctl --user daemon-reload && systemctl --user enable --now "$UNIT-patch.timer"; }
+start_patcher() { systemctl $SC_SCOPE daemon-reload && systemctl $SC_SCOPE enable --now "$UNIT-patch.timer"; }
+start_launchd_patcher() {
+  uid="$(id -u)"
+  launchctl bootout "gui/$uid/io.chaski.$UNIT.patch" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$uid" "$PATCH_PLIST" >/dev/null 2>&1 || {
+    launchctl unload "$PATCH_PLIST" >/dev/null 2>&1 || true
+    launchctl load "$PATCH_PLIST"
+  }
+}
+start_cron_patcher() {
+  existing="$(crontab -l 2>/dev/null | grep -v "# chaski-patch:$UNIT\$" || true)"
+  if [ -n "$existing" ]; then
+    printf '%s\n%s\n' "$existing" "$CRON_LINE" | crontab -
+  else
+    printf '%s\n' "$CRON_LINE" | crontab -
+  fi
+}
 
 # --- Start -------------------------------------------------------------------
 

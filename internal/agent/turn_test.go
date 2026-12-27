@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/llm"
+	"chaski/internal/llmtest"
 	"chaski/internal/store"
 	"chaski/internal/store/storetest"
 	"chaski/internal/tools"
@@ -37,32 +37,30 @@ type harness struct {
 	url  string
 	mu   sync.Mutex
 	reqs []wireReq
+	gw   *llmtest.Gateway
 }
 
 // newHarness runs a manager against a scripted model. Title requests are answered without reaching reply.
 func newHarness(t *testing.T, c *config.Config, reply func(n int, r wireReq) string) *harness {
 	h := &harness{t: t, st: storetest.New(t)}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body wireReq
-		_ = json.NewDecoder(r.Body).Decode(&body)
+	h.gw = llmtest.New(func(req llmtest.Request) llmtest.Reply {
+		body := wireReq{Model: req.Model, Messages: req.Messages}
 		if strings.HasPrefix(body.last().Content, "Generate a crisp") {
-			fmt.Fprint(w, text("A fine title"))
-			return
+			return llmtest.Reply{SSE: text("A fine title")}
 		}
 		h.mu.Lock()
 		h.reqs = append(h.reqs, body)
 		n := len(h.reqs)
 		h.mu.Unlock()
-		for _, chunk := range strings.SplitAfter(reply(n, body), "\n\n") {
-			if chunk == "HANG" {
-				w.(http.Flusher).Flush()
-				<-r.Context().Done()
-				return
-			}
-			fmt.Fprint(w, chunk)
-		}
-	}))
+		return llmtest.Reply{SSE: reply(n, body)}
+	})
+	srv := httptest.NewServer(h.gw)
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		if bad := h.gw.Invalid(); len(bad) > 0 {
+			t.Errorf("scripted gateway rejected malformed requests: %v", bad)
+		}
+	})
 	h.url = srv.URL
 	ws := t.TempDir()
 	w, err := wiki.New(ws)

@@ -226,9 +226,9 @@ func (s *Store) SetGeneratedTitle(ctx context.Context, id uuid.UUID, title strin
 	return err
 }
 
-// ActiveSessionIDs lists sessions whose stored status is not idle.
+// ActiveSessionIDs lists sessions whose stored status indicates an in-flight turn or compaction.
 func (s *Store) ActiveSessionIDs(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM sessions WHERE status <> 'idle'`)
+	rows, err := s.pool.Query(ctx, `SELECT id FROM sessions WHERE status IN ('running', 'waiting', 'compacting')`)
 	if err != nil {
 		return nil, err
 	}

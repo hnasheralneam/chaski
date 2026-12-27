@@ -403,25 +403,7 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			return
 		}
 
-		// Web -> Discord auto-thread creation. Subagents and scheduled runs stay out of the channel.
-		if n.Type == "session_created" && sess.Hidden {
-			return
-		}
-		if n.Type == "session_created" && sess.DiscordThreadID == nil {
-			starter, err := b.dg.ChannelMessageSend(b.channelID, fmt.Sprintf("**%s** — session started from Web", sess.Title))
-			if err != nil {
-				return
-			}
-			thread, err := b.dg.MessageThreadStartComplex(b.channelID, starter.ID, &discordgo.ThreadStart{
-				Name:                trimThreadName(sess.Title),
-				AutoArchiveDuration: 1440,
-			})
-			if err == nil {
-				_ = b.store.LinkDiscordThread(ctx, sess.ID, starter.ID, thread.ID)
-			}
-			return
-		}
-
+		// Only sessions linked to Discord (started from Discord) mirror events to Discord.
 		if sess.DiscordThreadID == nil {
 			return
 		}

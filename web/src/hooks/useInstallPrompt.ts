@@ -37,6 +37,8 @@ export function useInstallPrompt() {
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferred(e as BeforeInstallPromptEvent);
+      setDismissed(false);
+      try { localStorage.removeItem(DISMISS_KEY); } catch { /* ignore */ }
     };
     const onInstalled = () => {
       setDeferred(null);

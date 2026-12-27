@@ -14,17 +14,31 @@ export interface BootstrapResponse {
   updates?: UpdateStatus;
 }
 
+export interface UpgradeStatus {
+  state: 'idle' | 'downloading' | 'waiting' | 'restarting' | 'failed';
+  target?: string;
+  active_sessions?: number;
+  interrupt?: boolean;
+  message?: string;
+  error?: string;
+}
+
 export interface UpdateStatus {
   installed: string;
   channel: string;
   state: 'checking' | 'disabled' | 'unknown' | 'current' | 'available';
+  repo?: string;
+  mode?: 'direct' | 'container';
   available?: string;
   patch?: string;
+  notes?: string;
   checked?: string;
   failed?: boolean;
   automatic: boolean;
   pin?: string;
   outcome?: string;
+  upgrade_command?: string;
+  upgrade?: UpgradeStatus;
 }
 
 export interface NewSession {
@@ -145,6 +159,8 @@ export const api = {
     req(`/api/sessions/${id}/queue/${qid}`, { method: 'PATCH', body: JSON.stringify({ text }) }),
   deleteQueue: (id: string, qid: string) =>
     req(`/api/sessions/${id}/queue/${qid}`, { method: 'DELETE' }),
+  interruptQueue: (id: string, qid: string) =>
+    req(`/api/sessions/${id}/queue/${qid}/interrupt`, { method: 'POST' }),
   /** Streams the answer to a side question that is not saved. */
   aside: async (id: string, question: string, signal: AbortSignal, onDelta: (text: string) => void) => {
     const res = await reach(`/api/sessions/${id}/btw`, { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
@@ -189,6 +205,9 @@ export const api = {
   putPrompt: (content: string) => req('/api/config/system-prompt', { method: 'PUT', body: JSON.stringify({ content }) }),
   getTools: () => req<RequestHeader>('/api/config/tools'),
   updates: () => req<UpdateStatus>('/api/updates'),
+  checkUpdates: () => req<UpdateStatus>('/api/updates/check', { method: 'POST' }),
+  startUpgrade: (body: { interrupt?: boolean; version?: string } = {}) => req<UpdateStatus>('/api/updates/upgrade', { method: 'POST', body: JSON.stringify(body) }),
+  cancelUpgrade: () => req<UpdateStatus>('/api/updates/upgrade/cancel', { method: 'POST' }),
   getSettings: () => req<SettingsResponse>('/api/config/settings'),
   discoverModels: (endpoint: string) => req<{ models: DiscoveredModel[] | null }>(`/api/config/models/discover?endpoint=${encodeURIComponent(endpoint)}`),
   providers: () => req<{ providers: Provider[]; /** Why the public list could not be read. */ problem?: string }>('/api/config/providers'),
@@ -254,21 +273,24 @@ export const api = {
 
   notices: () => req<{ notices: Notice[] }>('/api/notices'),
   readNotices: (ids: number[]) => req('/api/notices/read', { method: 'POST', body: JSON.stringify({ ids }) }),
+  dismissNotices: (ids: number[]) => req('/api/notices/dismiss', { method: 'POST', body: JSON.stringify({ ids }) }),
+  restoreNotices: (ids: number[]) => req('/api/notices/restore', { method: 'POST', body: JSON.stringify({ ids }) }),
   pushKey: () => req<{ key: string }>('/api/push/key'),
   pushSubscribe: (sub: { endpoint: string; p256dh: string; auth: string }) =>
     req('/api/push/subscriptions', { method: 'POST', body: JSON.stringify(sub) }),
   pushUnsubscribe: (endpoint: string) => req('/api/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
   pushTest: () => req('/api/push/test', { method: 'POST' }),
 
-  peerServers: () => req<{ identity_id: string; servers: PeerServer[]; total_unread?: number }>('/api/peers/servers'),
+  peerServers: () => req<{ identity_id: string; servers: PeerServer[]; total_unread?: number; managed_chat_url?: string }>('/api/peers/servers'),
   peerJoinServer: (invite_url: string, display_name: string) =>
     req<PeerServer>('/api/peers/servers/join', { method: 'POST', body: JSON.stringify({ invite_url, display_name }) }),
+  peerRejoinManaged: () => req<PeerServer>('/api/peers/servers/rejoin-managed', { method: 'POST' }),
   peerUpdateServer: (id: string, patch: Partial<Pick<PeerServer, 'name' | 'mode' | 'default_activation' | 'model_alias' | 'enabled' | 'daily_turn_limit'>>) =>
     req<PeerServer>(`/api/peers/servers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   peerLeaveServer: (id: string) => req(`/api/peers/servers/${id}`, { method: 'DELETE' }),
   peerChannels: (serverId: string) => req<{ channels: PeerChannel[]; members: PeerMember[] }>(`/api/peers/servers/${serverId}/channels`),
   peerCreateChannel: (serverId: string, body: { kind: 'channel' | 'dm'; name?: string; peer_member_id?: string }) =>
-    req(`/api/peers/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(body) }),
+    req<PeerChannel>(`/api/peers/servers/${serverId}/channels`, { method: 'POST', body: JSON.stringify(body) }),
   peerMessages: (channelId: string, source?: number) =>
     req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages${source ? "?source=" + source : ""}`),
   peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human', attachments?: PeerAttachment[]) =>
@@ -294,6 +316,8 @@ export const api = {
     const qs = q.toString();
     return req<{ grants: PeerGrant[] }>(`/api/peers/grants${qs ? `?${qs}` : ''}`);
   },
+  peerCreateGrant: (body: { server_id: string; scope_type: 'server' | 'channel' | 'user'; scope_id?: string; wiki_slug: string }) =>
+    req<PeerGrant>('/api/peers/grants', { method: 'POST', body: JSON.stringify(body) }),
   peerRevokeGrant: (grantId: string) => req(`/api/peers/grants/${grantId}`, { method: 'DELETE' }),
   peerResolveRequest: (requestId: string, body: { action: string; slugs?: string[]; custom_text?: string }) =>
     req(`/api/peers/requests/${requestId}/resolve`, { method: 'POST', body: JSON.stringify(body) }),

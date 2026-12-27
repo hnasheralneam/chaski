@@ -18,22 +18,6 @@ interface Props {
   onClose: () => void;
 }
 
-const DISMISSED_KEY = 'chaski.dismissedNotices';
-
-function loadDismissed(): Set<number> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]');
-    if (Array.isArray(raw)) return new Set(raw.filter((x): x is number => typeof x === 'number'));
-  } catch { /* ignore */ }
-  return new Set();
-}
-
-function saveDismissed(ids: Set<number>) {
-  try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids].slice(-100)));
-  } catch { /* ignore */ }
-}
-
 function RowContent({ notice: n, onClick, onDismissClick }: { notice: Notice; onClick: () => void; onDismissClick?: () => void }) {
   const Icon = n.urgent ? ApprovalIcon : DoneIcon;
   return (
@@ -108,43 +92,48 @@ function SwipeableRow({ notice: n, onOpen, onCommit }: { notice: Notice; onOpen:
     item.classList.add('is-initialized');
 
     const needsScrollWorkaround = !CSS.supports('scroll-initial-target', 'nearest');
+    const centerOnContent = () => {
+      if (!removingRef.current) track.scrollLeft = content.offsetLeft;
+    };
     let ro: ResizeObserver | null = null;
     if (needsScrollWorkaround) {
-      track.scrollLeft = track.clientWidth;
-      ro = new ResizeObserver(() => {
-        if (!removingRef.current) track.scrollLeft = track.clientWidth;
-      });
+      centerOnContent();
+      ro = new ResizeObserver(centerOnContent);
       ro.observe(track);
+      ro.observe(content);
     }
 
-    const activateThreshold = 0.8;
-    const commitThreshold = 0.2;
-    const io = new IntersectionObserver((entries) => {
-      const entry = entries.at(-1);
-      if (!entry || !entry.rootBounds) return;
-      const ratio = entry.intersectionRatio;
-      const direction: 'left' | 'right' = (entry.boundingClientRect.x - entry.rootBounds.x) > 0 ? 'left' : 'right';
+    const activateProgress = 0.2;
+    const commitProgress = 0.8;
+    let rafId = 0;
+    const measure = () => {
+      rafId = 0;
+      if (removingRef.current) return;
+      const travel = Math.max(content.offsetWidth, 1);
+      const delta = track.scrollLeft - content.offsetLeft;
+      const progress = Math.abs(delta) / travel;
+      const direction: 'left' | 'right' = delta < 0 ? 'left' : 'right';
 
-      if (ratio < commitThreshold) {
+      if (progress >= commitProgress) {
         ro?.disconnect();
-        io.disconnect();
-        void commit(direction, entry.boundingClientRect, entry.rootBounds);
+        track.removeEventListener('scroll', onScroll);
+        void commit(direction);
         return;
       }
 
-      item.classList.toggle('is-activating', ratio < activateThreshold);
-      if (entry.boundingClientRect.x !== entry.rootBounds.x) {
+      item.classList.toggle('is-activating', progress > activateProgress);
+      if (delta !== 0) {
         item.dataset.swipeDirection = direction;
       }
-    }, {
-      root: track,
-      threshold: [commitThreshold, activateThreshold],
-    });
-
-    io.observe(content);
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(measure);
+    };
+    track.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       ro?.disconnect();
-      io.disconnect();
+      track.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
     };
   }, [commit]);
 
@@ -185,10 +174,14 @@ const SWIPE_STYLES = `
 .notice-swipe-content {
   position: relative;
   z-index: 2;
+  width: 100%;
+  min-width: 0;
   scroll-snap-align: start;
 }
-.notice-swipe-item.is-initialized .notice-swipe-content {
-  scroll-initial-target: nearest;
+@supports (scroll-initial-target: nearest) {
+  .notice-swipe-item.is-initialized .notice-swipe-content {
+    scroll-initial-target: nearest;
+  }
 }
 .notice-swipe-item.is-initialized::before,
 .notice-swipe-item.is-initialized::after {
@@ -228,28 +221,19 @@ const SWIPE_STYLES = `
 
 /** Past notifications: beside the bell, or as a sheet from the bottom of a phone. */
 export function NoticePanel({ anchor, isMobile, notices, onOpen, onDismiss, onReadAll, onClose }: Props) {
-  const [dismissed, setDismissed] = useState<Set<number>>(loadDismissed);
   const [status, setStatus] = useState('');
 
   const handleDismiss = useCallback((n: Notice) => {
-    setDismissed((prev) => {
-      const next = new Set(prev);
-      next.add(n.id);
-      saveDismissed(next);
-      return next;
-    });
     setStatus(`${n.title} dismissed`);
     onDismiss(n);
   }, [onDismiss]);
-
-  const visible = notices.filter((n) => !dismissed.has(n.id));
 
   const content = (
     <>
       {isMobile && <style>{SWIPE_STYLES}</style>}
       <Stack direction="row" alignItems="center" sx={{ pl: 2.5, pr: 1.5, minHeight: 60, flexShrink: 0 }}>
         <Typography component="h2" variant="h6" sx={{ flex: 1 }}>Notifications</Typography>
-        {visible.some((n) => !n.read_at) && <Button size="small" onClick={onReadAll}>Mark all as read</Button>}
+        {notices.some((n) => !n.read_at) && <Button size="small" onClick={onReadAll}>Mark all as read</Button>}
       </Stack>
       <Box
         sx={{
@@ -262,18 +246,18 @@ export function NoticePanel({ anchor, isMobile, notices, onOpen, onDismiss, onRe
       >
         {isMobile ? (
           <ul className="notice-swipe-list" role="list" aria-label="Notifications">
-            {visible.map((n) => (
+            {notices.map((n) => (
               <SwipeableRow key={n.id} notice={n} onOpen={() => onOpen(n)} onCommit={handleDismiss} />
             ))}
           </ul>
         ) : (
-          visible.map((n) => (
+          notices.map((n) => (
             <Box key={n.id} sx={{ my: 0.25 }}>
               <RowContent notice={n} onClick={() => onOpen(n)} onDismissClick={() => handleDismiss(n)} />
             </Box>
           ))
         )}
-        {!visible.length && (
+        {!notices.length && (
           <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, pb: 1.5 }}>
             Nothing yet. When Chaski finishes something or needs your approval, it shows up here.
           </Typography>

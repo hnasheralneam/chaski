@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, Button, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Box, Button, CircularProgress, Collapse, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import LogoutIcon from '@mui/icons-material/Logout';
 import InstallIcon from '@mui/icons-material/InstallMobileOutlined';
 import { api, type UpdateStatus, UnauthorizedError } from '../api';
@@ -10,8 +10,10 @@ import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { AccessTokenSetting } from './AccessTokenSetting';
 import { ApprovalRules } from './ApprovalRules';
+import { CopyButton } from './CopyButton';
 import { CredentialsSetting } from './CredentialsSetting';
 import { DiscordSetting } from './DiscordSetting';
+import { Markdown } from './Markdown';
 import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
 import { SearchField } from './SearchField';
@@ -30,6 +32,7 @@ interface Props {
   onError: (e: unknown) => void;
   onLogout?: () => void;
   onConfig?: (r: SettingsResponse) => void;
+  onUpdates?: (status: UpdateStatus) => void;
 }
 
 function Section({ title, hint, children }: { title: SettingsSectionTitle; hint?: string; children: ReactNode }) {
@@ -69,16 +72,55 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig }: Props) {
+export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig, onUpdates }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [limits, setLimits] = useState<Limits>({});
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [saving, setSaving] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const install = useInstallPrompt();
+
+  const checkForUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const status = await api.checkUpdates();
+      onUpdates?.(status);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const startUpgrade = async (opts: { interrupt?: boolean; version?: string } = {}) => {
+    setUpgradeBusy(true);
+    try {
+      const status = await api.startUpgrade(opts);
+      onUpdates?.(status);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setUpgradeBusy(false);
+    }
+  };
+
+  const cancelUpgrade = async () => {
+    setUpgradeBusy(true);
+    try {
+      const status = await api.cancelUpgrade();
+      onUpdates?.(status);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setUpgradeBusy(false);
+    }
+  };
 
   const savedRef = useRef<Draft | null>(null);
 
@@ -209,29 +251,113 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
             <Button size="small" onClick={() => setQuery('')}>Clear search</Button>
           </Stack>
         )}
-        {updates && show('Updates') && <Section title="Updates">
-          <Stack spacing={1}>
-            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-              Installed {updates.installed} · {updates.channel === 'git' ? 'Git main' : 'Versioned releases'} · Automatic patches {updates.automatic ? 'on' : 'off'}
-            </Typography>
-            {updates.pin && <Typography variant="body2">Pinned to {updates.pin}. Set CHASKI_VERSION=latest when running the installer to unpin.</Typography>}
-            {updates.available ? <>
-              <Link href={`https://github.com/hnasheralneam/chaski/${updates.channel === 'git' ? 'commit/' : 'releases/tag/'}${updates.available}`} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
-                Available {updates.available}
-              </Link>
-              {updates.automatic && updates.patch && <Typography variant="body2">Next automatic patch is {updates.patch}.</Typography>}
-              <Typography variant="body2">{updates.channel === 'git'
-                ? 'Pull the main image and recreate the Chaski service, or rebuild the binary from main and restart.'
-                : 'Run install.sh with the same CHASKI_DIR to upgrade. Restart Chaski if you run it directly.'}</Typography>
-            </> : <Typography variant="body2">{{
-              current: 'Up to date', unknown: 'Unable to compare this build', disabled: 'Update checks disabled',
-              checking: updates.failed ? 'Waiting to retry' : 'Checking for updates…', available: '',
-            }[updates.state]}</Typography>}
-            {updates.checked && <Typography variant="caption">Last checked {new Date(updates.checked).toLocaleString()}</Typography>}
-            {updates.failed && <Typography variant="body2">The latest check failed. Chaski will retry automatically.</Typography>}
-            {updates.outcome && <Typography variant="body2">{updates.outcome}</Typography>}
-          </Stack>
-        </Section>}
+        {updates && show('Updates') && (() => {
+          const upgrade = updates.upgrade;
+          const upgrading = upgrade?.state === 'downloading' || upgrade?.state === 'waiting' || upgrade?.state === 'restarting';
+          const canUpgrade = Boolean(
+            updates.available
+            && updates.channel === 'release'
+            && (!upgrade || upgrade.state === 'idle' || upgrade.state === 'failed'),
+          );
+          const repo = updates.repo || 'hnasheralneam/chaski';
+          const target = upgrade?.target || updates.available;
+          return (
+            <Section title="Updates">
+              <Stack spacing={1}>
+                <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                  Installed {updates.installed} · {updates.channel === 'git' ? 'Git main' : 'Versioned releases'} · Automatic patches {updates.automatic ? 'on' : 'off'}
+                </Typography>
+                {updates.pin && <Typography variant="body2">Pinned to {updates.pin}. Set CHASKI_VERSION=latest when running the installer to unpin.</Typography>}
+                {updates.available ? <>
+                  <Link href={`https://github.com/${repo}/${updates.channel === 'git' ? 'commit/' : 'releases/tag/'}${updates.available}`} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
+                    Available {updates.available}
+                  </Link>
+                  {updates.automatic && updates.patch && <Typography variant="body2">Next automatic patch is {updates.patch}.</Typography>}
+                  {!updates.upgrade_command && (
+                    <Typography variant="body2">{updates.channel === 'git'
+                      ? 'Pull the main image and recreate the Chaski service, or rebuild the binary from main and restart.'
+                      : 'Run install.sh with the same CHASKI_DIR to upgrade. Restart Chaski if you run it directly.'}</Typography>
+                  )}
+                </> : <Typography variant="body2">{{
+                  current: 'Up to date', unknown: 'Unable to compare this build', disabled: 'Update checks disabled',
+                  checking: updates.failed ? 'Waiting to retry' : 'Checking for updates…', available: '',
+                }[updates.state]}</Typography>}
+                {updates.upgrade_command && (
+                  <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 0.75, borderRadius: 2, bgcolor: m3Tokens.surfaceContainerHigh }}>
+                    <Typography component="code" sx={{ flex: 1, minWidth: 0, fontFamily: mono, fontSize: 12.5, overflowWrap: 'anywhere' }}>
+                      {updates.upgrade_command}
+                    </Typography>
+                    <CopyButton label="Copy upgrade command" text={() => updates.upgrade_command!} />
+                  </Stack>
+                )}
+                {upgrade?.state === 'downloading' && (
+                  <Stack direction="row" alignItems="center" spacing={1} role="status">
+                    <CircularProgress size={16} />
+                    <Typography variant="body2">Downloading {target}…</Typography>
+                  </Stack>
+                )}
+                {upgrade?.state === 'waiting' && (
+                  <Stack spacing={1} role="status">
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <CircularProgress size={16} />
+                      <Typography variant="body2">
+                        Waiting for {upgrade.active_sessions || 'active'} session{upgrade.active_sessions === 1 ? '' : 's'} to finish before restarting into {target}…
+                      </Typography>
+                    </Stack>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      <Button size="small" variant="contained" color="warning" disabled={upgradeBusy} onClick={() => void startUpgrade({ interrupt: true, version: upgrade.target })}>
+                        Interrupt &amp; restart now
+                      </Button>
+                      <Button size="small" variant="outlined" disabled={upgradeBusy} onClick={() => void cancelUpgrade()}>
+                        Cancel upgrade
+                      </Button>
+                    </Stack>
+                  </Stack>
+                )}
+                {upgrade?.state === 'restarting' && (
+                  <Stack direction="row" alignItems="center" spacing={1} role="status">
+                    <CircularProgress size={16} />
+                    <Typography variant="body2">{upgrade.message || `Restarting into ${target}…`}</Typography>
+                  </Stack>
+                )}
+                {upgrade?.state === 'failed' && (
+                  <Typography variant="body2" color="error" role="alert">
+                    {upgrade.error || 'Upgrade failed.'}
+                  </Typography>
+                )}
+                {updates.notes && (
+                  <Box>
+                    <Button size="small" variant="text" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes} sx={{ px: 0.5 }}>
+                      {showNotes ? 'Hide release notes' : 'Release notes'}
+                    </Button>
+                    <Collapse in={showNotes}>
+                      <Box sx={{ mt: 1, p: 2, borderRadius: 3, bgcolor: m3Tokens.surfaceContainer }}>
+                        <Markdown text={updates.notes} />
+                      </Box>
+                    </Collapse>
+                  </Box>
+                )}
+                {updates.checked && <Typography variant="caption">Last checked {new Date(updates.checked).toLocaleString()}</Typography>}
+                {updates.failed && <Typography variant="body2">The latest check failed. Chaski will retry automatically.</Typography>}
+                {updates.outcome && <Typography variant="body2">{updates.outcome}</Typography>}
+                {(canUpgrade || (updates.state !== 'disabled' && updates.state !== 'unknown')) && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ pt: 0.5 }}>
+                    {canUpgrade && (
+                      <Button size="small" variant="contained" disabled={upgradeBusy || checkingUpdates} onClick={() => void startUpgrade({ version: updates.available })}>
+                        Upgrade to {updates.available}
+                      </Button>
+                    )}
+                    {updates.state !== 'disabled' && updates.state !== 'unknown' && (
+                      <Button size="small" variant="outlined" onClick={checkForUpdates} disabled={checkingUpdates || upgrading || upgradeBusy}>
+                        {checkingUpdates ? 'Checking…' : 'Check for updates'}
+                      </Button>
+                    )}
+                  </Stack>
+                )}
+              </Stack>
+            </Section>
+          );
+        })()}
         {show('Appearance') && <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>}
 
         {show('Models') && <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>

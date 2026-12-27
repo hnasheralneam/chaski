@@ -265,19 +265,16 @@ func TestApprovalButtons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := h.st.CreateSession(context.Background(), store.NewSession{Title: "From the web", WorkspacePath: t.TempDir(), Header: header, Approval: store.ApprovalAsk})
+	sess, err := h.st.CreateSession(context.Background(), store.NewSession{
+		Title:           "From Discord",
+		WorkspacePath:   t.TempDir(),
+		Header:          header,
+		Approval:        store.ApprovalAsk,
+		DiscordMsgID:    "m-approval",
+		DiscordThreadID: "t-approval",
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	h.until("POST", "started from Web")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if s, _ := h.st.GetSession(context.Background(), sess.ID); s.DiscordThreadID != nil {
-			sess = s
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no thread was linked")
-		}
 	}
 	h.mgr.Queue(sess.ID, "clean up", agent.SourceWeb)
 	h.until("POST", "**Web:** clean up")

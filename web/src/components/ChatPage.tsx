@@ -221,7 +221,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
             <JobsPanel jobs={detail.jobs ?? []} onKill={(jid) => attempt(() => api.killJob(id, jid))} />
             <GoalPanel goal={detail.session.goal} onCommand={(command) => attempt(() => api.goal(id, command))} />
             <TodoPanel todos={todos} />
-            <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
+            <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onInterrupt={(qid) => attempt(() => api.interruptQueue(id, qid))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
           {approvals[0] && (
             approvals[0].credential ? (

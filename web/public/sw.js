@@ -1,3 +1,5 @@
+// Bump the version suffix (e.g. chaski-shell-v2) whenever SHELL changes or cached /assets/ should be purged;
+// the activate handler deletes all caches whose name does not match CACHE.
 const CACHE = 'chaski-shell-v1';
 const SHELL = [
   '/',
