@@ -129,7 +129,7 @@ func TestRealRelayPair(t *testing.T) {
 
 	// Revocation closes Bob's connection with an error explaining why and keeps him out.
 	revokeMember(t, base, adminToken, "bob")
-	waitPeerServer(t, stB, srvB.ID, "error", "banned")
+	waitPeerServer(t, stB, srvB.ID, "error", "revoked")
 }
 
 type capturedEvents struct {
