@@ -13,7 +13,7 @@ setfacl -R -m "u:$uid:rwX" -m "d:u:$uid:rwX" /projects 2>/dev/null || chown user
 
 install -d -o user -m 700 "/run/user/$uid"
 install -d -m 1777 /tmp/.X11-unix
-rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 "/run/user/$uid"/*
+rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1 "/run/user/$uid"/*
 
 exec setpriv --reuid user --regid user --init-groups env \
   HOME=/home/user USER=user LOGNAME=user SHELL=/bin/bash DISPLAY=:1 \

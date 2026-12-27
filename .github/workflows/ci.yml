@@ -11,6 +11,42 @@ permissions:
   contents: read
 
 jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check Go formatting
+        run: |
+          unformatted="$(gofmt -l cmd internal web)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: Check Go modules are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: Build every command
+        run: go build ./...
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Lint workflows
+        run: |
+          "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml
+      - name: Check shell syntax
+        run: |
+          for f in install.sh scripts/*.sh desktop/start.sh; do
+            sh -n "$f"
+          done
+      - name: Check Python syntax
+        run: python3 -m py_compile test/*.py test/team/*.py test/browser/*.py test/relaypair/*.py scripts/*.py
+      - name: Check release assets match install.sh
+        run: python3 scripts/check-release.py
+
   go-test:
     runs-on: ubuntu-latest
     services:
@@ -66,3 +102,79 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: chaski
+          POSTGRES_PASSWORD: chaski
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U chaski -d postgres"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web UI embedded in the binary
+        run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright and its Chromium
+        run: |
+          python3 -m pip install -r test/browser/requirements.txt
+          python3 -m playwright install --with-deps chromium
+      - name: Browser smoke
+        env:
+          TEST_DATABASE_URL: postgres://chaski:chaski@localhost:5432/postgres?sslmode=disable
+        run: python3 -m pytest test/browser -q
+
+  relay-pair:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: chaski
+          POSTGRES_PASSWORD: chaski
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U chaski -d postgres"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chaski
+      - uses: actions/checkout@v4
+        with:
+          repository: hnasheralneam/chaski-relay
+          ref: c61bd87af4859b92c672d2daf7a9533341d0d47a
+          path: chaski-relay
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: chaski/go.mod
+      - name: Real relay pair
+        working-directory: chaski
+        env:
+          TEST_DATABASE_URL: postgres://chaski:chaski@localhost:5432/postgres?sslmode=disable
+          CHASKI_RELAY_DIR: ${{ github.workspace }}/chaski-relay
+        run: python3 test/relaypair/run.py

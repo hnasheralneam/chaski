@@ -12,3 +12,7 @@ web/node_modules/
 # OS & editor files
 .DS_Store
 *.swp
+
+# Python test caches
+__pycache__/
+.pytest_cache/

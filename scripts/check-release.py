@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Fail when a release asset the installer downloads is no longer built by the release workflow.
+
+The release matrix is the contract between .github/workflows/release.yml, install.sh, and the tags people install.
+A target removed from the workflow, or a renamed binary, must break CI before a release is published.
+"""
+from pathlib import Path
+import re
+import sys
+
+EXPECTED_TARGETS = {"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"}
+ASSET = "chaski"
+
+root = Path(__file__).resolve().parent.parent
+
+
+def fail(message: str) -> None:
+    print(f"check-release: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def read(relative: str) -> str:
+    path = root / relative
+    if not path.is_file():
+        fail(f"missing {relative}")
+    return path.read_text()
+
+
+workflow = read(".github/workflows/release.yml")
+installer = read("install.sh")
+
+match = re.search(r"for target in ([^;]+); do", workflow)
+if not match:
+    fail("the release workflow has no target matrix")
+targets = set(match.group(1).split())
+if targets != EXPECTED_TARGETS:
+    fail(f"release targets are {sorted(targets)}, expected {sorted(EXPECTED_TARGETS)}")
+
+if f"./cmd/{ASSET}" not in workflow:
+    fail(f"the release workflow does not build ./cmd/{ASSET}")
+if f"{ASSET}-$os-$arch" not in workflow:
+    fail(f"the release workflow does not name binaries {ASSET}-$os-$arch")
+if f"release/{ASSET}-" not in workflow:
+    fail(f"the release workflow does not write binaries under release/{ASSET}-")
+if "sha256sum" not in workflow:
+    fail("the release workflow does not publish SHA256SUMS")
+if "cp LICENSE release/" not in workflow:
+    fail("the release workflow does not include LICENSE")
+
+if f"{ASSET}-$OS-$ARCH" not in installer:
+    fail(f"install.sh does not download {ASSET}-$OS-$ARCH")
+if "SHA256SUMS" not in installer:
+    fail("install.sh does not verify SHA256SUMS")
+
+for target in sorted(targets):
+    os_name, arch = target.split("/")
+    asset = f"{ASSET}-{os_name}-{arch}"
+    if asset not in installer:
+        # The installer builds the name from $OS and $ARCH; the literal check above covers the template.
+        if f"{ASSET}-$OS-$ARCH" not in installer:
+            fail(f"{asset} is built but never referenced by install.sh")
+
+print(f"check-release: {ASSET} builds {sorted(targets)} and install.sh downloads them")
