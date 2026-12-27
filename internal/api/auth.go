@@ -14,7 +14,7 @@ const authCookieName = "chaski_auth"
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := s.cfg.AuthToken()
-		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" {
+		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/bootstrap" {
 			next.ServeHTTP(w, r)
 			return
 		}

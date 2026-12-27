@@ -32,7 +32,7 @@ func (s *Server) handleEditQueue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("text is required"))
 		return
 	}
-	if !s.agent.Actor(id).EditQueued(qid, body.Text) {
+	if !s.agent.EditQueued(id, qid, body.Text) {
 		writeErr(w, http.StatusConflict, errNotQueued)
 		return
 	}
@@ -44,7 +44,7 @@ func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.agent.Actor(id).CancelQueued(r.PathValue("qid")) {
+	if !s.agent.CancelQueued(id, r.PathValue("qid")) {
 		writeErr(w, http.StatusConflict, errNotQueued)
 		return
 	}

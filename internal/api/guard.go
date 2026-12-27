@@ -14,7 +14,7 @@ const maxBodyBytes = 16 << 20
 func (s *Server) guard(next http.Handler) http.Handler {
 	csrf := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Server.AuthToken == "" && !isPrivateHost(r.Host) {
+		if s.cfg.AuthToken() == "" && !isPrivateHost(r.Host) {
 			writeErr(w, http.StatusForbidden, errors.New("set AUTH_TOKEN to serve Chaski under a public host name"))
 			return
 		}

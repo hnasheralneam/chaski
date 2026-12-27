@@ -20,7 +20,7 @@ func (s *Server) pendingApprovals(r *http.Request, listed []store.Session) []pen
 		p := pendingApproval{Approval: req}
 		if i := slices.IndexFunc(listed, func(l store.Session) bool { return l.ID == req.RootID }); i >= 0 {
 			p.Title = listed[i].Title
-		} else if root, err := s.store.GetSession(r.Context(), req.RootID); err == nil {
+		} else if root, err := s.store.GetSessionMeta(r.Context(), req.RootID); err == nil {
 			p.Title = root.Title
 		}
 		out = append(out, p)
