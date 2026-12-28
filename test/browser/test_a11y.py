@@ -30,6 +30,8 @@ def test_login_screen_has_no_accessibility_violations(browser, stacks):
     try:
         page.goto("/")
         expect(page.get_by_role("dialog", name="Unlock Chaski")).to_be_visible(timeout=20000)
+        # Wait for the dialog fade-in and autoFocus label color transition to settle before sampling contrast.
+        page.wait_for_timeout(500)
         assert_accessible(page, "login screen")
     finally:
         context.close()
