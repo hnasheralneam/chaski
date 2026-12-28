@@ -103,7 +103,7 @@ func (c *Config) SetDiscord(botToken, channelID string) error {
 	c.sessionsMu.Lock()
 	if strings.Contains(botToken, "$") || strings.Contains(channelID, "$") {
 		c.sessionsMu.Unlock()
-		return invalidError{errors.New("Discord settings cannot contain $")}
+		return invalidError{errors.New("discord settings cannot contain $")}
 	}
 	if c.Discord.BotToken != botToken || c.Discord.ChannelID != channelID {
 		if err := c.saveSectionKeys("discord", map[string]any{
@@ -201,16 +201,17 @@ func (c *Config) UpdateSettings(next Settings) error {
 	return err
 }
 
+// ChangeSettings atomically reads, transforms, validates, writes, and applies live settings.
+func (c *Config) ChangeSettings(change func(Settings) (Settings, error)) error {
+	_, _, err := c.changeSettings(change)
+	return err
+}
+
 // changeSettings applies change to the current settings without letting another change in between.
 func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, next Settings, err error) {
 	c.sessionsMu.Lock()
 	old = c.settingsLocked()
 	if next, err = change(old); err == nil {
-		for i, rule := range next.Approvals {
-			if rule.Tool == "pi_agent" {
-				next.Approvals[i].Tool = "coding_agent"
-			}
-		}
 		next.adoptModels(old)
 		if len(next.Models) == 0 && len(old.Models) > 0 {
 			err = errors.New("at least one model must stay")
@@ -404,26 +405,7 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return errors.New("the file is not a YAML mapping")
 	}
-	root := doc.Content[0]
 	changed := false
-	for i := 0; i < len(root.Content); i += 2 {
-		if root.Content[i].Value != "pi" {
-			continue
-		}
-		pi := root.Content[i+1]
-		for j := 0; j < len(pi.Content); j += 2 {
-			if pi.Content[j].Value == "model_alias" {
-				target := child(root, "coding_agent_model_alias", yaml.ScalarNode)
-				if target.Tag == "" {
-					*target = *pi.Content[j+1]
-				}
-				pi.Content = slices.Delete(pi.Content, j, j+2)
-				changed = true
-				break
-			}
-		}
-		break
-	}
 	for _, e := range edits {
 		if !e.changed {
 			continue

@@ -16,8 +16,7 @@ litellm:
   models:
     main: {model: "big", context_window: 32000}
     fast: {model: "small", context_window: 16000}
-pi:
-  model_alias: "main"
+coding_agent_model_alias: "main"
 search:
   searxng_url: "${LIVE_TEST_SEARX}"
 `
@@ -155,12 +154,12 @@ func TestFallbacks(t *testing.T) {
 	}
 }
 
-func TestCodingSettingsMigration(t *testing.T) {
+func TestCodingSettings(t *testing.T) {
 	cfg, path := loadLive(t)
 	if cfg.Settings().CodingAgentModelAlias != "main" {
-		t.Fatal("legacy alias")
+		t.Fatal("default alias")
 	}
-	_, next, err := cfg.PatchSettings([]byte(`{"pi_model_alias":"main","coding_agent_model_alias":"fast","claude_code_gateway":true,"codex_gateway":true}`))
+	_, next, err := cfg.PatchSettings([]byte(`{"coding_agent_model_alias":"fast","claude_code_gateway":true,"codex_gateway":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +170,7 @@ func TestCodingSettingsMigration(t *testing.T) {
 	if got := again.Settings(); got.CodingAgentModelAlias != "fast" || !got.ClaudeCodeGateway || !got.CodexGateway || got.CodingAgentModelAlias != next.CodingAgentModelAlias {
 		t.Fatalf("%+v", got)
 	}
-	rules := []ApprovalRule{{ActionDeny, "pi_agent", "block", "first"}, {ActionAsk, "pi_agent", "", "second"}, {ActionAllow, "*", "", "third"}}
+	rules := []ApprovalRule{{ActionDeny, "coding_agent", "block", "first"}, {ActionAsk, "coding_agent", "", "second"}, {ActionAllow, "*", "", "third"}}
 	cfg.Approvals = &rules
 	for prompt, want := range map[string]string{"block": ActionDeny, "try": ActionAsk} {
 		got, _ := cfg.CheckApproval(ToolSpec{Name: "coding_agent"}, []byte(`{"prompt":"`+prompt+`"}`))

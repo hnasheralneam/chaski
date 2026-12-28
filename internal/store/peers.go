@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type PeerServer struct {
@@ -143,34 +145,29 @@ type PeerServerPatch struct {
 }
 
 func (s *Store) UpdatePeerServer(ctx context.Context, id uuid.UUID, patch PeerServerPatch) (PeerServer, error) {
-	cur, err := s.GetPeerServer(ctx, id)
-	if err != nil {
-		return PeerServer{}, err
+	var dailyTurnLimit *int
+	if patch.DailyTurnLimit != nil && *patch.DailyTurnLimit >= 0 {
+		dailyTurnLimit = patch.DailyTurnLimit
 	}
-	if patch.Name != nil {
-		cur.Name = *patch.Name
-	}
-	if patch.Mode != nil {
-		cur.Mode = *patch.Mode
-	}
-	if patch.DefaultActivation != nil {
-		cur.DefaultActivation = *patch.DefaultActivation
-	}
-	if patch.ModelAlias != nil {
-		cur.ModelAlias = *patch.ModelAlias
-	}
-	if patch.Enabled != nil {
-		cur.Enabled = *patch.Enabled
-	}
-	if patch.DailyTurnLimit != nil && *patch.DailyTurnLimit > 0 {
-		cur.DailyTurnLimit = *patch.DailyTurnLimit
-	}
-	_, err = s.pool.Exec(ctx, `
+	var p PeerServer
+	err := s.pool.QueryRow(ctx, `
 		UPDATE peer_servers
-		SET name=$2, mode=$3, default_activation=$4, model_alias=$5, enabled=$6, daily_turn_limit=$7, updated_at=NOW()
-		WHERE id=$1`,
-		id, cur.Name, cur.Mode, cur.DefaultActivation, cur.ModelAlias, cur.Enabled, cur.DailyTurnLimit)
-	return cur, err
+		SET name               = COALESCE($2, name),
+		    mode               = COALESCE($3, mode),
+		    default_activation = COALESCE($4, default_activation),
+		    model_alias        = COALESCE($5, model_alias),
+		    enabled            = COALESCE($6, enabled),
+		    daily_turn_limit   = COALESCE($7, daily_turn_limit),
+		    updated_at         = NOW()
+		WHERE id = $1
+		RETURNING id, name, url, fingerprint, member_id, display_name,
+		          mode, default_activation, model_alias, enabled, daily_turn_limit,
+		          status, last_error, created_at, updated_at`,
+		id, patch.Name, patch.Mode, patch.DefaultActivation, patch.ModelAlias, patch.Enabled, dailyTurnLimit).
+		Scan(&p.ID, &p.Name, &p.URL, &p.Fingerprint, &p.MemberID, &p.DisplayName,
+			&p.Mode, &p.DefaultActivation, &p.ModelAlias, &p.Enabled, &p.DailyTurnLimit,
+			&p.Status, &p.LastError, &p.CreatedAt, &p.UpdatedAt)
+	return p, err
 }
 
 func (s *Store) FindPeerServerByURLOrFingerprint(ctx context.Context, url, fingerprint string) (PeerServer, bool, error) {
@@ -186,7 +183,7 @@ func (s *Store) FindPeerServerByURLOrFingerprint(ctx context.Context, url, finge
 			&p.Mode, &p.DefaultActivation, &p.ModelAlias, &p.Enabled, &p.DailyTurnLimit,
 			&p.Status, &p.LastError, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
-		if err.Error() == "no rows in result set" {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return PeerServer{}, false, nil
 		}
 		return PeerServer{}, false, err
@@ -299,7 +296,7 @@ func (s *Store) MarkPeerChannelSeen(ctx context.Context, id uuid.UUID, seq int64
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE peer_channels
 		SET seen_seq = GREATEST(seen_seq, CASE WHEN $2 > 0 THEN $2 ELSE last_seq END)
-		WHERE id = $1 AND seen_seq < GREATEST(last_seq, $2)`, id, seq)
+		WHERE id = $1 AND seen_seq < CASE WHEN $2 > 0 THEN $2 ELSE last_seq END`, id, seq)
 	if err != nil {
 		return false, err
 	}
@@ -347,8 +344,10 @@ func (s *Store) InsertPeerMessage(ctx context.Context, m PeerMessage) (PeerMessa
 		cleanText(m.Body), attJSON, m.HopCount, m.ContextEpoch, m.CreatedAt,
 	).Scan(&m.ID)
 	if err != nil {
-		// Conflict / duplicate
-		return m, false, nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			return m, false, nil
+		}
+		return PeerMessage{}, false, err
 	}
 	seenBump := int64(0)
 	if m.IsSelf {
@@ -356,11 +355,25 @@ func (s *Store) InsertPeerMessage(ctx context.Context, m PeerMessage) (PeerMessa
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE peer_channels
-		SET last_seq = GREATEST(last_seq, $2), seen_seq = GREATEST(seen_seq, $3), updated_at = NOW()
+		SET last_seq = CASE WHEN $2 = last_seq + 1 THEN $2 ELSE last_seq END,
+		    seen_seq = GREATEST(seen_seq, $3),
+		    updated_at = NOW()
 		WHERE id = $1`, m.ChannelID, m.RemoteSeq, seenBump); err != nil {
 		return PeerMessage{}, false, err
 	}
 	return m, true, tx.Commit(ctx)
+}
+
+// AdvancePeerChannelLastSeq moves last_seq forward to seq once backfill has completed up to seq.
+func (s *Store) AdvancePeerChannelLastSeq(ctx context.Context, channelID uuid.UUID, seq int64) error {
+	if seq <= 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE peer_channels
+		SET last_seq = GREATEST(last_seq, $2), updated_at = NOW()
+		WHERE id = $1 AND last_seq < $2`, channelID, seq)
+	return err
 }
 
 func (s *Store) ListPeerMessages(ctx context.Context, channelID uuid.UUID, limit int) ([]PeerMessage, error) {

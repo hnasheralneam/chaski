@@ -133,9 +133,8 @@ type CLIConfig struct {
 }
 
 type PiConfig struct {
-	Binary     string `yaml:"binary"`
-	Provider   string `yaml:"provider"`
-	ModelAlias string `yaml:"model_alias"`
+	Binary   string `yaml:"binary"`
+	Provider string `yaml:"provider"`
 }
 
 type DiscordConfig struct {
@@ -245,13 +244,11 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	}
 	if u := os.Getenv("CHASKI_ENTERPRISE_URL"); u != "" {
 		cfg.Server.RelayURL = u
-	} else if u := os.Getenv("CHASKI_RELAY_URL"); u != "" {
-		cfg.Server.RelayURL = u
 	} else if cfg.Server.Managed && cfg.Server.RelayURL == "" {
 		cfg.Server.RelayURL = "/console"
 	}
 	if cfg.Agent.MaxSteps <= 0 {
-		cfg.Agent.MaxSteps = 100
+		cfg.Agent.MaxSteps = 125
 	}
 	if cfg.Agent.MaxSubagents <= 0 {
 		cfg.Agent.MaxSubagents = DefaultMaxSubagents
@@ -302,17 +299,7 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	cfg.Codex.Binary = cmp.Or(cfg.Codex.Binary, "codex")
 	cfg.Vibe.Binary = cmp.Or(cfg.Vibe.Binary, "vibe")
 	cfg.OpenCode.Binary = cmp.Or(cfg.OpenCode.Binary, "opencode")
-	if cfg.CodingAgentModelAlias == "" {
-		var keys map[string]yaml.Node
-		if err := doc.Decode(&keys); err != nil {
-			return nil, err
-		}
-		if _, present := keys["coding_agent_model_alias"]; !present {
-			cfg.CodingAgentModelAlias = cfg.Pi.ModelAlias
-		}
-
-		cfg.CodingAgentModelAlias = cmp.Or(cfg.CodingAgentModelAlias, "code")
-	}
+	cfg.CodingAgentModelAlias = cmp.Or(cfg.CodingAgentModelAlias, "code")
 
 	if cfg.Browser.Binary == "" {
 		cfg.Browser.Binary = "agent-browser"

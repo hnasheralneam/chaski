@@ -249,9 +249,12 @@ func (s *Store) ListPeerRequests(ctx context.Context, channelID *uuid.UUID, pend
 	return out, rows.Err()
 }
 
-func (s *Store) ResolvePeerRequest(ctx context.Context, id uuid.UUID, status, note string) error {
-	_, err := s.pool.Exec(ctx, `
+func (s *Store) ResolvePeerRequest(ctx context.Context, id uuid.UUID, status, note string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE peer_requests SET status = $2, resolution_note = $3, resolved_at = NOW()
 		WHERE id = $1 AND status = 'pending'`, id, status, cleanText(note))
-	return err
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }

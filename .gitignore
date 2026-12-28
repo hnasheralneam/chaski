@@ -9,6 +9,11 @@ web/node_modules/
 # The local CHASKI_HOME: settings, secrets, and agent data. Its defaults are in internal/defaults/files.
 /data/
 
+# Local secrets (never commit the root .env)
+/.env
+/.env.*
+!/.env.example
+
 # OS & editor files
 .DS_Store
 *.swp

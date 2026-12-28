@@ -1,0 +1,32 @@
+// Reviewed errcheck exclusions. Keep entries narrow and add the reason for each group.
+// (errcheck only treats lines starting with // as comments.)
+
+// Deferred close/cleanup errors: the resource has already been consumed (or is
+// temporary scratch space), so a close/remove failure cannot be acted on here.
+// Files that need durable-write guarantees already join or check Close explicitly.
+(io.Closer).Close
+(io/fs.File).Close
+(*os.File).Close
+(*archive/zip.ReadCloser).Close
+(*compress/gzip.Reader).Close
+(*os.Root).Close
+(net.Conn).Close
+(net.Listener).Close
+(*github.com/gorilla/websocket.Conn).Close
+(*github.com/jackc/pgx/v5.Conn).Close
+(*mime/multipart.Form).RemoveAll
+os.Remove
+os.RemoveAll
+
+// Deferred transaction rollback: a no-op after a successful Commit, and the
+// caller returns the original error if the transaction needs to be abandoned.
+(github.com/jackc/pgx/v5.Tx).Rollback
+
+// Writes to human-facing/streaming/hash writers where the destination reports
+// failures through its own lifecycle (HTTP connection, hash never errors, CLI
+// output). Persistent writes check their errors at the call site.
+fmt.Fprintf(*text/tabwriter.Writer)
+fmt.Fprintln(*text/tabwriter.Writer)
+fmt.Fprintf(io.Writer)
+fmt.Fprintf(hash.Hash)
+fmt.Fprintf(net/http.ResponseWriter)

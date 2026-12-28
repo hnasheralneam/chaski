@@ -21,7 +21,6 @@ type SettingsCall struct {
 // settingsPatch is a partial Settings. Models are merged by alias; the other lists are replaced.
 type settingsPatch struct {
 	*Settings
-	LegacyAlias *string                    `json:"pi_model_alias"`
 	CodingAlias *string                    `json:"coding_agent_model_alias"`
 	Models      map[string]json.RawMessage `json:"models"`
 	Approvals   *[]ApprovalRule            `json:"approvals"`
@@ -53,8 +52,6 @@ func (s Settings) patched(set json.RawMessage) (Settings, error) {
 	}
 	if p.CodingAlias != nil {
 		s.CodingAgentModelAlias = *p.CodingAlias
-	} else if p.LegacyAlias != nil {
-		s.CodingAgentModelAlias = *p.LegacyAlias
 	}
 	for alias, raw := range p.Models {
 		if string(raw) == "null" {

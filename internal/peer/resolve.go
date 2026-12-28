@@ -41,8 +41,12 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 
 	switch in.Action {
 	case "deny":
-		if err := m.store.ResolvePeerRequest(ctx, reqID, "denied", ""); err != nil {
+		ok, err := m.store.ResolvePeerRequest(ctx, reqID, "denied", "")
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return errors.New("request is already resolved")
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": "denied", "channel_id": ch.ID})
 		return nil
@@ -52,8 +56,12 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		if text == "" {
 			return errors.New("custom_text is required")
 		}
-		if err := m.store.ResolvePeerRequest(ctx, reqID, "replied_custom", text); err != nil {
+		ok, err := m.store.ResolvePeerRequest(ctx, reqID, "replied_custom", text)
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return errors.New("request is already resolved")
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": "replied_custom", "channel_id": ch.ID})
 		return m.SendFrame(srv.ID, proto.Frame{
@@ -62,23 +70,28 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 
 	case "allow_once":
 		if text := strings.TrimSpace(in.CustomText); text != "" {
-			if err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", text); err != nil {
+			ok, err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", text)
+			if err != nil {
 				return err
+			}
+			if !ok {
+				return errors.New("request is already resolved")
 			}
 			m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
 			return m.SendFrame(srv.ID, proto.Frame{
 				Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
 			})
 		}
-		if err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", strings.Join(slugs, ",")); err != nil {
+		ok, err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", strings.Join(slugs, ","))
+		if err != nil {
 			return err
 		}
-		m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
-		oneShot := ""
-		if len(slugs) > 0 {
-			oneShot = slugs[0]
+		if !ok {
+			return errors.New("request is already resolved")
 		}
-		m.startTurn(srv, ch, store.PeerMessage{}, oneShot, "Your owner approved sharing "+oneShot+" once to answer: "+req.Question)
+		m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
+		oneShot := strings.Join(slugs, ",")
+		m.startTurn(srv, ch, store.PeerMessage{}, oneShot, "Your owner approved sharing "+strings.Join(slugs, ", ")+" once to answer: "+req.Question)
 		return nil
 
 	case "allow_user", "allow_channel", "allow_server":
@@ -96,15 +109,19 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		if len(slugs) == 0 {
 			return errors.New("at least one wiki page must be selected")
 		}
+		ok, err := m.store.ResolvePeerRequest(ctx, reqID, status, strings.Join(slugs, ","))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("request is already resolved")
+		}
 		for _, sl := range slugs {
 			if _, err := m.store.CreatePeerGrant(ctx, store.PeerGrant{
 				ServerID: srv.ID, ScopeType: scopeType, ScopeID: scopeID, WikiSlug: sl,
 			}); err != nil {
 				return err
 			}
-		}
-		if err := m.store.ResolvePeerRequest(ctx, reqID, status, strings.Join(slugs, ",")); err != nil {
-			return err
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": status, "channel_id": ch.ID})
 		m.emit("peer_grants", map[string]any{"server_id": srv.ID})

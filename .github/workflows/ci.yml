@@ -32,6 +32,20 @@ jobs:
           git diff --exit-code go.mod go.sum
       - name: Build every command
         run: go build ./...
+      - name: Install static analysis tools
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install github.com/kisielk/errcheck@v1.30.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - name: Staticcheck
+        run: |
+          "$(go env GOPATH)/bin/staticcheck" ./...
+      - name: Errcheck
+        run: |
+          "$(go env GOPATH)/bin/errcheck" -ignoretests -exclude .errcheck-excludes.txt ./...
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
       - name: Lint workflows

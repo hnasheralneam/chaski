@@ -184,14 +184,22 @@ func (s *Store) GetSessionByDiscordThread(ctx context.Context, threadID string) 
 
 // ListSessions returns the pinned and the most recent sessions without their request_header, which only a single-session read needs.
 func (s *Store) ListSessions(ctx context.Context, limit int, includeArchived ...bool) ([]Session, error) {
+	incArchived := len(includeArchived) > 0 && includeArchived[0]
+	return s.ListSessionsPage(ctx, limit, 0, incArchived)
+}
+
+// ListSessionsPage returns a page of pinned and most recent sessions without their request_header.
+func (s *Store) ListSessionsPage(ctx context.Context, limit, offset int, includeArchived bool) ([]Session, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	incArchived := len(includeArchived) > 0 && includeArchived[0]
+	if offset < 0 {
+		offset = 0
+	}
 	return s.listSessions(ctx, `SELECT `+metaColumns+`, NULL::jsonb FROM sessions
-		WHERE NOT hidden AND ($2 OR archived_at IS NULL)
-		ORDER BY pinned_at IS NULL, updated_at DESC LIMIT $1
-	`, limit, incArchived)
+		WHERE NOT hidden AND ($3 OR archived_at IS NULL)
+		ORDER BY pinned_at IS NULL, updated_at DESC LIMIT $1 OFFSET $2
+	`, limit, offset, includeArchived)
 }
 
 // MarkSessionSeen records that the session was opened now, clearing its unread state.

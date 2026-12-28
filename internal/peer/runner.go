@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -84,8 +85,11 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	if err != nil {
 		return err
 	}
-	if oneShotSlug != "" && oneShotSlug != "user" && !slices.Contains(granted, oneShotSlug) {
-		granted = append(granted, oneShotSlug)
+	for _, slug := range strings.Split(oneShotSlug, ",") {
+		slug = strings.TrimSpace(slug)
+		if slug != "" && slug != "user" && !slices.Contains(granted, slug) {
+			granted = append(granted, slug)
+		}
 	}
 
 	history, err := m.store.ListPeerMessagesForEpoch(ctx, ch.ID, ch.ContextEpoch, 30)
@@ -93,7 +97,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		return err
 	}
 
-	_, model, err := m.cfg.ResolveModel(cmp.Or(srv.ModelAlias, "fast"))
+	_, model, err := m.cfg.ResolveModel(srv.ModelAlias)
 	if err != nil {
 		_, model, err = m.cfg.ResolveModel("")
 		if err != nil {
@@ -103,6 +107,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 
 	wire := buildPeerMessages(srv, ch, granted, history, ownerInstruction)
 	silent := false
+	silentReason := ""
 	var finalText string
 	_ = m.SendFrame(srv.ID, proto.Frame{Type: proto.FrameTyping, ChannelID: ch.RemoteID, SenderType: "agent", Active: true})
 	defer func() {
@@ -123,6 +128,9 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		}
 		if len(resp.ToolCalls) == 0 {
 			finalText = strings.TrimSpace(resp.Content)
+			if finalText == "" {
+				silentReason = "empty_response"
+			}
 			break
 		}
 		wire = append(wire, store.WireMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls})
@@ -130,15 +138,21 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 			result, stop := m.execPeerTool(ctx, srv, ch, trigger, granted, tc)
 			if stop {
 				silent = true
+				silentReason = "no_reply"
 			}
 			wire = append(wire, store.WireMessage{Role: "tool", ToolCallID: tc.ID, Content: result})
 		}
 		if silent {
-			return nil
+			break
 		}
 	}
 
 	if silent || finalText == "" {
+		if silentReason == "" {
+			silentReason = "max_steps"
+		}
+		log.Printf("peer runner (%s/%s): silent turn (%s)", srv.Name, ch.Name, silentReason)
+		m.emit("peer_turn_silent", map[string]any{"server_id": srv.ID, "channel_id": ch.ID, "reason": silentReason})
 		return nil
 	}
 	hop := trigger.HopCount + 1
@@ -288,7 +302,7 @@ func (m *Manager) draftSnippet(ctx context.Context, topic string, candidates []s
 	if m.llm == nil || m.wiki == nil || len(candidates) == 0 {
 		return ""
 	}
-	_, model, err := m.cfg.ResolveModel("fast")
+	_, model, err := m.cfg.ResolveModel("")
 	if err != nil {
 		return ""
 	}

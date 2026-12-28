@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,7 +55,7 @@ type Usage struct {
 
 // Events copied into a branch were already counted in the session they came from.
 const usageCalls = `
-	WITH calls AS (
+	WITH calls AS MATERIALIZED (
 		SELECT e.session_id, COALESCE(p.title, s.title) AS title, COALESCE(p.id, s.id) AS root_id, e.seq, e.kind, e.created_at,
 		       COALESCE(NULLIF(e.payload->>'model', ''), 'unknown') AS model,
 		       COALESCE((e.telemetry->>'prompt_tokens')::bigint, 0) AS prompt,
@@ -71,36 +72,67 @@ const usageCalls = `
 		  AND e.seq > s.branch_seq AND e.created_at >= $1
 	)`
 
-const usageTotals = `model, count(*), sum(prompt)::bigint, sum(cached)::bigint, sum(completion)::bigint,
-	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft), 0),
-	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY prefill) FILTER (WHERE prefill > 0), 0),
-	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY decode) FILTER (WHERE decode > 0), 0)`
+const usageTotals = `model, count(*) AS calls, sum(prompt)::bigint AS prompt_tokens, sum(cached)::bigint AS cached_tokens, sum(completion)::bigint AS completion_tokens,
+	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft), 0) AS ttft_ms,
+	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY prefill) FILTER (WHERE prefill > 0), 0) AS prefill_tps,
+	COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY decode) FILTER (WHERE decode > 0), 0) AS decode_tps`
 
 // Usage totals model calls since the given time. Days follow the given time zone; speeds are medians.
 func (s *Store) Usage(ctx context.Context, since time.Time, zone string) (*Usage, error) {
 	if zone == "" || zone == "Local" {
 		zone = "UTC"
 	}
+	var daysJSON, modelsJSON, sessionsJSON, slowestJSON []byte
+	err := s.pool.QueryRow(ctx, usageCalls+`
+		SELECT
+			COALESCE((
+				SELECT json_agg(row_to_json(d) ORDER BY d.day, d.model)
+				FROM (
+					SELECT to_char(created_at AT TIME ZONE $2, 'YYYY-MM-DD') AS day, `+usageTotals+`
+					FROM calls GROUP BY day, model
+				) d
+			), '[]'::json),
+			COALESCE((
+				SELECT json_agg(row_to_json(m) ORDER BY m.total_tokens DESC)
+				FROM (
+					SELECT '' AS day, `+usageTotals+`, sum(prompt + completion) AS total_tokens
+					FROM calls GROUP BY model
+				) m
+			), '[]'::json),
+			COALESCE((
+				SELECT json_agg(row_to_json(ss) ORDER BY ss.total_tokens DESC)
+				FROM (
+					SELECT root_id AS session_id, max(title) AS title, count(*) AS calls,
+					       sum(prompt)::bigint AS prompt_tokens, sum(cached)::bigint AS cached_tokens, sum(completion)::bigint AS completion_tokens,
+					       sum(prompt + completion) AS total_tokens
+					FROM calls GROUP BY root_id ORDER BY total_tokens DESC LIMIT 10
+				) ss
+			), '[]'::json),
+			COALESCE((
+				SELECT json_agg(row_to_json(sl) ORDER BY sl.total_ms DESC)
+				FROM (
+					SELECT session_id, title, seq, model, prompt AS prompt_tokens, cached AS cached_tokens, completion AS completion_tokens,
+					       ttft::bigint AS ttft_ms, total::bigint AS total_ms, created_at
+					FROM calls WHERE kind = 'assistant/message' ORDER BY total DESC LIMIT 10
+				) sl
+			), '[]'::json)`, since, zone).Scan(&daysJSON, &modelsJSON, &sessionsJSON, &slowestJSON)
+	if err != nil {
+		return nil, err
+	}
 	var u Usage
-	var err error
-	if u.Days, err = collect[UsageRow](ctx, s, usageCalls+`
-		SELECT to_char(created_at AT TIME ZONE $2, 'YYYY-MM-DD') AS day, `+usageTotals+`
-		FROM calls GROUP BY day, model ORDER BY day, model`, since, zone); err != nil {
+	if err := json.Unmarshal(daysJSON, &u.Days); err != nil {
 		return nil, err
 	}
-	if u.Models, err = collect[UsageRow](ctx, s, usageCalls+`
-		SELECT '', `+usageTotals+` FROM calls GROUP BY model ORDER BY sum(prompt + completion) DESC`, since); err != nil {
+	if err := json.Unmarshal(modelsJSON, &u.Models); err != nil {
 		return nil, err
 	}
-	if u.Sessions, err = collect[UsageSession](ctx, s, usageCalls+`
-		SELECT root_id, max(title), count(*), sum(prompt)::bigint, sum(cached)::bigint, sum(completion)::bigint
-		FROM calls GROUP BY root_id ORDER BY sum(prompt + completion) DESC LIMIT 10`, since); err != nil {
+	if err := json.Unmarshal(sessionsJSON, &u.Sessions); err != nil {
 		return nil, err
 	}
-	u.Slowest, err = collect[UsageCall](ctx, s, usageCalls+`
-		SELECT session_id, title, seq, model, prompt, cached, completion, ttft::bigint, total::bigint, created_at
-		FROM calls WHERE kind = 'assistant/message' ORDER BY total DESC LIMIT 10`, since)
-	return &u, err
+	if err := json.Unmarshal(slowestJSON, &u.Slowest); err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 func collect[T any](ctx context.Context, s *Store, sql string, args ...any) ([]T, error) {

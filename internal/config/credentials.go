@@ -129,6 +129,9 @@ func (c *Config) CredentialEnv(names []string) ([]string, error) {
 	for _, name := range names {
 		cred, ok := c.credentials[name]
 		if !ok {
+			if strings.ContainsAny(name, "\"[]{}") {
+				return nil, fmt.Errorf("invalid credential name %q: pass credentials as a JSON array of plain names, e.g. [\"name1\", \"name2\"]", name)
+			}
 			return nil, fmt.Errorf("there is no credential named %q; ask for it with request_credential", name)
 		}
 		for _, f := range cred.Fields {

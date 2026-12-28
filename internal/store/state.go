@@ -54,6 +54,31 @@ func InitState[T any](ctx context.Context, s *Store, key string, create func() (
 	return v, err
 }
 
+// LoadState reads a JSON value stored under key in app_state. ok is false when no entry exists.
+func LoadState[T any](ctx context.Context, s *Store, key string) (v T, ok bool, err error) {
+	var raw []byte
+	err = s.pool.QueryRow(ctx, `SELECT value FROM app_state WHERE key = $1`, key).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return v, false, nil
+	}
+	if err != nil {
+		return v, false, err
+	}
+	err = json.Unmarshal(raw, &v)
+	return v, err == nil, err
+}
+
+// SaveState writes a JSON value under key in app_state.
+func SaveState[T any](ctx context.Context, s *Store, key string, v T) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO app_state (key, value) VALUES ($1, $2)
+		ON CONFLICT (key) DO UPDATE SET value = $2`, key, raw)
+	return err
+}
+
 // SessionsToReview lists sessions that went quiet before the given time with messages not yet checked for lasting facts.
 func (s *Store) SessionsToReview(ctx context.Context, quietSince time.Time, skip []uuid.UUID) ([]Session, error) {
 	return s.listSessions(ctx, `SELECT `+sessionColumns+` FROM sessions s

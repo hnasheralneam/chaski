@@ -60,17 +60,29 @@ func (s *Store) SearchSessions(ctx context.Context, query string, opts SearchOpt
 		fmt.Sprintf(searchSelect, searchHeadline, searchRank, `, websearch_to_tsquery('english', $1) q`, `e.search_tsv @@ q`),
 		fmt.Sprintf(searchSelect, searchHeadline, searchRank,
 			`, (SELECT replace(plainto_tsquery('english', $1)::text, ' & ', ' | ')::tsquery AS q) any_term`, `e.search_tsv @@ q`),
-		fmt.Sprintf(searchSelect, `substr(e.search_text, greatest(1, strpos(lower(e.search_text), lower($1)) - 60), 200)`, `1.0::float8`,
-			``, `e.kind IN ('user/message', 'assistant/message') AND strpos(lower(e.search_text), lower($1)) > 0`),
 	}
+	allowLiteral := true
 	if strings.Contains(query, `"`) || strings.HasPrefix(query, "-") || strings.Contains(query, " -") {
 		// Quotes and exclusions are explicit; widening would return what the user ruled out.
 		attempts = attempts[:1]
+		allowLiteral = false
 	}
 	for _, sqlStr := range attempts {
 		hits, err := s.runSearch(ctx, sqlStr, query, opts)
 		if err != nil || len(hits) > 0 {
 			return hits, err
+		}
+	}
+	if allowLiteral {
+		// Only fall back to the unindexed substring scan when the query consists solely of stop words.
+		var empty bool
+		if err := s.pool.QueryRow(ctx, `SELECT plainto_tsquery('english', $1) = ''::tsquery`, query).Scan(&empty); err != nil {
+			return nil, err
+		}
+		if empty {
+			literal := fmt.Sprintf(searchSelect, `substr(e.search_text, greatest(1, strpos(lower(e.search_text), lower($1)) - 60), 200)`, `1.0::float8`,
+				``, `e.kind IN ('user/message', 'assistant/message') AND strpos(lower(e.search_text), lower($1)) > 0`)
+			return s.runSearch(ctx, literal, query, opts)
 		}
 	}
 	return nil, nil

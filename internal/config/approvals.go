@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Approval actions.
@@ -69,11 +70,25 @@ func (r ApprovalRule) Validate() error {
 	return nil
 }
 
+var approvalRegexCache sync.Map // pattern -> *regexp.Regexp
+
+func compileApprovalPattern(pattern string) (*regexp.Regexp, error) {
+	if cached, ok := approvalRegexCache.Load(pattern); ok {
+		return cached.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	approvalRegexCache.Store(pattern, re)
+	return re, nil
+}
+
 func (r ApprovalRule) matches(tool, subject string) bool {
 	if ok, _ := path.Match(r.Tool, tool); !ok {
 		return false
 	}
-	re, err := regexp.Compile(r.Pattern)
+	re, err := compileApprovalPattern(r.Pattern)
 	return err != nil || re.MatchString(subject)
 }
 
@@ -148,16 +163,66 @@ func (c *Config) checkRules(spec ToolSpec, args json.RawMessage) (action, reason
 	return action, reason
 }
 
+// canonicalizeApprovalPath mirrors tools.resolvePath (~/ expansion and workspace-relative resolution) and resolves
+// symlinks along the deepest existing ancestor so symlinks and relative traversals cannot bypass builtinApproval.
+func canonicalizeApprovalPath(workspace, p string) (clean, resolved string) {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = home + p[1:]
+		}
+	}
+	clean = filepath.Clean(p)
+	if filepath.IsAbs(p) {
+		resolved = clean
+	} else if workspace != "" {
+		resolved = filepath.Clean(filepath.Join(workspace, p))
+	} else {
+		resolved = clean
+	}
+	resolved = evalSymlinksAncestor(resolved)
+	return clean, resolved
+}
+
+func evalSymlinksAncestor(p string) string {
+	var tail []string
+	cur := p
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 // builtinApproval decides on a call that none of the user's rules match.
 func (c *Config) builtinApproval(spec ToolSpec, args json.RawMessage, subject string) (action, reason string) {
 	if spec.Name == "write" || spec.Name == "edit" {
-		if base := filepath.Base(subject); base == "config.yaml" || base == "mcp.json" {
-			if filepath.Dir(filepath.Clean(subject)) == c.Workspace.ConfigDir || strings.HasPrefix(subject, "..") {
+		clean, resolved := canonicalizeApprovalPath(c.Workspace.Path, subject)
+		configDir := c.Workspace.ConfigDir
+		if configDir != "" {
+			configDir = evalSymlinksAncestor(filepath.Clean(configDir))
+		}
+		base := filepath.Base(resolved)
+		if base == "config.yaml" || base == "mcp.json" {
+			if (configDir != "" && filepath.Dir(resolved) == configDir) || strings.HasPrefix(clean, "..") {
 				return ActionAsk, "Changes Chaski's own configuration"
 			}
 		}
 		// The user's approvals of what plugins may reach are kept there.
-		if clean := filepath.Clean(subject); clean == filepath.Join(c.Workspace.ConfigDir, "plugins", "state.json") || strings.HasPrefix(clean, "..") && strings.HasSuffix(clean, "plugins/state.json") {
+		stateFile := ""
+		if configDir != "" {
+			stateFile = filepath.Join(configDir, "plugins", "state.json")
+		}
+		if (stateFile != "" && resolved == stateFile) ||
+			(strings.HasPrefix(clean, "..") && strings.HasSuffix(filepath.ToSlash(clean), "plugins/state.json")) {
 			return ActionAsk, "Changes which plugins are on and what they may reach"
 		}
 	}
@@ -174,11 +239,5 @@ func (c *Config) approvalsLocked() []ApprovalRule {
 	if c.Approvals == nil {
 		return DefaultApprovals()
 	}
-	rules := slices.Clone(*c.Approvals)
-	for i, r := range rules {
-		if r.Tool == "pi_agent" {
-			rules[i].Tool = "coding_agent"
-		}
-	}
-	return rules
+	return slices.Clone(*c.Approvals)
 }

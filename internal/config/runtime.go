@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -104,7 +105,8 @@ func (c *Config) secretPairs() []string {
 			out = append(out, escaped)
 		}
 	}
-	for _, secret := range []string{c.Database.DSN, c.LiteLLM.APIKey, c.Server.AuthToken, c.Discord.BotToken, c.Search.FirecrawlAPIKey} {
+	discordToken, _ := c.DiscordConfig()
+	for _, secret := range []string{c.Database.DSN, c.LiteLLM.APIKey, c.AuthToken(), discordToken, c.Search.FirecrawlAPIKey} {
 		add(secret)
 	}
 	for _, e := range c.Endpoints() {
@@ -118,6 +120,8 @@ func (c *Config) secretPairs() []string {
 			add(secret)
 		}
 	}
+	// Keep deterministic order so redactor() does not rebuild strings.Replacer on map iteration order.
+	slices.Sort(out)
 	return out
 }
 

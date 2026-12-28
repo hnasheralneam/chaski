@@ -100,8 +100,12 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID uuid.UUID, in EventIn
 	return &ev, nil
 }
 
+// MaxEventsRangeLimit is a safe default row cap for range reads requested by API and tool callers.
+const MaxEventsRangeLimit = 5000
+
 // ReadEventsRange returns events in seq order from the database.
-func (s *Store) ReadEventsRange(ctx context.Context, sessionID uuid.UUID, startSeq, endSeq int64) ([]Event, error) {
+// An optional positive limit caps the number of rows returned.
+func (s *Store) ReadEventsRange(ctx context.Context, sessionID uuid.UUID, startSeq, endSeq int64, limit ...int) ([]Event, error) {
 	if startSeq < 1 {
 		startSeq = 1
 	}
@@ -111,10 +115,14 @@ func (s *Store) ReadEventsRange(ctx context.Context, sessionID uuid.UUID, startS
 		WHERE session_id = $1 AND seq >= $2`
 	args := []any{sessionID, startSeq}
 	if endSeq > 0 {
-		query += ` AND seq <= $3`
 		args = append(args, endSeq)
+		query += fmt.Sprintf(` AND seq <= $%d`, len(args))
 	}
 	query += ` ORDER BY seq ASC`
+	if len(limit) > 0 && limit[0] > 0 {
+		args = append(args, limit[0])
+		query += fmt.Sprintf(` LIMIT $%d`, len(args))
+	}
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {

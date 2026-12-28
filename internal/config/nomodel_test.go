@@ -63,7 +63,7 @@ func TestFirstModelBecomesTheDefault(t *testing.T) {
 }
 
 func TestModelWithoutGatewayAddress(t *testing.T) {
-	cfg, path := loadShipped(t)
+	_, path := loadShipped(t)
 	t.Setenv("LITELLM_MODEL", "m")
 	cfg, err := Load(path)
 	if err != nil {
