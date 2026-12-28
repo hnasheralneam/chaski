@@ -129,3 +129,47 @@ func TestSliceEventsPagination(t *testing.T) {
 		t.Fatalf("expected around=4 to include seq 3..20, got %d..%d", aroundPage[0].Seq, aroundPage[len(aroundPage)-1].Seq)
 	}
 }
+
+func TestSliceEventsCapsHugeSingleTurn(t *testing.T) {
+	// One user message followed by 350 (assistant/message + tool/call + tool/result) triples = 1051 events.
+	events := []store.Event{{Seq: 1, Kind: store.KindUserMessage}}
+	seq := int64(2)
+	for i := 0; i < 350; i++ {
+		events = append(events,
+			store.Event{Seq: seq, Kind: store.KindAssistantMessage},
+			store.Event{Seq: seq + 1, Kind: store.KindToolCall},
+			store.Event{Seq: seq + 2, Kind: store.KindToolResult},
+		)
+		seq += 3
+	}
+
+	page, hasMore := sliceEvents(events, 150, 0, 0)
+	if !hasMore {
+		t.Fatal("expected hasMore=true for giant single turn")
+	}
+	if len(page) > 150 {
+		t.Fatalf("expected page <= 150 events for giant single turn, got %d", len(page))
+	}
+	if page[0].Kind != store.KindAssistantMessage && page[0].Kind != store.KindUserMessage {
+		t.Fatalf("expected safe boundary kind, got %s", page[0].Kind)
+	}
+	if page[len(page)-1].Seq != events[len(events)-1].Seq {
+		t.Fatalf("expected tail page to end at seq %d, got %d", events[len(events)-1].Seq, page[len(page)-1].Seq)
+	}
+
+	// Paging backwards from page[0].Seq reaches seq 1 cleanly without duplicating or skipping events.
+	seen := len(page)
+	before := page[0].Seq
+	for hasMore {
+		older, more := sliceEvents(events, 150, before, 0)
+		if len(older) == 0 || older[len(older)-1].Seq >= before {
+			t.Fatalf("invalid older page before=%d len=%d", before, len(older))
+		}
+		seen += len(older)
+		before = older[0].Seq
+		hasMore = more
+	}
+	if seen != len(events) {
+		t.Fatalf("expected %d total events across pages, got %d", len(events), seen)
+	}
+}

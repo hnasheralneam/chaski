@@ -23,7 +23,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, err)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		if r.URL.Path != backupImportPath { // goes to disk as it arrives, and may be large
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
 		next.ServeHTTP(w, r)
 	})
 }

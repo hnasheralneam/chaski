@@ -30,6 +30,7 @@ func (s *Server) registerPeerRoutes(mux *routeMux) {
 	mux.HandleFunc("POST /api/peers/channels/{id}/read", s.handlePeerMarkRead)
 	mux.HandleFunc("POST /api/peers/channels/{id}/typing", s.handlePeerTyping)
 	mux.HandleFunc("PATCH /api/peers/channels/{id}", s.handlePeerUpdateChannel)
+	mux.HandleFunc("DELETE /api/peers/channels/{id}", s.handlePeerDeleteChannel)
 	mux.HandleFunc("POST /api/peers/servers/{id}/attachments", s.handlePeerUploadAttachment)
 	mux.HandleFunc("GET /api/peers/servers/{id}/attachments/{attID}", s.handlePeerDownloadAttachment)
 	mux.HandleFunc("GET /api/peers/grants", s.handlePeerListGrants)
@@ -358,6 +359,7 @@ func (s *Server) handlePeerUploadAttachment(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, errors.New("invalid multipart upload"))
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	f, hdr, err := r.FormFile("file")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New("file field required"))
@@ -447,13 +449,50 @@ func (s *Server) handlePeerUpdateChannel(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Activation *string `json:"activation"`
 		MarkSeen   bool    `json:"mark_seen"`
+		Name       *string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.store.UpdatePeerChannel(r.Context(), id, req.Activation, req.MarkSeen); err != nil {
-		writeStoreErr(w, err)
+	if req.Activation != nil {
+		switch *req.Activation {
+		case "inherit", "mention_only", "always", "muted":
+		default:
+			writeErr(w, http.StatusBadRequest, errors.New("activation must be inherit, mention_only, always, or muted"))
+			return
+		}
+	}
+	if req.Name != nil {
+		if s.peers == nil {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+			return
+		}
+		if err := s.peers.RenameChannel(r.Context(), id, *req.Name); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if req.Activation != nil || req.MarkSeen {
+		if err := s.store.UpdatePeerChannel(r.Context(), id, req.Activation, req.MarkSeen); err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerDeleteChannel(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	if err := s.peers.DeleteChannel(r.Context(), id); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	writeOK(w)

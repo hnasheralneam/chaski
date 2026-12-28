@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"chaski/internal/agent"
 	"chaski/internal/backdrop"
@@ -50,6 +51,10 @@ type Deps struct {
 	Discord   DiscordController
 	Logs      *logs.Log
 	Web       fs.FS
+
+	Home    string // CHASKI_HOME, for backups
+	Version string
+	Restart func() // shuts down in order and starts again
 }
 
 type Server struct {
@@ -69,11 +74,16 @@ type Server struct {
 	logs      *logs.Log
 	ws        *WSHub
 	webFS     fs.FS
+	home      string
+	version   string
+	restart   func()
+	importing atomic.Bool
 	backdrops *backdrop.Service
 	providers *providers.List
 
-	stats statsMemo // last token measurement per session, guarded by its own mutex
-	seen  seenGate  // limits how often opening a session writes seen_at
+	stats        statsMemo // last token measurement per session, guarded by its own mutex
+	seen         seenGate  // limits how often opening a session writes seen_at
+	loginLimiter *ipLimiter
 }
 
 // routeMux records every registered pattern so the route inventory test can walk the full API surface.
@@ -96,7 +106,8 @@ func NewServer(ctx context.Context, d Deps) *Server {
 		updates: d.Updates,
 		cfg:     d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, discord: d.Discord, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
-		backdrops: backdrop.New(), providers: &providers.List{},
+		backdrops: backdrop.New(), providers: &providers.List{}, loginLimiter: newIPLimiter(loginPerMinute, loginBurst),
+		home: d.Home, version: d.Version, restart: d.Restart,
 	}
 	s.startEventFanout(ctx)
 	return s
@@ -108,7 +119,7 @@ func (s *Server) Handler() http.Handler {
 	if s.webFS != nil {
 		mux.Handle("/", spaHandler(s.webFS))
 	}
-	return s.guard(s.authMiddleware(compress(mux)))
+	return s.withRequestLogging(s.guard(s.authMiddleware(compress(mux))))
 }
 
 func (s *Server) routes(mux *routeMux) {
@@ -211,6 +222,9 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("POST /api/schedules/{id}/run", s.handleRunSchedule)
 	mux.HandleFunc("GET /api/schedules/{id}/runs", s.handleScheduleRuns)
 
+	mux.HandleFunc("GET /api/backup", s.unlessManaged(s.handleBackupStatus))
+	mux.HandleFunc("GET /api/backup/export", s.unlessManaged(s.handleBackupExport))
+	mux.HandleFunc("POST "+backupImportPath, s.unlessManaged(s.handleBackupImport))
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
 	mux.HandleFunc("GET /api/notices", s.handleNotices)
@@ -232,6 +246,7 @@ func (s *Server) routes(mux *routeMux) {
 		mux.HandleFunc("PUT /api/plugins/{id}", s.handlePluginUpdate)
 		mux.HandleFunc("DELETE /api/plugins/{id}", s.handlePluginUninstall)
 		mux.HandleFunc("GET /api/plugins/{id}/ui", s.handlePluginUI)
+		mux.HandleFunc("GET /api/plugins/{id}/vnc", s.handlePluginVNC)
 		mux.HandleFunc("POST /api/plugins/{id}/call/{action}", s.handlePluginCall)
 	}
 

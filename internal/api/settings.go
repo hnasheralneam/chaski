@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"chaski/internal/config"
@@ -124,28 +125,32 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 
 // handlePutSettings accepts any subset of the settings; omitted fields keep their value.
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
-	next := s.cfg.Settings()
-	models := next.Models
-	// Decoding merges into an existing map, which would make removed aliases reappear.
-	next.Models = nil
-	patch := struct {
-		*config.Settings
-		Legacy *string `json:"pi_model_alias"`
-		Alias  *string `json:"coding_agent_model_alias"`
-	}{Settings: &next}
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if next.Models == nil {
-		next.Models = models
-	}
-	if patch.Alias != nil {
-		next.CodingAgentModelAlias = *patch.Alias
-	} else if patch.Legacy != nil {
-		next.CodingAgentModelAlias = *patch.Legacy
-	}
-	if err := s.cfg.UpdateSettings(next); err != nil {
+	err = s.cfg.ChangeSettings(func(cur config.Settings) (config.Settings, error) {
+		next := cur
+		models := cur.Models
+		// Decoding merges into an existing map, which would make removed aliases reappear.
+		next.Models = nil
+		patch := struct {
+			*config.Settings
+			Alias *string `json:"coding_agent_model_alias"`
+		}{Settings: &next}
+		if err := json.Unmarshal(raw, &patch); err != nil {
+			return config.Settings{}, err
+		}
+		if next.Models == nil {
+			next.Models = models
+		}
+		if patch.Alias != nil {
+			next.CodingAgentModelAlias = *patch.Alias
+		}
+		return next, nil
+	})
+	if err != nil {
 		writeSettingsErr(w, err)
 		return
 	}

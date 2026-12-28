@@ -57,7 +57,7 @@ func (s *Server) handlePutDiscord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	curToken, _ := s.cfg.DiscordConfig()
+	curToken, curChannel := s.cfg.DiscordConfig()
 	tok := strings.TrimSpace(body.BotToken)
 	if tok == "" {
 		tok = curToken
@@ -71,26 +71,27 @@ func (s *Server) handlePutDiscord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("channel ID must be a 17–20 digit Discord ID (enable Developer Mode in Discord, right-click the channel, and choose Copy Channel ID)"))
 		return
 	}
-	if s.discord != nil {
-		if err := s.discord.Apply(tok, ch); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
 	if err := s.cfg.SetDiscord(tok, ch); err != nil {
 		writeSettingsErr(w, err)
 		return
+	}
+	if s.discord != nil {
+		if err := s.discord.Apply(tok, ch); err != nil {
+			_ = s.cfg.SetDiscord(curToken, curChannel)
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.discordStatus())
 }
 
 func (s *Server) handleDeleteDiscord(w http.ResponseWriter, r *http.Request) {
-	if s.discord != nil {
-		_ = s.discord.Apply("", "")
-	}
 	if err := s.cfg.SetDiscord("", ""); err != nil {
 		writeSettingsErr(w, err)
 		return
+	}
+	if s.discord != nil {
+		_ = s.discord.Apply("", "")
 	}
 	writeJSON(w, http.StatusOK, s.discordStatus())
 }

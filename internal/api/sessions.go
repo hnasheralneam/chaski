@@ -16,13 +16,25 @@ import (
 	"chaski/internal/compaction"
 	"chaski/internal/llm"
 	"chaski/internal/store"
+)
 
-	"github.com/jackc/pgx/v5"
+const (
+	defaultSessionsLimit = 100
+	maxSessionsLimit     = 500
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	includeArchived := r.URL.Query().Get("include_archived") == "true"
-	sessions, err := s.store.ListSessions(r.Context(), 100, includeArchived)
+	q := r.URL.Query()
+	includeArchived := q.Get("include_archived") == "true"
+	limit := defaultSessionsLimit
+	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
+		limit = min(v, maxSessionsLimit)
+	}
+	offset := 0
+	if v, err := strconv.Atoi(q.Get("offset")); err == nil && v > 0 {
+		offset = v
+	}
+	sessions, err := s.store.ListSessionsPage(r.Context(), limit, offset, includeArchived)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -193,9 +205,20 @@ func sliceEvents(events []store.Event, limit int, before, around int64) ([]store
 			start = max(0, idx-20)
 		}
 	}
-	// Align to the start of the turn so no tool call or assistant message is split from its user message.
-	for start > 0 && active[start].Kind != store.KindUserMessage {
-		start--
+	// Align to the start of the turn when nearby so no tool call or assistant message is split from its user message.
+	// Cap the walkback so a single giant turn does not bypass pagination and load 1k+ events at once.
+	minStart := max(0, start-limit)
+	aligned := start
+	for aligned > minStart && active[aligned].Kind != store.KindUserMessage {
+		aligned--
+	}
+	if active[aligned].Kind == store.KindUserMessage {
+		start = aligned
+	} else {
+		// Fall back to the nearest assistant/user boundary forward so we don't start on an orphaned tool result.
+		for start < len(active)-1 && active[start].Kind != store.KindUserMessage && active[start].Kind != store.KindAssistantMessage {
+			start++
+		}
 	}
 	return active[start:], start > 0
 }
@@ -251,7 +274,11 @@ func (s *Server) handleEventRequest(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	events, err := s.store.ReadEventsRange(r.Context(), id, 1, seq)
+	if sess.RequestHeader == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session has no request header"})
+		return
+	}
+	events, err := s.store.ReadEventsRange(r.Context(), id, 1, seq, store.MaxEventsRangeLimit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -311,7 +338,11 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 		if body.Effort != nil {
 			effort = *body.Effort
 		}
-		_, _, err := s.cfg.ResolveModel(body.ModelAlias)
+		modelAlias := body.ModelAlias
+		var err error
+		if modelAlias != "" {
+			modelAlias, _, err = s.cfg.ResolveModel(modelAlias)
+		}
 		if err == nil {
 			err = validateOptions(body.Approval, effort)
 		}
@@ -319,7 +350,7 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.store.UpdateSessionOptions(r.Context(), id, body.ModelAlias, body.Approval, body.Effort); err != nil {
+		if err := s.store.UpdateSessionOptions(r.Context(), id, modelAlias, body.Approval, body.Effort); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -335,11 +366,7 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 			s.agent.Stop(id)
 		}
 		if err := s.store.SetSessionArchived(r.Context(), id, *body.Archived); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeErr(w, http.StatusNotFound, err)
-				return
-			}
-			writeErr(w, http.StatusInternalServerError, err)
+			writeStoreErr(w, err)
 			return
 		}
 	}
@@ -358,11 +385,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	}
 	s.agent.Delete(id)
 	if err := s.store.DeleteSession(r.Context(), id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, err)
+		writeStoreErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -380,7 +403,11 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		// ReplaceSeq takes back an earlier user message, and everything after it, before sending.
 		ReplaceSeq int64 `json:"replace_seq"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (strings.TrimSpace(body.Text) == "" && len(body.Attachments) == 0) {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if strings.TrimSpace(body.Text) == "" && len(body.Attachments) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text is required"})
 		return
 	}

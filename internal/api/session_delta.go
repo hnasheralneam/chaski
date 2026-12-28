@@ -39,7 +39,7 @@ func (s *Server) handleSessionDelta(w http.ResponseWriter, r *http.Request, id u
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		meta.SeenAt = &now
 	}
-	stats, err := s.measure(ctx, id, meta.HeaderHash, last, events)
+	stats, err := s.measure(ctx, id, meta.HeaderHash, after, last, events)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -58,6 +58,7 @@ func (s *Server) handleSessionDelta(w http.ResponseWriter, r *http.Request, id u
 			return
 		}
 		full.SeenAt = meta.SeenAt
+		full.ModelAlias = meta.ModelAlias
 		session = full
 	}
 	rest := map[string]any{
@@ -87,8 +88,8 @@ func (s *Server) handleSessionDelta(w http.ResponseWriter, r *http.Request, id u
 
 // measure returns the token measurement for the session's log. A memoised measurement is reused while the new
 // events cannot have changed what it counts and the request header is the same; otherwise the whole log is measured.
-func (s *Server) measure(ctx context.Context, id uuid.UUID, hash string, seq int64, fresh []store.Event) (compaction.TokenStats, error) {
-	if stats, ok := s.stats.cached(id, hash); ok && !remeasures(fresh) {
+func (s *Server) measure(ctx context.Context, id uuid.UUID, hash string, after, seq int64, fresh []store.Event) (compaction.TokenStats, error) {
+	if stats, ok := s.stats.cached(id, hash, after); ok && !remeasures(fresh) {
 		return stats, nil
 	}
 	header, err := s.headerTokens(ctx, id, hash)
@@ -136,14 +137,17 @@ type statsEntry struct {
 	stats   compaction.TokenStats
 }
 
-// cached returns the measurement of a session, when one was made for the session's current request header.
-func (m *statsMemo) cached(id uuid.UUID, hash string) (compaction.TokenStats, bool) {
+// cached returns the measurement of a session, when one was made for the session's current request header at or after
+// the given sequence number.
+func (m *statsMemo) cached(id uuid.UUID, hash string, after int64) (compaction.TokenStats, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.sessions[id]
-	if !ok || e.hash != hash {
+	if !ok || e.hash != hash || e.seq < after {
 		return compaction.TokenStats{}, false
 	}
+	e.touched = time.Now()
+	m.sessions[id] = e
 	return e.stats, true
 }
 

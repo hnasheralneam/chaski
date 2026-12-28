@@ -3,10 +3,13 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"chaski/internal/logs"
 )
 
 const authCookieName = "chaski_auth"
@@ -14,7 +17,7 @@ const authCookieName = "chaski_auth"
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := s.cfg.AuthToken()
-		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/bootstrap" {
+		if token == "" || !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/bootstrap" || (isPluginVNCPath(r.URL.Path) && strings.TrimSpace(r.URL.Query().Get("ticket")) != "") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -71,6 +74,13 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	ip := requestClientIP(r)
+	if !s.loginLimiter.Allow(ip) {
+		w.Header().Set("Retry-After", "60")
+		log.Printf("auth: too many login attempts from %s", ip)
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many login attempts; try again shortly"})
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -80,8 +90,13 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	expected := s.cfg.AuthToken()
 	if expected != "" && subtle.ConstantTimeCompare([]byte(body.Token), []byte(expected)) != 1 {
+		log.Printf("auth: failed login from %s", ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 		return
+	}
+	s.loginLimiter.Reset(ip)
+	if expected != "" {
+		logs.Info("auth: signed in from %s", ip)
 	}
 	setAuthCookie(w, r, body.Token)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -89,6 +104,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	setAuthCookie(w, r, "")
+	logs.Info("auth: signed out from %s", requestClientIP(r))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -106,5 +122,10 @@ func (s *Server) handleSetAuthToken(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep the current browser signed in with the new token, or clear the cookie if removed.
 	setAuthCookie(w, r, body.Token)
+	mode := "cleared"
+	if body.Token != "" {
+		mode = "set"
+	}
+	logs.Info("auth: access token %s from %s", mode, requestClientIP(r))
 	writeJSON(w, http.StatusOK, s.settingsResponse())
 }

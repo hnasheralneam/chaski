@@ -44,7 +44,7 @@ func TestEndpointsAPI(t *testing.T) {
 	}))
 	defer service.Close()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("litellm: {base_url: 'http://gateway.local', default_alias: main, models: {main: {model: m}}}\npi: {model_alias: main}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("litellm: {base_url: 'http://gateway.local', default_alias: main, models: {main: {model: m}}}\ncoding_agent_model_alias: main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)

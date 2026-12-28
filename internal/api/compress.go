@@ -78,12 +78,20 @@ func (c *compressor) decide(size int) {
 	}
 }
 
-// Flush serves streamed answers, which are never compressed.
+// Unwrap exposes the underlying ResponseWriter so http.ResponseController (e.g. Hijack) can reach it.
+func (c *compressor) Unwrap() http.ResponseWriter {
+	return c.ResponseWriter
+}
+
+// Flush flushes the gzip stream (if active) and the underlying ResponseWriter.
 func (c *compressor) Flush() {
 	if !c.decided {
 		c.decide(0)
 	}
-	if f, ok := c.ResponseWriter.(http.Flusher); ok && c.gz == nil {
+	if c.gz != nil {
+		_ = c.gz.Flush()
+	}
+	if f, ok := c.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
