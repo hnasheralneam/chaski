@@ -79,23 +79,41 @@ func (p *loaded) loadEnv(dotEnv map[string]string) {
 }
 
 func resolveUI(dir, rel string) (string, error) {
-	if rel == "" {
-		def := filepath.Join(dir, "ui", "index.html")
-		if info, err := os.Stat(def); err == nil && !info.IsDir() {
-			return def, nil
-		}
-		return "", nil
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve plugin directory: %w", err)
 	}
-	full := filepath.Clean(filepath.Join(dir, rel))
-	within, err := filepath.Rel(dir, full)
+	candidate := rel
+	if candidate == "" {
+		candidate = filepath.Join("ui", "index.html")
+	}
+	full := filepath.Clean(filepath.Join(realDir, candidate))
+	within, err := filepath.Rel(realDir, full)
 	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) || filepath.IsAbs(within) {
 		return "", fmt.Errorf("ui path %q must stay inside the plugin directory", rel)
 	}
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
+	realFull, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		if rel == "" {
+			return "", nil
+		}
 		return "", fmt.Errorf("ui file %q not found", rel)
 	}
-	return full, nil
+	withinReal, err := filepath.Rel(realDir, realFull)
+	if err != nil || withinReal == ".." || strings.HasPrefix(withinReal, ".."+string(filepath.Separator)) || filepath.IsAbs(withinReal) {
+		if rel == "" {
+			return "", fmt.Errorf("default ui file %q resolves outside the plugin directory", candidate)
+		}
+		return "", fmt.Errorf("ui path %q must stay inside the plugin directory", rel)
+	}
+	info, err := os.Stat(realFull)
+	if err != nil || info.IsDir() {
+		if rel == "" {
+			return "", nil
+		}
+		return "", fmt.Errorf("ui file %q not found", rel)
+	}
+	return realFull, nil
 }
 
 func loadPluginTools(pluginID, toolsDir string) ([]config.ToolSpec, error) {

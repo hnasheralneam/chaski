@@ -19,6 +19,8 @@ import (
 const (
 	// goalRounds is how many rounds a goal gets before it pauses for the user; resuming grants as many again.
 	goalRounds = 50
+	// goalStuckLimit pauses a goal when the model gives the same non-empty answer this many rounds in a row without calling goal.
+	goalStuckLimit = 3
 	// goalWait is how long the next round waits for background work. That work wakes the session when it ends, but
 	// something like a development server never does.
 	goalWait = 5 * time.Minute
@@ -95,7 +97,7 @@ func (m *Manager) startGoal(ctx context.Context, sessionID uuid.UUID, change fun
 	if err := m.store.ShowSession(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	m.Actor(sessionID).armGoal()
+	m.dispatch(sessionID, func(a *SessionActor) bool { return a.armGoal() })
 	return goal, nil
 }
 
@@ -108,7 +110,9 @@ func (m *Manager) endGoal(ctx context.Context, sessionID uuid.UUID, change func(
 		return change(g)
 	})
 	if err == nil {
-		m.Actor(sessionID).cancelRound()
+		if a := m.lookup(sessionID); a != nil {
+			a.cancelRound()
+		}
 	}
 	return goal, err
 }
@@ -167,13 +171,19 @@ func (m *Manager) runGoalTool(ctx context.Context, ec tools.ExecContext, args go
 	return tools.Output{Text: closing}, err
 }
 
-// armGoal lets rounds start whenever no message is waiting.
-func (a *SessionActor) armGoal() {
+// armGoal lets rounds start whenever no message is waiting. It returns false if the actor has ended.
+func (a *SessionActor) armGoal() bool {
 	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return false
+	}
 	a.goalArmed, a.goalAfter, a.held = true, time.Time{}, false
+	a.goalLastAnswer, a.goalSameCount = "", 0
 	a.goalGen++
 	a.mu.Unlock()
 	a.signal()
+	return true
 }
 
 // disarmGoal stops rounds unless the user armed the goal again after gen was read.
@@ -208,9 +218,12 @@ func (a *SessionActor) pauseGoal() {
 	a.logGoal(err)
 }
 
-// cancelRound ends the running turn if it is a round of the goal. Queued messages go on.
+// cancelRound disarms the goal and ends the running turn if it is a round of the goal. Queued messages go on.
 func (a *SessionActor) cancelRound() {
 	a.mu.Lock()
+	a.goalArmed = false
+	a.goalAfter = time.Time{}
+	a.goalGen++
 	cancel, done := a.cancelTurn, a.turnDone
 	inRound := a.inRound
 	a.mu.Unlock()
@@ -249,13 +262,27 @@ func (a *SessionActor) settleGoal(r TurnResult) bool {
 	if !armed {
 		return false
 	}
-	active, limit := false, false
+	active, limit, stuck := false, false, false
+	ans := strings.TrimSpace(r.Answer)
+	if r.Status == TurnOK && ans != "" {
+		a.mu.Lock()
+		if ans == a.goalLastAnswer {
+			a.goalSameCount++
+		} else {
+			a.goalLastAnswer = ans
+			a.goalSameCount = 1
+		}
+		stuck = a.goalSameCount >= goalStuckLimit
+		a.mu.Unlock()
+	}
 	_, err := a.mgr.store.UpdateGoal(context.Background(), a.sessionID, func(g *store.Goal) (*store.Goal, error) {
 		switch {
 		case g == nil || g.Status != store.GoalActive:
 			return nil, errGoalKept
 		case r.Status == TurnFailed || r.Looped:
 			g.Note = r.Problem
+		case stuck:
+			g.Note = fmt.Sprintf("No progress detected: the same answer was repeated %d rounds in a row without calling the goal tool.", goalStuckLimit)
 		case g.Rounds >= g.MaxRounds:
 			limit = true
 			g.Note = fmt.Sprintf("Not reached after %d rounds.", g.Rounds)
@@ -271,6 +298,8 @@ func (a *SessionActor) settleGoal(r TurnResult) bool {
 		a.disarmGoal(gen)
 		if limit && err == nil {
 			a.appendNotice("The goal is paused: its rounds are used up. Resume it to go on.")
+		} else if stuck && err == nil {
+			a.appendNotice("The goal is paused: no progress was detected across repeated rounds. Resume it to go on.")
 		}
 		return false
 	}
@@ -279,6 +308,12 @@ func (a *SessionActor) settleGoal(r TurnResult) bool {
 		if a.goalGen == gen {
 			a.goalAfter = time.Now().Add(goalWait)
 			time.AfterFunc(goalWait, a.signal)
+		}
+		a.mu.Unlock()
+	} else {
+		a.mu.Lock()
+		if a.goalGen == gen {
+			a.goalAfter = time.Time{}
 		}
 		a.mu.Unlock()
 	}

@@ -27,8 +27,7 @@ func (m *Manager) Resume(ctx context.Context, sessionID uuid.UUID, source string
 	if err != nil {
 		return err
 	}
-	a := m.Actor(sessionID)
-	if a.IsBusy() {
+	if m.IsBusy(sessionID) {
 		return ErrBusy
 	}
 	// A subagent's parent has already been told how it ended.
@@ -38,22 +37,35 @@ func (m *Manager) Resume(ctx context.Context, sessionID uuid.UUID, source string
 	if err := m.store.ShowSession(ctx, sessionID); err != nil {
 		return err
 	}
-	return a.enqueueResume(source)
+	var resErr error
+	_, dispatched := m.dispatch(sessionID, func(a *SessionActor) bool {
+		var ok bool
+		ok, resErr = a.enqueueResume(source)
+		return ok
+	})
+	if !dispatched {
+		return ErrBusy
+	}
+	return resErr
 }
 
-func (a *SessionActor) enqueueResume(source string) error {
+func (a *SessionActor) enqueueResume(source string) (bool, error) {
 	msg := newMessage("", source, nil)
 	msg.resume = true
 	a.mu.Lock()
-	if a.running || a.closed || len(a.queue) > 0 && a.queue[0].resume {
+	if a.closed {
 		a.mu.Unlock()
-		return ErrBusy
+		return false, nil
+	}
+	if a.running || len(a.queue) > 0 && a.queue[0].resume {
+		a.mu.Unlock()
+		return true, ErrBusy
 	}
 	a.queue = append([]QueuedMessage{msg}, a.queue...)
 	a.held = false
 	a.mu.Unlock()
 	a.signal()
-	return nil
+	return true, nil
 }
 
 type endPayload struct {

@@ -114,6 +114,13 @@ func (c *Client) WarmPrefix(ctx context.Context, req ChatRequest, headerHash str
 		c.warmedAt = map[warmKey]time.Time{}
 	}
 	c.warming[key] = true
+	if len(c.warmedAt) > 64 {
+		for k, t := range c.warmedAt {
+			if now.Sub(t) >= warmTTL {
+				delete(c.warmedAt, k)
+			}
+		}
+	}
 	c.warmMu.Unlock()
 
 	ok := false

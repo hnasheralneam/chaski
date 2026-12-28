@@ -136,14 +136,20 @@ func (l *Log) readBack() {
 			continue
 		}
 		var entry strings.Builder
-		sc := bufio.NewScanner(f)
-		sc.Buffer(nil, 1<<20)
-		for sc.Scan() {
-			if stamped.MatchString(sc.Text()) {
-				l.note(entry.String())
-				entry.Reset()
+		r := bufio.NewReader(f)
+		for {
+			line, readErr := r.ReadString('\n')
+			if line != "" {
+				text := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+				if stamped.MatchString(text) {
+					l.note(entry.String())
+					entry.Reset()
+				}
+				entry.WriteString(text + "\n")
 			}
-			entry.WriteString(sc.Text() + "\n")
+			if readErr != nil {
+				break
+			}
 		}
 		l.note(entry.String())
 		_ = f.Close()

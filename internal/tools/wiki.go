@@ -73,20 +73,28 @@ func (r *Registry) registerWikiTools() {
 			}
 			return Text("updated shared wiki page "+a.Slug, err)
 		}
-		return Text("updated wiki/"+a.Slug+".md", r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
+		err := r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
 			if exists && current != a.Content && !sawPage(ec, a.Slug, current) {
 				return "", unseenPage(ec, a.Slug, current)
 			}
-			ec.Observer.Record(wikiKey(a.Slug), time.Time{}, blobs.Hash([]byte(a.Content)))
 			return a.Content, nil
-		}))
+		})
+		if err == nil {
+			ec.Observer.Record(wikiKey(a.Slug), time.Time{}, blobs.Hash([]byte(a.Content)))
+		}
+		return Text("updated wiki/"+a.Slug+".md", err)
 	}))
 	r.Register("wiki_edit", Typed(func(ctx context.Context, ec ExecContext, a page) (Output, error) {
 		if team.IsRef(a.Slug) {
-			_, err := r.Team.Edit(ctx, a.Slug, a.OldString, a.NewString, team.Agent)
+			key := seenPage{ec.SessionID, strings.TrimSuffix(strings.TrimSpace(a.Slug), ".md")}
+			p, err := r.Team.Edit(ctx, a.Slug, a.OldString, a.NewString, team.Agent)
+			if err == nil {
+				r.seenPages.Store(key, p.Version)
+			}
 			return Text("edited shared wiki page "+a.Slug, err)
 		}
-		return Text("edited wiki/"+a.Slug+".md", r.explainMissingPage(a.Slug, r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
+		var updatedHash string
+		err := r.wiki.Update(a.Slug, func(current string, exists bool) (string, error) {
 			switch count := strings.Count(current, a.OldString); {
 			case !exists:
 				return "", fs.ErrNotExist
@@ -97,10 +105,14 @@ func (r *Registry) registerWikiTools() {
 			}
 			updated := strings.Replace(current, a.OldString, a.NewString, 1)
 			if sawPage(ec, a.Slug, current) {
-				ec.Observer.Record(wikiKey(a.Slug), time.Time{}, blobs.Hash([]byte(updated)))
+				updatedHash = blobs.Hash([]byte(updated))
 			}
 			return updated, nil
-		})))
+		})
+		if err == nil && updatedHash != "" {
+			ec.Observer.Record(wikiKey(a.Slug), time.Time{}, updatedHash)
+		}
+		return Text("edited wiki/"+a.Slug+".md", r.explainMissingPage(a.Slug, err))
 	}))
 	r.Register("wiki_delete", Typed(func(ctx context.Context, _ ExecContext, a page) (Output, error) {
 		if team.IsRef(a.Slug) {

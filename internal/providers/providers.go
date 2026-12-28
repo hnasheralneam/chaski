@@ -76,28 +76,68 @@ var known = []struct {
 type List struct {
 	URL string // instead of Source, for tests
 
-	mu      sync.Mutex
-	fetched time.Time
-	all     []Provider
+	mu       sync.Mutex
+	fetched  time.Time
+	all      []Provider
+	fetching chan struct{}
+	lastErr  error
 }
+
+var httpClient = &http.Client{Timeout: 30 * time.Second}
 
 // All returns the providers, well-known ones first. When the public list cannot be read, it returns the few Chaski
 // knows by itself together with the error.
 func (l *List) All(ctx context.Context) ([]Provider, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.all != nil && time.Since(l.fetched) < keepFor {
-		return l.all, nil
+		all := l.all
+		l.mu.Unlock()
+		return all, nil
 	}
-	all, err := fetch(ctx, cmp.Or(l.URL, Source))
-	if err != nil {
-		err = fmt.Errorf("read the public provider list: %w", err)
-		if l.all != nil {
-			return l.all, err
+	if wait := l.fetching; wait != nil {
+		l.mu.Unlock()
+		select {
+		case <-wait:
+			l.mu.Lock()
+			all, err := l.all, l.lastErr
+			l.mu.Unlock()
+			if all != nil && err == nil {
+				return all, nil
+			}
+			if all != nil {
+				return all, err
+			}
+			return builtIn(), err
+		case <-ctx.Done():
+			return builtIn(), ctx.Err()
 		}
-		return builtIn(), err
 	}
-	l.all, l.fetched = all, time.Now()
+	done := make(chan struct{})
+	l.fetching = done
+	url := cmp.Or(l.URL, Source)
+	l.mu.Unlock()
+
+	// Fetch with a bounded independent context so one caller canceling doesn't fail coalesced waiters.
+	fetchCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	all, err := fetch(fetchCtx, url)
+	cancel()
+
+	l.mu.Lock()
+	l.fetching = nil
+	if err != nil {
+		l.lastErr = fmt.Errorf("read the public provider list: %w", err)
+		cached := l.all
+		outErr := l.lastErr
+		l.mu.Unlock()
+		close(done)
+		if cached != nil {
+			return cached, outErr
+		}
+		return builtIn(), outErr
+	}
+	l.all, l.fetched, l.lastErr = all, time.Now(), nil
+	l.mu.Unlock()
+	close(done)
 	return all, nil
 }
 
@@ -114,7 +154,7 @@ func fetch(ctx context.Context, url string) ([]Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

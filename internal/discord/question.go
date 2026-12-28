@@ -25,12 +25,18 @@ func (b *Bridge) showQuestion(ctx context.Context, req *agent.Approval, status s
 		b.mu.Lock()
 		dq, ok := b.questions[req.ID]
 		delete(b.questions, req.ID)
+		var content string
+		var ref messageRef
+		if ok {
+			ref = dq.ref
+			content = questionText(req, dq.selected) + "\n" + questionStatusLabel(status)
+		}
 		b.mu.Unlock()
 		if ok {
 			_, _ = b.dg.ChannelMessageEditComplex(&discordgo.MessageEdit{
-				Channel:    dq.ref.channel,
-				ID:         dq.ref.id,
-				Content:    ptr(questionText(req, dq.selected) + "\n" + questionStatusLabel(status)),
+				Channel:    ref.channel,
+				ID:         ref.id,
+				Content:    ptr(content),
 				Components: &[]discordgo.MessageComponent{},
 			})
 		}

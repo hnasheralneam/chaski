@@ -13,7 +13,7 @@ import (
 
 func TestSettingsTool(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	yaml := "litellm:\n  default_alias: main\n  models:\n    main: {model: big}\npi:\n  model_alias: main\n"
+	yaml := "litellm:\n  default_alias: main\n  models:\n    main: {model: big}\ncoding_agent_model_alias: main\n"
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}

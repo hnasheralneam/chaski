@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -123,14 +124,19 @@ func (r *Registry) browserScreenshot(ctx context.Context, ec ExecContext, full b
 }
 
 func (r *Registry) browserCommand(ctx context.Context, ec ExecContext, args ...string) (string, error) {
-	r.browsers.Store(ec.SessionID, true)
+	isClose := len(args) > 0 && args[0] == "close"
+	if !isClose {
+		r.browsers.Store(ec.SessionID, true)
+	} else {
+		defer r.browsers.Delete(ec.SessionID)
+	}
 	runCtx, cancel := withTimeout(ctx, browserTimeoutSec)
 	defer cancel()
 	args = append([]string{"--session", browserSession(ec.SessionID.String()), "--allow-file-access"}, args...)
 	// An unused browser closes by itself, even if this server is gone. The user's own setting comes later and wins.
 	env := append([]string{"AGENT_BROWSER_IDLE_TIMEOUT_MS=" + strconv.Itoa(browserIdleMs)}, os.Environ()...)
-	out, err := runProcessGroup(runCtx, ec.Workspace, env, nil, nil, r.cfg.Browser.Binary, args...)
-	if err == nil && strings.Contains(out, "[exit error:") {
+	out, exitErr, err := runProcessGroupStatus(runCtx, ec.Workspace, env, nil, nil, r.cfg.Browser.Binary, args...)
+	if err == nil && exitErr != nil {
 		return out, errors.New("the browser action failed")
 	}
 	return out, err
@@ -147,10 +153,24 @@ func (r *Registry) CloseBrowser(sessionID uuid.UUID) {
 }
 
 func (r *Registry) closeBrowsers() {
+	var ids []uuid.UUID
 	r.browsers.Range(func(id, _ any) bool {
-		r.CloseBrowser(id.(uuid.UUID))
+		ids = append(ids, id.(uuid.UUID))
 		return true
 	})
+	if len(ids) == 0 {
+		return
+	}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			r.CloseBrowser(id)
+		})
+	}
+	wg.Wait()
 }
 
 func browserSession(id string) string { return "chaski-" + id[:8] }

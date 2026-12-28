@@ -46,7 +46,7 @@ func (m *Manager) List() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var slugs []string
+	slugs := []string{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
@@ -199,7 +199,10 @@ func (m *Manager) commit(msg string) error {
 		return err
 	}
 	status, err := m.git("status", "--porcelain")
-	if err != nil || strings.TrimSpace(status) == "" {
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(status) == "" {
 		return nil
 	}
 	_, err = m.git("commit", "-m", msg)

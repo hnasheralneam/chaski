@@ -105,9 +105,12 @@ func (s *Service) reviewQuiet(ctx context.Context, quietSince time.Time) error {
 		return err
 	}
 	var skip []uuid.UUID
+	now := time.Now()
 	for id, p := range s.paused {
-		if time.Now().Before(p.until) {
+		if now.Before(p.until) {
 			skip = append(skip, id)
+		} else if now.Sub(p.until) > longestPause {
+			delete(s.paused, id)
 		}
 	}
 	sessions, err := s.store.SessionsToReview(ctx, quietSince, skip)
@@ -274,7 +277,7 @@ func (s *Service) save(facts []fact, known []string) error {
 				lines[old[0]], changed = "- "+f.Text, true
 				old = old[1:]
 			default:
-				if !strings.HasPrefix(lines[len(lines)-1], "- ") && lines[len(lines)-1] != "" {
+				if len(lines) > 0 && !strings.HasPrefix(lines[len(lines)-1], "- ") && lines[len(lines)-1] != "" {
 					lines = append(lines, "")
 				}
 				lines, changed = append(lines, "- "+f.Text), true

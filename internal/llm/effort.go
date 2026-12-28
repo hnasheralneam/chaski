@@ -69,9 +69,41 @@ func (c *Client) fitEffort(key modelKey, effort string) string {
 
 func (c *Client) learnEfforts(key modelKey, levels []string) {
 	c.effortMu.Lock()
-	defer c.effortMu.Unlock()
 	if c.efforts == nil {
 		c.efforts = map[modelKey][]string{}
 	}
 	c.efforts[key] = levels
+	cb := c.OnEffortsChanged
+	var snap map[string][]string
+	if cb != nil {
+		snap = c.exportEffortsLocked()
+	}
+	c.effortMu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
+}
+
+func (c *Client) exportEffortsLocked() map[string][]string {
+	out := make(map[string][]string, len(c.efforts))
+	for k, v := range c.efforts {
+		out[k.endpoint+"\x00"+k.model] = slices.Clone(v)
+	}
+	return out
+}
+
+// ImportEfforts seeds the learned effort levels map from persisted state.
+func (c *Client) ImportEfforts(saved map[string][]string) {
+	if len(saved) == 0 {
+		return
+	}
+	c.effortMu.Lock()
+	defer c.effortMu.Unlock()
+	if c.efforts == nil {
+		c.efforts = map[modelKey][]string{}
+	}
+	for rawKey, levels := range saved {
+		endpoint, model, _ := strings.Cut(rawKey, "\x00")
+		c.efforts[modelKey{endpoint: endpoint, model: model}] = slices.Clone(levels)
+	}
 }

@@ -181,7 +181,10 @@ func (c *Checker) CancelUpgrade() Status {
 	st := c.status.Upgrade
 	isWaiting := st != nil && (st.State == "waiting" || st.State == "downloading")
 	c.mu.RUnlock()
-	if isWaiting {
+	c.upgradeMu.Lock()
+	unchanged := c.upgradeDone == done
+	c.upgradeMu.Unlock()
+	if isWaiting && unchanged {
 		c.setUpgradeStatus(&UpgradeStatus{State: "idle"})
 	}
 	return c.Status()
@@ -405,12 +408,18 @@ func (c *Checker) writeUpdateRequest(target string, interrupt bool) error {
 	return os.WriteFile(filepath.Join(c.home, ".update-request"), data, 0o644)
 }
 
+var upgradeHTTPClient = &http.Client{Timeout: 10 * time.Minute}
+
+const maxUpgradeBinaryBytes = 256 << 20
+
 func fetchChecksum(ctx context.Context, url, asset string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := upgradeHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download SHA256SUMS: %w", err)
 	}
@@ -439,11 +448,13 @@ func fetchChecksum(ctx context.Context, url, asset string) (string, error) {
 }
 
 func downloadAndHash(ctx context.Context, url string, dst io.Writer) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := upgradeHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download binary: %w", err)
 	}
@@ -452,8 +463,12 @@ func downloadAndHash(ctx context.Context, url string, dst io.Writer) (string, er
 		return "", fmt.Errorf("download binary: %s", resp.Status)
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(dst, h), resp.Body); err != nil {
+	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(resp.Body, maxUpgradeBinaryBytes+1))
+	if err != nil {
 		return "", fmt.Errorf("write binary: %w", err)
+	}
+	if n > maxUpgradeBinaryBytes {
+		return "", fmt.Errorf("download binary exceeds %d byte limit", maxUpgradeBinaryBytes)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

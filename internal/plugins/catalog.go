@@ -226,7 +226,8 @@ func (m *Manager) fetchCatalog(ctx context.Context, url, subpath string) ([]Cata
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	const maxArchiveDecompressed = 256 << 20
+	tr := tar.NewReader(io.LimitReader(gz, maxArchiveDecompressed))
 	found := map[string]*scannedPlugin{}
 
 	for {
@@ -237,7 +238,7 @@ func (m *Manager) fetchCatalog(ctx context.Context, url, subpath string) ([]Cata
 		if err != nil {
 			return nil, fmt.Errorf("read archive: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		id, rel, ok := splitArchivePluginPath(hdr.Name, subpath)
@@ -408,7 +409,7 @@ func (m *Manager) extractPlugin(ctx context.Context, url, subpath, targetID, sta
 			if err := os.MkdirAll(dst, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			fileCount++
 			if fileCount > maxPluginFiles {
 				return fmt.Errorf("plugin %q exceeds maximum file count (%d)", targetID, maxPluginFiles)

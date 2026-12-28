@@ -85,6 +85,7 @@ func newAPIError(status int, body string) error {
 	var wrapped struct {
 		Error   json.RawMessage `json:"error"`
 		Message string          `json:"message"`
+		Code    any             `json:"code"`
 	}
 	if json.Unmarshal([]byte(msg), &wrapped) == nil {
 		var inner struct {
@@ -97,6 +98,7 @@ func newAPIError(status int, body string) error {
 			code, _ = inner.Code.(string)
 		case wrapped.Message != "":
 			msg = wrapped.Message
+			code, _ = wrapped.Code.(string)
 		}
 	}
 	if msg == "" {

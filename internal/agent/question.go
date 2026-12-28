@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,6 +32,26 @@ type QuestionAnswer struct {
 
 type questionArgs struct {
 	Questions []QuestionPrompt `json:"questions"`
+}
+
+func (a *questionArgs) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Questions json.RawMessage `json:"questions"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Questions) == 0 || string(raw.Questions) == "null" {
+		return nil
+	}
+	if err := json.Unmarshal(raw.Questions, &a.Questions); err == nil {
+		return nil
+	}
+	var encoded string
+	if err := json.Unmarshal(raw.Questions, &encoded); err == nil {
+		return json.Unmarshal([]byte(encoded), &a.Questions)
+	}
+	return fmt.Errorf("questions must be a JSON array of prompt objects")
 }
 
 // IsQuestion reports whether this waiting request is a user question rather than a tool approval.

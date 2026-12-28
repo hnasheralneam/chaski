@@ -33,10 +33,52 @@ func unreadStep(entries []store.SurfaceEntry) int {
 	return i - 1
 }
 
+// balancedPrefix returns a slice of length len(entries)+1 where prefix[i] is true iff entries[:i] has balanced tool pairing.
+func balancedPrefix(entries []store.SurfaceEntry) []bool {
+	ok := make([]bool, len(entries)+1)
+	ok[0] = true
+	pending := make(map[string]int)
+	for i, e := range entries {
+		switch e.Message.Role {
+		case "assistant":
+			for _, tc := range e.Message.ToolCalls {
+				pending[tc.ID]++
+			}
+		case "tool":
+			if pending[e.Message.ToolCallID] <= 0 {
+				return ok
+			}
+			pending[e.Message.ToolCallID]--
+			if pending[e.Message.ToolCallID] == 0 {
+				delete(pending, e.Message.ToolCallID)
+			}
+		}
+		ok[i+1] = len(pending) == 0
+	}
+	return ok
+}
+
 // balancedEnd returns the largest prefix of at most limit entries that splits no call from its result, or 0.
 func balancedEnd(entries []store.SurfaceEntry, limit int) int {
+	limit = min(limit, len(entries))
+	prefix := balancedPrefix(entries[:limit])
 	for end := limit; end >= 1; end-- {
-		if ToolPairingBalanced(entries[:end]) && ToolPairingBalanced(entries[end:]) {
+		if prefix[end] && ToolPairingBalanced(entries[end:]) {
+			return end
+		}
+	}
+	return 0
+}
+
+// nextBalanced returns the smallest balanced split in [start, limit), or 0 if none exists.
+func nextBalanced(entries []store.SurfaceEntry, start, limit int) int {
+	limit = min(limit, len(entries))
+	if start >= limit {
+		return 0
+	}
+	prefix := balancedPrefix(entries[:limit])
+	for end := max(1, start); end < limit; end++ {
+		if prefix[end] && ToolPairingBalanced(entries[end:]) {
 			return end
 		}
 	}

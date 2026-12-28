@@ -159,6 +159,9 @@ func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.At
 	if name == "/" || name == "." {
 		name = "file"
 	}
+	if len(name) > 255 {
+		return store.Attachment{}, errors.New("filename is too long (maximum 255 bytes)")
+	}
 	img, err := s.PutImage(ctx, data, name)
 	if !errors.Is(err, ErrNotImage) {
 		return img, err

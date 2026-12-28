@@ -55,15 +55,19 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// Results are recorded in the order of the calls: some chat templates match them by position.
+	results := make([]chan store.EventInput, len(calls))
 	if kind != readsOnly {
-		for _, tc := range calls {
-			wg.Go(func() { a.record(a.runToolCall(ctx, sess, tc)) })
+		for i, tc := range calls {
+			results[i] = make(chan store.EventInput, 1)
+			wg.Go(func() { results[i] <- a.runToolCall(ctx, sess, tc) })
+		}
+		for _, res := range results {
+			a.record(<-res)
 		}
 		return
 	}
-	// Results are recorded in the order of the calls: some chat templates match them by position.
 	slots := make(chan struct{}, maxParallelReads)
-	results := make([]chan store.EventInput, len(calls))
 	for i, tc := range calls {
 		results[i] = make(chan store.EventInput, 1)
 		wg.Go(func() {
@@ -78,18 +82,18 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 }
 
 func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
-	if tc.Function.Name == "subagent" || tc.Function.Name == "pi_agent" || tc.Function.Name == "coding_agent" {
-		return delegated
-	}
 	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
 	if err != nil {
 		return runsAlone
 	}
-	if reads := spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly; !reads {
-		return runsAlone
-	}
 	// Questions to the user come one at a time, so that "allow for this session" covers the calls after it.
 	if action, _ := a.mgr.cfg.CheckApproval(spec, args); action != config.ActionAllow {
+		return runsAlone
+	}
+	if tc.Function.Name == "subagent" || tc.Function.Name == "coding_agent" {
+		return delegated
+	}
+	if reads := spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly; !reads {
 		return runsAlone
 	}
 	return readsOnly

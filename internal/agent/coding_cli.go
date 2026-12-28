@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -13,9 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"chaski/internal/procs"
 	"chaski/internal/store"
 )
 
@@ -101,7 +102,7 @@ func runCLI(ctx context.Context, cwd, binary, name, model, prompt string, env []
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	processGroup(cmd)
-	var stderr bytes.Buffer
+	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -110,11 +111,12 @@ func runCLI(ctx context.Context, cwd, binary, name, model, prompt string, env []
 	if err = cmd.Start(); err != nil {
 		return cliResult{err: err}
 	}
+	defer procs.Track(cmd)()
 	result := readCLI(stdout, name, report)
-	kill := killAfterGrace(cmd)
+	stopKill := killAfterGrace(cmd)
 	_, _ = io.Copy(io.Discard, stdout)
 	exit := cmd.Wait()
-	kill.Stop()
+	stopKill()
 	if ctx.Err() != nil {
 		return cliResult{err: ctx.Err()}
 	}
@@ -133,8 +135,54 @@ func runCLI(ctx context.Context, cwd, binary, name, model, prompt string, env []
 	return result
 }
 
-func killAfterGrace(cmd *exec.Cmd) *time.Timer {
-	return time.AfterFunc(3*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+const maxStderrTail = 64 << 10
+
+// tailBuffer keeps at most the last maxStderrTail bytes written to it so a chatty subprocess cannot OOM the server.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= maxStderrTail {
+		b.buf = append(b.buf[:0], p[len(p)-maxStderrTail:]...)
+		return len(p), nil
+	}
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - maxStderrTail; over > 0 {
+		copy(b.buf, b.buf[over:])
+		b.buf = b.buf[:maxStderrTail]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
+// killAfterGrace SIGKILLs the subprocess group after a grace period unless the returned stop function is called first
+// (after cmd.Wait has reaped the process). Coordination prevents killing a reused PID/PGID.
+func killAfterGrace(cmd *exec.Cmd) func() {
+	var mu sync.Mutex
+	done := false
+	timer := time.AfterFunc(3*time.Second, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if done || cmd.Process == nil {
+			return
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	})
+	return func() {
+		mu.Lock()
+		done = true
+		timer.Stop()
+		mu.Unlock()
+	}
 }
 
 // Only retry known login diagnostics. A tool's own 401 or a transient network error must not rerun a task.
@@ -264,7 +312,7 @@ func readCLI(stdout io.Reader, name string, report func(string, string)) cliResu
 			}
 		}
 		if err != nil {
-			if name == "codex" {
+			if name == "codex" && r.err == nil {
 				r.authFailed = false
 			}
 			if name == "vibe" {

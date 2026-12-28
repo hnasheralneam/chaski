@@ -17,10 +17,27 @@ type pathLock struct {
 	users int
 }
 
-func (p *pathLocks) lock(path string) (unlock func()) {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+func resolveLockPath(p string) string {
+	var tail []string
+	cur := filepath.Clean(p)
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
+}
+
+func (p *pathLocks) lock(path string) (unlock func()) {
+	path = resolveLockPath(path)
 	p.mu.Lock()
 	l := p.locks[path]
 	if l == nil {

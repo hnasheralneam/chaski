@@ -49,6 +49,13 @@ func (g *repeatGuard) begin(task string) {
 	g.recent, g.loop = nil, false
 }
 
+// currentTask returns the task name of the most recent turn.
+func (g *repeatGuard) currentTask() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.task
+}
+
 // looping reports whether the turn should pause.
 func (g *repeatGuard) looping() bool {
 	g.mu.Lock()

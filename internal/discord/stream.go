@@ -58,6 +58,7 @@ type StreamEditor struct {
 	msg       Messenger
 	channelID string
 	msgID     string
+	sentAny   bool
 	buf       strings.Builder
 	full      strings.Builder
 	lastFlush time.Time
@@ -85,8 +86,9 @@ func (e *StreamEditor) Append(delta string) {
 func (e *StreamEditor) Finish() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.full.Len() >= fileThreshold && e.msgID == "" {
+	if e.full.Len() >= fileThreshold && !e.sentAny {
 		_ = e.msg.SendFile(e.channelID, "response.md", e.full.String())
+		e.sentAny = true
 		e.buf.Reset()
 		return
 	}
@@ -94,30 +96,39 @@ func (e *StreamEditor) Finish() {
 }
 
 func (e *StreamEditor) flushLocked(rollover bool) {
-	text := strings.TrimSpace(e.buf.String())
-	if text == "" {
+	raw := e.buf.String()
+	if strings.TrimSpace(raw) == "" {
 		return
 	}
-	for len(text) > rolloverLimit {
-		chunk := store.Truncate(text, rolloverLimit)
-		text = text[len(chunk):]
+	for len(raw) > rolloverLimit {
+		chunk := store.Truncate(raw, rolloverLimit)
+		raw = raw[len(chunk):]
 		if e.msgID == "" {
-			_, _ = e.msg.Send(e.channelID, chunk)
+			if _, err := e.msg.Send(e.channelID, chunk); err == nil {
+				e.sentAny = true
+			}
 		} else {
 			_ = e.msg.Edit(e.channelID, e.msgID, chunk)
 			e.msgID = ""
 		}
 	}
+	if rollover {
+		e.buf.Reset()
+		e.buf.WriteString(raw)
+		e.lastFlush = time.Now()
+		return
+	}
+	if strings.TrimSpace(raw) == "" {
+		e.buf.Reset()
+		return
+	}
 	if e.msgID == "" {
-		if id, err := e.msg.Send(e.channelID, text); err == nil {
+		if id, err := e.msg.Send(e.channelID, raw); err == nil {
 			e.msgID = id
+			e.sentAny = true
 		}
 	} else {
-		_ = e.msg.Edit(e.channelID, e.msgID, text)
+		_ = e.msg.Edit(e.channelID, e.msgID, raw)
 	}
 	e.lastFlush = time.Now()
-	if rollover {
-		e.msgID = ""
-		e.buf.Reset()
-	}
 }

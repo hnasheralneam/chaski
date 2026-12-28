@@ -103,7 +103,7 @@ func (a *SessionActor) taskOf(msg QueuedMessage) string {
 	case SourceGoal:
 		return fmt.Sprintf("goal %s %d", a.turnGoal, gen)
 	case SourceJob, SourceSubagent:
-		return a.repeats.task
+		return a.repeats.currentTask()
 	}
 	return msg.ID
 }
@@ -138,7 +138,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 	fallbacks := a.mgr.cfg.FallbackModels(model)
 	maxSteps := a.mgr.cfg.Settings().MaxSteps
 	if maxSteps <= 0 {
-		maxSteps = 100
+		maxSteps = 125
 	}
 
 	about := a.aboutSession(sess)

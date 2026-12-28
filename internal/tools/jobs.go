@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"chaski/internal/procs"
+
 	"github.com/google/uuid"
 )
 
@@ -24,6 +26,8 @@ const (
 
 	// taskStopWait bounds how long a shutdown waits for tasks to end their processes.
 	taskStopWait = 5 * time.Second
+	// commandStopWait is how long a shutdown lets commands end by themselves before it kills them.
+	commandStopWait = 2 * time.Second
 )
 
 // tailBuffer keeps the last limit bytes written to it, so a runaway command cannot exhaust memory.
@@ -197,11 +201,13 @@ func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, env []stri
 		return nil, err
 	}
 	job.pid = cmd.Process.Pid
+	untrack := procs.Track(cmd)
 	jm.jobs[job.ID] = job
 	jm.mu.Unlock()
 
 	go func() {
 		job.err = cmd.Wait()
+		untrack()
 		job.finished = time.Now()
 		close(job.done)
 		jm.mu.Lock()
@@ -249,6 +255,7 @@ func (jm *JobManager) StartTask(sessionID uuid.UUID, label string, fn func(ctx c
 		close(job.done)
 		jm.mu.Lock()
 		closed := jm.closed
+		jm.trimFinishedLocked(sessionID)
 		jm.mu.Unlock()
 		if !closed {
 			jm.changed(sessionID, job)
@@ -369,18 +376,40 @@ func (jm *JobManager) trimFinishedLocked(sessionID uuid.UUID) {
 	}
 }
 
-// KillAll stops every job that is still running, as the server shuts down.
+// endGroups asks process groups to end, and kills those that have not done so after wait.
+func endGroups(pids []int, wait time.Duration) {
+	for _, pid := range pids {
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+	}
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		pids = slices.DeleteFunc(pids, func(pid int) bool { return syscall.Kill(-pid, 0) != nil })
+		if len(pids) == 0 {
+			return
+		}
+	}
+	for _, pid := range pids {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}
+
+// KillAll stops every job that is still running, as the server shuts down. Commands get a moment to end by themselves.
 func (jm *JobManager) KillAll() {
 	jm.mu.Lock()
 	jm.closed = true
 	var tasks []*Job
+	var commands []int
 	for _, job := range jm.jobs {
-		job.kill()
-		if job.cancel != nil {
+		switch {
+		case !job.running():
+		case job.cancel != nil:
+			job.cancel()
 			tasks = append(tasks, job)
+		default:
+			commands = append(commands, job.pid)
 		}
 	}
 	jm.mu.Unlock()
+	endGroups(commands, commandStopWait)
 	// A task needs a moment to end its processes, which would otherwise outlive the server.
 	deadline := time.After(taskStopWait)
 	for _, job := range tasks {

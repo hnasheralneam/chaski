@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"chaski/internal/config"
+	"chaski/internal/procs"
 	"chaski/internal/store"
 	"chaski/internal/tools"
 )
@@ -259,11 +259,12 @@ func runPi(cmd *exec.Cmd, prompt string, progress func(status, detail string)) (
 	if err != nil {
 		return "", err
 	}
-	var stderr bytes.Buffer
+	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("start pi: %w", err)
 	}
+	defer procs.Track(cmd)()
 	line, _ := json.Marshal(map[string]string{"type": "prompt", "message": prompt})
 	_, _ = stdin.Write(append(line, '\n'))
 
@@ -271,10 +272,10 @@ func runPi(cmd *exec.Cmd, prompt string, progress func(status, detail string)) (
 
 	// Closing stdin asks Pi to exit; kill the group if it lingers.
 	_ = stdin.Close()
-	kill := killAfterGrace(cmd)
+	stopKill := killAfterGrace(cmd)
 	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
-	kill.Stop()
+	stopKill()
 
 	if runErr == nil && !settled {
 		runErr = fmt.Errorf("pi exited before finishing (%v): %s", waitErr, store.Truncate(strings.TrimSpace(stderr.String()), 2000))

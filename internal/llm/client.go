@@ -39,6 +39,8 @@ type Client struct {
 
 	effortMu sync.Mutex
 	efforts  map[modelKey][]string // efforts each picky model accepts, learned from its refusals
+	// OnEffortsChanged, if set, is called with the full learned effort map whenever a model teaches us its allowed levels.
+	OnEffortsChanged func(map[string][]string)
 
 	warmMu   sync.Mutex
 	warmedAt map[warmKey]time.Time // last warmup completion per (endpoint, model, header, effort)
@@ -90,9 +92,11 @@ type sseChunk struct {
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		PromptTokensDetails *struct {
+		PromptTokens         int `json:"prompt_tokens"`
+		CompletionTokens     int `json:"completion_tokens"`
+		CacheReadInputTokens int `json:"cache_read_input_tokens"`
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+		PromptTokensDetails  *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
 		CompletionTokensDetails *struct {
@@ -205,7 +209,12 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 	}
 
 	var contentBuf, reasoningBuf strings.Builder
-	toolMap := make(map[int]*store.WireToolCall)
+	type toolAccum struct {
+		tc   store.WireToolCall
+		name strings.Builder
+		args strings.Builder
+	}
+	toolMap := make(map[int]*toolAccum)
 	var firstToken, firstReasoning, firstContent, lastToken, toolNews time.Time
 	toolBytes := 0
 	var tel Telemetry
@@ -251,6 +260,13 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 			if chunk.Usage.PromptTokensDetails != nil {
 				tel.CachedTokens = chunk.Usage.PromptTokensDetails.CachedTokens
 			}
+			if tel.CachedTokens == 0 {
+				if chunk.Usage.PromptCacheHitTokens > 0 {
+					tel.CachedTokens = chunk.Usage.PromptCacheHitTokens
+				} else if chunk.Usage.CacheReadInputTokens > 0 {
+					tel.CachedTokens = chunk.Usage.CacheReadInputTokens
+				}
+			}
 			if chunk.Usage.CompletionTokensDetails != nil {
 				tel.ReasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
 			}
@@ -287,28 +303,28 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 			stampToken()
 			cur, ok := toolMap[tc.Index]
 			if !ok {
-				cur = &store.WireToolCall{Type: "function"}
+				cur = &toolAccum{tc: store.WireToolCall{Type: "function"}}
 				toolMap[tc.Index] = cur
 			}
 			if tc.ID != "" {
-				cur.ID = tc.ID
+				cur.tc.ID = tc.ID
 			}
 			if tc.Type != "" {
-				cur.Type = tc.Type
+				cur.tc.Type = tc.Type
 			}
 			if len(tc.ExtraContent) > 0 {
-				cur.ExtraContent = tc.ExtraContent
+				cur.tc.ExtraContent = tc.ExtraContent
 			}
 			if tc.Function.Name != "" {
-				cur.Function.Name += tc.Function.Name
+				cur.name.WriteString(tc.Function.Name)
 			}
 			if tc.Function.Arguments != "" {
-				cur.Function.Arguments += tc.Function.Arguments
+				cur.args.WriteString(tc.Function.Arguments)
 				toolBytes += len(tc.Function.Arguments)
 			}
-			if cur.Function.Name != "" && lastToken.Sub(toolNews) >= toolNewsEvery {
+			if cur.name.Len() > 0 && lastToken.Sub(toolNews) >= toolNewsEvery {
 				toolNews = lastToken
-				onDelta(StreamDelta{ToolName: cur.Function.Name, ToolBytes: toolBytes})
+				onDelta(StreamDelta{ToolName: cur.name.String(), ToolBytes: toolBytes})
 			}
 		}
 	}
@@ -329,7 +345,10 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 	sort.Ints(indices)
 	toolCalls := make([]store.WireToolCall, 0, len(indices))
 	for _, idx := range indices {
-		tc := *toolMap[idx]
+		acc := toolMap[idx]
+		tc := acc.tc
+		tc.Function.Name = acc.name.String()
+		tc.Function.Arguments = acc.args.String()
 		if tc.ID == "" {
 			tc.ID = "call_" + uuid.NewString()[:12]
 		}

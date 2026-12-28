@@ -45,6 +45,7 @@ type conn struct {
 	state   string
 	err     error
 	started time.Time
+	done    chan struct{}
 	session *sdk.ClientSession
 	cancel  context.CancelFunc
 	specs   []config.ToolSpec
@@ -100,6 +101,7 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 		c.state = "disabled"
 	}
 	done := make(chan struct{})
+	c.done = done
 	m.mu.Lock()
 	old := m.conns[name]
 	if s.plugin {
@@ -130,6 +132,10 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 		session, listed, err := dial(ctx, s, m.dir)
 		if !timeout.Stop() && err == nil {
 			err = errors.New("timed out")
+		}
+		if err != nil && session != nil {
+			_ = session.Close()
+			session = nil
 		}
 		var specs []config.ToolSpec
 		var remote map[string]string
@@ -246,10 +252,25 @@ func (m *Manager) Call(ctx context.Context, tool string, args json.RawMessage) (
 	params := &sdk.CallToolParams{Name: remote, Arguments: args}
 	res, err := c.session.CallTool(ctx, params)
 	if errors.Is(err, sdk.ErrConnectionClosed) || errors.Is(err, sdk.ErrSessionMissing) {
-		<-m.connect(name, c.server)
+		var wait <-chan struct{}
+		m.mu.Lock()
+		cur := m.conns[name]
+		if cur != nil && cur != c && (cur.state == "connecting" || cur.state == "ready") {
+			wait = cur.done
+		}
+		m.mu.Unlock()
+		if wait == nil {
+			wait = m.connect(name, c.server)
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return tools.Output{}, ctx.Err()
+		}
 		if _, c, remote = m.find(tool); c == nil {
 			return tools.Output{}, fmt.Errorf("MCP server %s stopped and could not be started again", name)
 		}
+		params.Name = remote
 		res, err = c.session.CallTool(ctx, params)
 	}
 	if err != nil {

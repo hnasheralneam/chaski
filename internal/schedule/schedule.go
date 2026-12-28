@@ -29,6 +29,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	running map[uuid.UUID]bool
+	closed  bool
+	runs    sync.WaitGroup
 }
 
 func New(ctx context.Context, cfg *config.Config, st *store.Store, mgr *agent.Manager) *Service {
@@ -137,10 +139,23 @@ func (s *Service) RunNow(ctx context.Context, id uuid.UUID) error {
 	return s.start(*sc, "manual")
 }
 
+// Wait lets no more runs start and returns once the results of the current ones are saved. The agent manager must be
+// shut down first, which ends their turns.
+func (s *Service) Wait() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.runs.Wait()
+}
+
 var errStillRunning = errors.New("the previous run has not finished yet")
 
 func (s *Service) start(sc store.Schedule, trigger string) error {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return errors.New("the server is shutting down")
+	}
 	if s.running[sc.ID] {
 		s.mu.Unlock()
 		if trigger == "schedule" {
@@ -151,12 +166,14 @@ func (s *Service) start(sc store.Schedule, trigger string) error {
 		return errStillRunning
 	}
 	s.running[sc.ID] = true
+	s.runs.Add(1)
 	s.mu.Unlock()
 	release := func() {
 		s.mu.Lock()
 		delete(s.running, sc.ID)
 		s.mu.Unlock()
 		s.changed()
+		s.runs.Done()
 	}
 
 	sessionID, err := s.session(sc)

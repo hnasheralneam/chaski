@@ -35,11 +35,13 @@ type SessionActor struct {
 	idleSince time.Time
 
 	// The goal itself is in the store. Rounds start only while it is armed, and not before goalAfter.
-	goalArmed bool
-	goalGen   int // counts how often the user armed it
-	goalAfter time.Time
-	inRound   bool   // the running turn is a round
-	turnGoal  string // the goal's ID when the turn began; only the turn uses it
+	goalArmed      bool
+	goalGen        int // counts how often the user armed it
+	goalAfter      time.Time
+	inRound        bool   // the running turn is a round
+	turnGoal       string // the goal's ID when the turn began; only the turn uses it
+	goalLastAnswer string
+	goalSameCount  int
 }
 
 func newSessionActor(mgr *Manager, sessionID uuid.UUID) *SessionActor {
@@ -221,18 +223,19 @@ func (a *SessionActor) stop(id string) {
 	}
 }
 
-// Shutdown clears pending messages, cancels any active turn, and exits the actor loop.
-func (a *SessionActor) Shutdown() {
+// Shutdown clears pending messages, cancels any active turn, exits the actor loop, and returns the unsent messages.
+func (a *SessionActor) Shutdown() []QueuedMessage {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return
+		return nil
 	}
 	a.closed = true
-	for _, msg := range a.queue {
+	unsent := a.queue
+	a.queue = nil
+	for _, msg := range unsent {
 		msg.finish(TurnResult{Status: TurnStopped})
 	}
-	a.queue = nil
 	cancel := a.cancelTurn
 	done := a.turnDone
 	close(a.wake)
@@ -244,6 +247,7 @@ func (a *SessionActor) Shutdown() {
 	if done != nil {
 		<-done
 	}
+	return unsent
 }
 
 // ErrBusy is returned when an operation needs an idle session.
@@ -251,42 +255,49 @@ var ErrBusy = errors.New("this session is busy; wait for the current run to fini
 
 // Compact runs between turns. Messages queued meanwhile wait for it, so the log never has two writers.
 func (a *SessionActor) Compact(ctx context.Context) error {
+	_, err := a.compact(ctx)
+	return err
+}
+
+func (a *SessionActor) compact(ctx context.Context) (bool, error) {
 	if a.mgr.compactor == nil {
-		return nil
+		return true, nil
+	}
+	if a.isClosed() {
+		return false, nil
 	}
 	if !a.turnMu.TryLock() {
-		return ErrBusy
+		return true, ErrBusy
 	}
 	defer a.turnMu.Unlock()
-	sess, err := a.mgr.store.GetSession(ctx, a.sessionID)
-	if err != nil {
-		return err
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	defer close(done)
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return ErrBusy
+		return false, nil
 	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	a.running, a.cancelTurn, a.turnDone = true, cancel, done
 	a.mu.Unlock()
+	defer cancel()
+	defer close(done)
+	defer a.endTurn()
+
+	sess, err := a.mgr.store.GetSession(runCtx, a.sessionID)
+	if err != nil {
+		return true, err
+	}
 	a.setStatus("compacting")
-	defer func() {
-		a.setStatus("idle")
-		a.endTurn()
-	}()
+	defer a.setStatus("idle")
 	changed, err := a.mgr.compactor.CompactManual(runCtx, sess, a.aboutSession(sess))
 	if runCtx.Err() != nil && ctx.Err() == nil {
 		a.appendNotice("Compaction stopped.")
-		return nil
+		return true, nil
 	}
 	if err == nil && !changed {
 		a.appendNotice("Nothing to compact yet.")
 	}
-	return err
+	return true, err
 }
 
 func (a *SessionActor) run() {

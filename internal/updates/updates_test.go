@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,20 +37,29 @@ func TestStableSelection(t *testing.T) {
 }
 
 func TestGit(t *testing.T) {
-	for _, state := range []string{"behind", "identical", "diverged", "ahead"} {
+	installed := strings.Repeat("b", 40)
+	for _, state := range []string{"ahead", "identical", "diverged", "behind"} {
 		t.Run(state, func(t *testing.T) {
 			sha := strings.Repeat("a", 40)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `{"status":%q,"base_commit":{"sha":%q},"commits":[{"sha":"1234567890","commit":{"message":"fix: bug\n\ndetails"}}]}`, state, sha)
+				if r.URL.Path == "/commits/main" {
+					fmt.Fprintf(w, `{"sha":%q}`, sha)
+					return
+				}
+				wantPath := "/compare/" + installed + "...main"
+				if r.URL.Path != wantPath {
+					t.Errorf("compare path = %q, want %q", r.URL.Path, wantPath)
+				}
+				fmt.Fprintf(w, `{"status":%q,"base_commit":{"sha":%q},"commits":[{"sha":"1234567890","commit":{"message":"fix: bug\n\ndetails"}}]}`, state, installed)
 			}))
 			defer server.Close()
-			s, err := check(context.Background(), server.URL, strings.Repeat("b", 40))
-			want := map[string]string{"behind": "available", "identical": "current", "diverged": "unknown", "ahead": "unknown"}[state]
+			s, err := check(context.Background(), server.URL, installed)
+			want := map[string]string{"ahead": "available", "identical": "current", "diverged": "unknown", "behind": "unknown"}[state]
 			if err != nil || s.State != want || s.Patch != "" {
 				t.Fatal(s, err)
 			}
-			if state == "behind" && !strings.Contains(s.Notes, "fix: bug") {
-				t.Fatalf("expected commit summary in notes, got %q", s.Notes)
+			if state == "ahead" && (s.Available != sha || !strings.Contains(s.Notes, "fix: bug")) {
+				t.Fatalf("expected available=%q and commit summary in notes, got %+v", sha, s)
 			}
 		})
 	}
@@ -346,5 +356,47 @@ func TestUpgradeInvalidTarget(t *testing.T) {
 	c := &Checker{home: t.TempDir(), status: Status{Installed: "v1.2.0", Channel: "release"}}
 	if _, err := c.StartUpgrade("../bad", false); err == nil {
 		t.Fatal("expected error for invalid target")
+	}
+}
+
+func TestUpdateRequestFormat(t *testing.T) {
+	dir := t.TempDir()
+	c := &Checker{home: dir}
+	if err := c.writeUpdateRequest("v1.4.2", true); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".update-request"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Target      string `json:"target"`
+		Interrupt   bool   `json:"interrupt"`
+		RequestedAt string `json:"requested_at"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("invalid json: %v (%q)", err, raw)
+	}
+	if got.Target != "v1.4.2" || !got.Interrupt || got.RequestedAt == "" {
+		t.Fatalf("unexpected update request payload: %+v", got)
+	}
+}
+
+func TestCheckCanceledDoesNotFail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"tag_name":"v1.2.0"}]`)
+	}))
+	defer server.Close()
+
+	c := &Checker{home: t.TempDir(), baseURL: server.URL, status: Status{Installed: "v1.2.0", Channel: "release", State: "current"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if s := c.CheckNow(ctx); s.Failed {
+		t.Fatalf("canceled context should not set Failed=true: %+v", s)
+	}
+	dctx, dcancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer dcancel()
+	if s := c.CheckNow(dctx); s.Failed {
+		t.Fatalf("deadline exceeded should not set Failed=true: %+v", s)
 	}
 }

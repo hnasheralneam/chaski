@@ -89,7 +89,7 @@ echo '{"type":"agent_settled"}'
 	if err := os.WriteFile(pi, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := &config.Config{Approvals: &[]config.ApprovalRule{}, Pi: config.PiConfig{Binary: pi, Provider: "other", ModelAlias: "main"}}
+	c := &config.Config{Approvals: &[]config.ApprovalRule{}, Pi: config.PiConfig{Binary: pi, Provider: "other"}}
 	h := newHarness(t, c, func(n int, r wireReq) string {
 		switch {
 		case n == 1:

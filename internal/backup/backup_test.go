@@ -1,0 +1,272 @@
+package backup
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chaski/internal/config"
+	"chaski/internal/store"
+	"chaski/internal/store/storetest"
+)
+
+func write(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func newHome(t *testing.T, token, extra string) (string, *config.Config) {
+	t.Helper()
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), "server:\n  auth_token: "+token+"\ndatabase:\n  dsn: dsn-"+token+"\n"+extra, 0o600)
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.Workspace.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return home, cfg
+}
+
+func gone(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is there: %v", p, err)
+		}
+	}
+}
+
+func TestMoveToAnotherMachine(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("LITELLM_MODEL", "from-env")
+	oldStore, newStore := storetest.New(t), storetest.New(t)
+	oldHome, oldCfg := newHome(t, "old", "litellm:\n  models:\n    main:\n      model: ${LITELLM_MODEL}\n")
+	ws := oldCfg.Workspace.Path
+	sess, err := oldStore.CreateSession(ctx, store.NewSession{Title: "Tab\there \\ and\nlines", WorkspacePath: filepath.Join(ws, "app"), Header: &config.RequestHeader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(oldHome, ".env"), "AUTH_TOKEN=old\nPLUGIN_KEY='k=1'\n", 0o600)
+	write(t, filepath.Join(oldHome, "credentials.json"), "{}", 0o600)
+	write(t, filepath.Join(oldHome, "logs", "chaski.log"), "old log", 0o600)
+	write(t, filepath.Join(ws, "app", "run.sh"), "#!/bin/sh", 0o755)
+	write(t, filepath.Join(ws, "locked", "f"), "x", 0o444)
+	if err := os.Symlink("app/run.sh", filepath.Join(ws, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(ws, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "b.zip")
+	if err := ExportFile(ctx, file, oldCfg, oldStore, oldHome, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode())
+	}
+
+	t.Setenv("LITELLM_MODEL", "")
+	home, cfg := newHome(t, "new", "")
+	stale, err := newStore.CreateSession(ctx, store.NewSession{Title: "stale", WorkspacePath: "/x", Header: &config.RequestHeader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, ".env"), "AUTH_TOKEN=new\n", 0o600)
+	write(t, filepath.Join(home, "logs", "chaski.log"), "new log", 0o600)
+	write(t, filepath.Join(cfg.Workspace.Path, "stale"), "x", 0o600)
+	before, err := Import(ctx, file, cfg, newStore, home, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nws := cfg.Workspace.Path
+	got, err := newStore.GetSession(ctx, sess.ID)
+	if err != nil || got.Title != sess.Title || got.WorkspacePath != filepath.Join(nws, "app") {
+		t.Errorf("session %+v, %v", got, err)
+	}
+	if _, err := newStore.GetSession(ctx, stale.ID); err == nil {
+		t.Error("the replaced session is still there")
+	}
+	gone(t, filepath.Join(nws, "stale"), filepath.Join(home, stageName), filepath.Join(home, oldName), filepath.Join(nws, stageName), filepath.Join(nws, oldName))
+	if s := read(t, filepath.Join(home, "logs", "chaski.log")); s != "new log" {
+		t.Errorf("log %q", s)
+	}
+	if info, err := os.Stat(filepath.Join(nws, "link")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("link: %v %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(nws, "empty")); err != nil {
+		t.Error(err)
+	}
+	if env, _ := config.ReadDotEnv(filepath.Join(home, ".env")); env["AUTH_TOKEN"] != "new" || env["PLUGIN_KEY"] != "k=1" {
+		t.Errorf("env %v", env)
+	}
+	reloaded, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Server.AuthToken != "new" || reloaded.Database.DSN != "dsn-new" || reloaded.LiteLLM.Models["main"].Model != "from-env" {
+		t.Errorf("config:\n%s", read(t, filepath.Join(home, "config.yaml")))
+	}
+
+	// What was replaced can be brought back the same way.
+	if _, err := Import(ctx, before, cfg, newStore, home, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newStore.GetSession(ctx, stale.ID); err != nil {
+		t.Error(err)
+	}
+	read(t, filepath.Join(nws, "stale"))
+}
+
+func TestFailedImportChangesNothing(t *testing.T) {
+	ctx, st := context.Background(), storetest.New(t)
+	home, cfg := newHome(t, "a", "")
+	kept, err := st.CreateSession(ctx, store.NewSession{Title: "kept", WorkspacePath: "/x", Header: &config.RequestHeader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(cfg.Workspace.Path, "mine"), "x", 0o600)
+	good := filepath.Join(t.TempDir(), "good.zip")
+	if err := ExportFile(ctx, good, cfg, st, home, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	// A row that breaks the load, after the tables were dropped.
+	bad := rezip(t, good, "db/sessions", "broken\n")
+	if _, err := Import(ctx, bad, cfg, st, home, "v1"); err == nil {
+		t.Fatal("imported a broken table")
+	}
+	if _, err := st.GetSession(ctx, kept.ID); err != nil {
+		t.Error(err)
+	}
+	read(t, filepath.Join(cfg.Workspace.Path, "mine"))
+	if left, _ := os.ReadDir(filepath.Join(home, "backups")); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+// rezip copies a zip, with one entry added or replaced.
+func rezip(t *testing.T, path, name, content string) string {
+	t.Helper()
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, f := range r.File {
+		if f.Name != name {
+			if err := z.Copy(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	w, err := z.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte(content))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "changed.zip")
+	write(t, out, b.String(), 0o600)
+	return out
+}
+
+func TestCheckRejects(t *testing.T) {
+	ctx, st := context.Background(), storetest.New(t)
+	home, cfg := newHome(t, "a", "")
+	good := filepath.Join(t.TempDir(), "good.zip")
+	if err := ExportFile(ctx, good, cfg, st, home, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(good); err != nil {
+		t.Fatal(err)
+	}
+	raw := read(t, good)
+	cut := filepath.Join(t.TempDir(), "cut.zip")
+	write(t, cut, raw[:len(raw)/2], 0o600)
+	for _, p := range []string{
+		cut,
+		rezip(t, good, "home/../../escape", "x"),
+		rezip(t, good, "other/file", "x"),
+		rezip(t, good, manifestName, "{}"),
+	} {
+		if Check(p) == nil {
+			t.Errorf("accepted %s", p)
+		}
+	}
+	z, _ := zip.OpenReader(good)
+	defer z.Close()
+	m, _ := readManifest(&z.Reader)
+	m.Database.Migrations = append(m.Database.Migrations, "999_future.sql")
+	if err := store.CheckDump(m.Database); !errors.Is(err, store.ErrNewerBackup) {
+		t.Error(err)
+	}
+}
+
+func TestRecoverAfterCrash(t *testing.T) {
+	for _, stop := range []string{"while moving old files", "after the new ones came"} {
+		t.Run(stop, func(t *testing.T) {
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := folders{home, filepath.Join(home, "workspace")}
+			write(t, filepath.Join(home, "config.yaml"), "old", 0o600)
+			write(t, filepath.Join(home, "logs", "l"), "log", 0o600)
+			write(t, filepath.Join(at.workspace, "w"), "old", 0o600)
+			for _, dir := range []string{home, at.workspace} {
+				write(t, filepath.Join(dir, stageName, "new"), "new", 0o600)
+				if err := at.swap(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.HasPrefix(stop, "while") {
+				old := filepath.Join(at.workspace, oldName)
+				for _, step := range []error{
+					os.Remove(filepath.Join(old, swappedName)),
+					os.Rename(filepath.Join(at.workspace, "new"), filepath.Join(at.workspace, stageName, "new")),
+					os.WriteFile(filepath.Join(at.workspace, "unmoved"), nil, 0o600),
+				} {
+					if step != nil {
+						t.Fatal(step)
+					}
+				}
+			}
+			if err := Recover(home); err != nil {
+				t.Fatal(err)
+			}
+			if read(t, filepath.Join(home, "config.yaml")) != "old" || read(t, filepath.Join(at.workspace, "w")) != "old" {
+				t.Error("old files are not back")
+			}
+			read(t, filepath.Join(home, "logs", "l"))
+			if strings.HasPrefix(stop, "while") {
+				read(t, filepath.Join(at.workspace, "unmoved"))
+			}
+			gone(t, filepath.Join(home, "new"), filepath.Join(at.workspace, "new"), filepath.Join(home, oldName), filepath.Join(at.workspace, oldName))
+		})
+	}
+}

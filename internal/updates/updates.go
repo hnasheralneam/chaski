@@ -4,6 +4,7 @@ package updates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -195,7 +196,9 @@ func (c *Checker) performCheck(ctx context.Context) (Status, bool) {
 	next, err := check(ctx, c.baseURL, s.Installed)
 	c.mu.Lock()
 	if err != nil {
-		c.status.Failed = true
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			c.status.Failed = true
+		}
 	} else {
 		c.status.Failed = false
 		c.status.State = next.State
@@ -283,17 +286,23 @@ func check(parent context.Context, url, installed string) (Status, error) {
 				} `json:"commit"`
 			} `json:"commits"`
 		}
-		// Compare from main so the response identifies the exact main revision checked.
-		_, err := get(ctx, url+"/compare/main..."+installed+"?per_page=20", &result)
+		// Compare installed...main so commits lists the new updates on main.
+		_, err := get(ctx, url+"/compare/"+installed+"...main?per_page=20", &result)
 		if err != nil {
 			return s, err
 		}
 		switch result.Status {
-		case "behind":
-			if !commit.MatchString(result.BaseCommit.SHA) {
+		case "ahead":
+			var tip struct {
+				SHA string `json:"sha"`
+			}
+			if _, err := get(ctx, url+"/commits/main", &tip); err != nil {
+				return s, err
+			}
+			if !commit.MatchString(tip.SHA) {
 				return s, fmt.Errorf("missing main revision")
 			}
-			s.Available = result.BaseCommit.SHA
+			s.Available = tip.SHA
 			var lines []string
 			for i, cm := range result.Commits {
 				if i >= maxGitCommits {

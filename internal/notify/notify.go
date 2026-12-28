@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ type Service struct {
 	store *store.Store
 	keys  keys
 	http  *http.Client
+	slots chan struct{}
 }
 
 // New loads the key pair that identifies this server to push services, creating it on first use.
@@ -34,7 +36,12 @@ func New(ctx context.Context, st *store.Store) (*Service, error) {
 		private, public, err := webpush.GenerateVAPIDKeys()
 		return keys{Private: private, Public: public}, err
 	})
-	return &Service{store: st, keys: k, http: &http.Client{Timeout: 15 * time.Second}}, err
+	return &Service{
+		store: st,
+		keys:  k,
+		http:  &http.Client{Timeout: 15 * time.Second},
+		slots: make(chan struct{}, 64),
+	}, err
 }
 
 func (s *Service) PublicKey() string { return s.keys.Public }
@@ -58,7 +65,14 @@ type payload struct {
 // Send saves a notice for the app and delivers it to every subscribed browser, in the background. One without a session
 // is a test, which is not saved. The payload is encrypted for the browser.
 func (s *Service) Send(n agent.Notice) {
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		log.Printf("notify: push queue full; dropping notice for %s", n.SessionID)
+		return
+	}
 	go func() {
+		defer func() { <-s.slots }()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if n.SessionID != uuid.Nil {
@@ -100,7 +114,10 @@ func (s *Service) push(ctx context.Context, sub store.PushSubscription, body []b
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
 	switch {
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		return s.store.DeletePushSubscription(ctx, sub.Endpoint)

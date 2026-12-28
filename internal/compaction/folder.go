@@ -158,6 +158,9 @@ func (s *Service) CompactManual(ctx context.Context, sess *store.Session, about 
 }
 
 func (c *conversation) readable() bool {
+	if c.sess.RequestHeader == nil {
+		return false
+	}
 	return slices.ContainsFunc(c.sess.RequestHeader.Tools, func(t config.ToolSpec) bool { return t.Name == "session_read" })
 }
 
@@ -288,11 +291,8 @@ func (s *Service) summarize(ctx context.Context, c *conversation, end int) (resp
 			}
 		}
 		shorter := balancedEnd(c.entries, n/2)
-		for shorter < least && shorter < n-1 { // the first step may be longer than half
-			shorter++
-			for shorter < n && balancedEnd(c.entries, shorter) != shorter {
-				shorter++
-			}
+		if shorter < least {
+			shorter = nextBalanced(c.entries, least, n)
 		}
 		switch {
 		case shorter >= least && shorter < n:
@@ -324,14 +324,19 @@ func replay(span []store.SurfaceEntry, cut int, all, readable bool) (msgs []stor
 }
 
 func (s *Service) ask(ctx context.Context, c *conversation, msgs []store.WireMessage) (*llm.ChatResponse, error) {
-	header := c.sess.RequestHeader
+	var systemPrompt string
+	var toolsJSON []byte
+	if c.sess.RequestHeader != nil {
+		systemPrompt = c.sess.RequestHeader.SystemPrompt
+		toolsJSON = c.sess.RequestHeader.ToolsJSON
+	}
 	resp, err := s.llm.StreamChat(ctx, llm.ChatRequest{
 		Endpoint:     c.model.Endpoint,
 		Model:        c.model.Model,
 		Effort:       c.sess.Effort,
 		TextOnly:     c.model.TextOnly,
-		SystemPrompt: header.SystemPrompt,
-		ToolsJSON:    header.ToolsJSON,
+		SystemPrompt: systemPrompt,
+		ToolsJSON:    toolsJSON,
 		Messages:     append(msgs, store.WireMessage{Role: "user", Content: summaryPrompt}),
 	}, nil)
 	switch {
@@ -360,6 +365,14 @@ func (s *Service) pause(id uuid.UUID, model string, tooLong bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.paused[id]
+	if len(s.paused) > 64 {
+		now := time.Now()
+		for k, v := range s.paused {
+			if now.Sub(v.until) > longestPause {
+				delete(s.paused, k)
+			}
+		}
+	}
 	if p.model != model {
 		p = pause{model: model}
 	}

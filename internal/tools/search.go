@@ -27,13 +27,23 @@ func runGlob(ctx context.Context, workspace, pattern, base string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	const (
+		maxGlobMatches = 2000
+		maxGlobVisited = 100_000
+	)
 	var matches []string
+	visited := 0
+	truncated := ""
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
 			return nil // an unreadable folder does not hide the rest
+		}
+		if visited++; visited > maxGlobVisited {
+			truncated = fmt.Sprintf("[search stopped after visiting %d entries; narrow the path or pattern]", maxGlobVisited)
+			return filepath.SkipAll
 		}
 		if d.IsDir() {
 			if name := d.Name(); p != root && (name == ".git" || name == "node_modules") {
@@ -42,6 +52,10 @@ func runGlob(ctx context.Context, workspace, pattern, base string) (string, erro
 			return nil
 		}
 		if rel, err := filepath.Rel(root, p); err == nil && match(filepath.ToSlash(rel)) {
+			if len(matches) >= maxGlobMatches {
+				truncated = fmt.Sprintf("[results truncated at %d matches; narrow the path or pattern]", maxGlobMatches)
+				return filepath.SkipAll
+			}
 			matches = append(matches, filepath.ToSlash(rel))
 		}
 		return nil
@@ -50,7 +64,13 @@ func runGlob(ctx context.Context, workspace, pattern, base string) (string, erro
 		return "", err
 	}
 	if len(matches) == 0 {
+		if truncated != "" {
+			return truncated, nil
+		}
 		return "(no matches)", nil
+	}
+	if truncated != "" {
+		return strings.Join(matches, "\n") + "\n" + truncated, nil
 	}
 	return strings.Join(matches, "\n"), nil
 }

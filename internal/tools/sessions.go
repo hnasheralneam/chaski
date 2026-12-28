@@ -67,13 +67,15 @@ type sessionReadArgs struct {
 	EndSeq    int64  `json:"end_seq"`
 }
 
+const maxSessionReadEvents = 500
+
 // runSessionRead renders events as a transcript; raw JSON would spend most of its tokens on bookkeeping.
 func (r *Registry) runSessionRead(ctx context.Context, ec ExecContext, a sessionReadArgs) (Output, error) {
 	id, err := sessionID(ec, a.SessionID)
 	if err != nil {
 		return Output{}, err
 	}
-	events, err := r.store.ReadEventsRange(ctx, id, a.StartSeq, a.EndSeq)
+	events, err := r.store.ReadEventsRange(ctx, id, a.StartSeq, a.EndSeq, maxSessionReadEvents)
 	if err != nil {
 		return Output{}, err
 	}

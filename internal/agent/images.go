@@ -61,6 +61,25 @@ func shownImages(answer string) []string {
 // brokenImages explains which images of an answer the user cannot see, one per line. It is empty when all are fine.
 func (a *SessionActor) brokenImages(workspace, answer string) string {
 	var lines []string
+	var edited map[string]bool
+	editedLoaded := false
+	isEdited := func(path string) bool {
+		if !editedLoaded {
+			editedLoaded = true
+			edited = make(map[string]bool)
+			if events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID); err == nil {
+				for _, ev := range store.ActiveEvents(events) {
+					var p struct {
+						Change *tools.FileChange `json:"change"`
+					}
+					if ev.Kind == store.KindToolResult && json.Unmarshal(ev.Payload, &p) == nil && p.Change != nil {
+						edited[p.Change.Path] = true
+					}
+				}
+			}
+		}
+		return edited[path]
+	}
 	for _, name := range shownImages(answer) {
 		path := name
 		if rest, ok := strings.CutPrefix(path, "~/"); ok {
@@ -75,7 +94,7 @@ func (a *SessionActor) brokenImages(workspace, answer string) string {
 		info, err := os.Stat(path)
 		switch {
 		case !tools.Within(workspace, path):
-			if err != nil || !a.edited(path) {
+			if err != nil || !isEdited(path) {
 				lines = append(lines, fmt.Sprintf("- %s: outside the session's folder. Copy it into %s first.", name, workspace))
 			}
 		case err == nil && info.Mode().IsRegular():
@@ -95,23 +114,6 @@ func (a *SessionActor) brokenImages(workspace, answer string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// edited reports whether the session wrote the file, which makes it visible wherever it is.
-func (a *SessionActor) edited(path string) bool {
-	events, err := a.mgr.store.ListEvents(context.Background(), a.sessionID)
-	if err != nil {
-		return false
-	}
-	for _, ev := range events {
-		var p struct {
-			Change *tools.FileChange `json:"change"`
-		}
-		if ev.Kind == store.KindToolResult && json.Unmarshal(ev.Payload, &p) == nil && p.Change != nil && p.Change.Path == path {
-			return true
-		}
-	}
-	return false
 }
 
 // askForImages tells the model which images of its finished answer do not show, so that it can correct them.

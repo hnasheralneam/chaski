@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"chaski/internal/config"
+	"chaski/internal/procs"
 	"chaski/internal/store"
 )
 
@@ -230,22 +231,37 @@ func startProcessGroup(ctx context.Context, dir string, env []string, stdin []by
 	// A process left behind with "&" keeps the output pipe open; do not wait for it once the command itself exits.
 	cmd.WaitDelay = time.Second
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	return cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer procs.Track(cmd)()
+	err := cmd.Wait()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.Process != nil {
+		// Kill orphaned children left holding stdout/stderr open.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	return err
 }
 
 // runProcessGroup returns standard output and errors as one text, with a failing exit status noted at its end.
 func runProcessGroup(ctx context.Context, dir string, env []string, stdin []byte, onOutput func(string), name string, args ...string) (string, error) {
+	text, _, err := runProcessGroupStatus(ctx, dir, env, stdin, onOutput, name, args...)
+	return text, err
+}
+
+// runProcessGroupStatus is like runProcessGroup and also returns the raw *exec.ExitError (if any).
+func runProcessGroupStatus(ctx context.Context, dir string, env []string, stdin []byte, onOutput func(string), name string, args ...string) (string, *exec.ExitError, error) {
 	out := &tailBuffer{limit: maxCommandOutput, onWrite: onOutput}
 	err := startProcessGroup(ctx, dir, env, stdin, out, out, name, args...)
 	text := out.String()
 	exit, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case ctx.Err() != nil:
-		return text, fmt.Errorf("command stopped: %w", context.Cause(ctx))
+		return text, nil, fmt.Errorf("command stopped: %w", context.Cause(ctx))
 	case errors.Is(err, exec.ErrWaitDelay):
-		return text + "\n[A background process is still attached; use run_in_background for long-running commands.]", nil
+		return text + "\n[A background process is still attached; use run_in_background for long-running commands.]", nil, nil
 	case exited:
-		return fmt.Sprintf("%s\n[exit error: %v]", text, exit), nil
+		return fmt.Sprintf("%s\n[exit error: %v]", text, exit), exit, nil
 	}
-	return text, err
+	return text, nil, err
 }

@@ -25,19 +25,25 @@ func Measure(events []store.Event, surface *store.Surface, header int) TokenStat
 	var anchorSeq int64
 	var anchorTokens int
 
-	saved := 0 // bytes pruned since the anchor
+	type pruneRec struct {
+		eventSeq  int64
+		targetSeq int64
+		saved     int
+	}
+	var prunes []pruneRec
 	for _, ev := range store.ActiveEvents(events) {
 		switch ev.Kind {
 		case store.KindCompactionPrune:
 			var p struct {
-				SavedBytes int `json:"saved_bytes"`
+				TargetSeq  int64 `json:"target_seq"`
+				SavedBytes int   `json:"saved_bytes"`
 			}
-			if json.Unmarshal(ev.Payload, &p) == nil {
-				saved += max(p.SavedBytes, 0)
+			if json.Unmarshal(ev.Payload, &p) == nil && p.SavedBytes > 0 {
+				prunes = append(prunes, pruneRec{eventSeq: ev.Seq, targetSeq: p.TargetSeq, saved: p.SavedBytes})
 			}
 		case store.KindCompactionSum:
 			// Earlier usage measured the history this one replaced, and so does its own.
-			anchorSeq, anchorTokens, saved = 0, 0, 0
+			anchorSeq, anchorTokens, prunes = 0, 0, nil
 		}
 		if len(ev.Telemetry) == 0 {
 			continue
@@ -51,7 +57,14 @@ func Measure(events []store.Event, surface *store.Surface, header int) TokenStat
 		stats.PromptTokens = tel.PromptTokens
 		stats.CachedTokens = tel.CachedTokens
 		if ev.Kind != store.KindCompactionSum {
-			anchorSeq, anchorTokens, saved = ev.Seq, tel.PromptTokens+tel.CompletionTokens, 0
+			anchorSeq, anchorTokens = ev.Seq, tel.PromptTokens+tel.CompletionTokens
+		}
+	}
+	saved := 0
+	for _, p := range prunes {
+		// Only prunes made after the anchor and targeting entries before/at the anchor reduce anchorTokens.
+		if p.eventSeq > anchorSeq && (p.targetSeq == 0 || p.targetSeq <= anchorSeq) {
+			saved += p.saved
 		}
 	}
 	if stats.CumulativePrompt > 0 {
@@ -68,7 +81,7 @@ func Measure(events []store.Event, surface *store.Surface, header int) TokenStat
 	}
 	stats.TotalTokens = stats.SurfaceTokens + header
 	if anchorTokens > 0 {
-		stats.TotalTokens = max(anchorTokens+added-saved/4, stats.SurfaceTokens)
+		stats.TotalTokens = max(anchorTokens+added-saved/4, stats.SurfaceTokens+header)
 	}
 	return stats
 }

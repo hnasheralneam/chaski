@@ -66,6 +66,7 @@ type Approval struct {
 	CreatedAt  time.Time          `json:"created_at"`
 
 	answer chan approvalAnswer
+	saving bool
 }
 
 type approvalAnswer struct {
@@ -133,7 +134,9 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	select {
 	case answer = <-req.answer:
 	case <-ctx.Done():
-		a.mgr.takeApproval(req.ID)
+		if a.mgr.takeApproval(req.ID) == nil {
+			answer = <-req.answer
+		}
 	}
 	a.record(store.EventInput{Kind: store.KindApprovalDecision, Source: answer.source, Payload: map[string]any{
 		"approval_id": req.ID, "tool_call_id": callID, "decision": answer.decision, "note": answer.note,

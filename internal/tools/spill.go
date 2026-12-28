@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"chaski/internal/store"
@@ -16,8 +18,11 @@ import (
 const (
 	MaxOutputBytes = 12 * 1024
 	MaxOutputLines = 300
-	HeadLines      = 120
-	TailLines      = 80
+	HeadLines          = 120
+	TailLines          = 80
+	maxSpillFiles      = 100
+	maxSpillTotalBytes = 100 << 20
+	maxSpillAge        = 7 * 24 * time.Hour
 )
 
 type SpillResult struct {
@@ -39,6 +44,7 @@ func NewSpillManager(workspace string, st *store.Store) *SpillManager {
 
 // Cap returns text verbatim if within limits, or spills full output to disk with head+tail preserved.
 func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
+	text = strings.ToValidUTF8(text, "\uFFFD")
 	lines := strings.Split(text, "\n")
 	if len(text) <= MaxOutputBytes && len(lines) <= MaxOutputLines {
 		return SpillResult{Text: text, OrigBytes: len(text)}
@@ -46,13 +52,14 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 
 	sum := sha256.Sum256([]byte(text))
 	hexSum := hex.EncodeToString(sum[:])
-	text = strings.ToValidUTF8(text, "\uFFFD")
 	spillDir := filepath.Join(m.workspace, ".chaski", "spills")
-	_ = os.MkdirAll(spillDir, 0o755)
 	diskPath := filepath.Join(spillDir, hexSum+".txt")
-	_ = os.WriteFile(diskPath, []byte(text), 0o644)
-	if m.store != nil {
-		_ = m.store.PutBlob(ctx, hexSum, "text/plain", int64(len(text)), diskPath)
+	spilledToDisk := os.MkdirAll(spillDir, 0o755) == nil && os.WriteFile(diskPath, []byte(text), 0o644) == nil
+	if spilledToDisk {
+		pruneSpills(spillDir, diskPath)
+		if m.store != nil {
+			_ = m.store.PutBlob(ctx, hexSum, "text/plain", int64(len(text)), diskPath)
+		}
 	}
 
 	head, tail := text, text
@@ -69,6 +76,15 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 		tail = tail[cut:]
 	}
 
+	if !spilledToDisk {
+		capped := fmt.Sprintf("%s\n\n... [shortened from %d bytes / %d lines; spill file could not be written] ...\n\n%s",
+			head, len(text), len(lines), tail)
+		return SpillResult{
+			Text:      capped,
+			OrigBytes: len(text),
+		}
+	}
+
 	relPath := filepath.Join(".chaski", "spills", hexSum+".txt")
 	capped := fmt.Sprintf("%s\n\n... [shortened from %d bytes / %d lines; full output spilled to %s (sha256: %s) — paginate with read] ...\n\n%s",
 		head, len(text), len(lines), relPath, hexSum[:12], tail)
@@ -78,5 +94,52 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 		SpillPath: relPath,
 		SHA256:    hexSum,
 		OrigBytes: len(text),
+	}
+}
+
+func pruneSpills(dir, keepPath string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type spillFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	keepBase := filepath.Base(keepPath)
+	cutoff := time.Now().Add(-maxSpillAge)
+	var files []spillFile
+	var totalBytes int64
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() == keepBase || !strings.HasSuffix(entry.Name(), ".txt") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(fullPath)
+			continue
+		}
+		files = append(files, spillFile{path: fullPath, size: info.Size(), modTime: info.ModTime()})
+		totalBytes += info.Size()
+	}
+	if len(files) < maxSpillFiles && totalBytes <= maxSpillTotalBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for len(files) >= maxSpillFiles || totalBytes > maxSpillTotalBytes {
+		if len(files) == 0 {
+			break
+		}
+		victim := files[0]
+		files = files[1:]
+		totalBytes -= victim.size
+		_ = os.Remove(victim.path)
 	}
 }

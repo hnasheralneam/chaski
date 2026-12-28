@@ -83,7 +83,7 @@ echo '{"type":"agent_settled"}'
 				"code": {Model: "mock-code", ContextWindow: 32000},
 			},
 		},
-		Pi: config.PiConfig{Binary: mockPi, Provider: "litellm", ModelAlias: "code"},
+		Pi: config.PiConfig{Binary: mockPi, Provider: "litellm"},
 	}
 	header, err := config.LoadSnapshot("../defaults/files")
 	if err != nil {

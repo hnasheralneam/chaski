@@ -75,6 +75,8 @@ type Registry struct {
 	MCP func(ctx context.Context, name string, args json.RawMessage) (Output, error)
 	// ResolveMCP turns a call to an MCP server's gateway into the call it stands for.
 	ResolveMCP func(spec config.ToolSpec, args json.RawMessage) (config.ToolSpec, json.RawMessage, error)
+	// CloseMCP ends the MCP servers. Close calls it.
+	CloseMCP func()
 	// PluginEnv returns the KEY=VALUE entries for a plugin's tool calls, or an error when the plugin is off.
 	PluginEnv func(pluginID string) ([]string, error)
 }
@@ -116,10 +118,15 @@ func (r *Registry) Register(name string, h Handler) {
 	r.builtins[name] = h
 }
 
-// Close stops background jobs and browsers started by tools.
+// Close stops background jobs, browsers and MCP servers, all at once because a shutdown has little time.
 func (r *Registry) Close() {
-	r.Jobs.KillAll()
-	r.closeBrowsers()
+	var wg sync.WaitGroup
+	wg.Go(r.Jobs.KillAll)
+	wg.Go(r.closeBrowsers)
+	if r.CloseMCP != nil {
+		wg.Go(r.CloseMCP)
+	}
+	wg.Wait()
 }
 
 // Resolve returns the tool a call really runs and its arguments. Approve and execute that, not what the model named.

@@ -192,7 +192,7 @@ func (m *Manager) diskStamp() (string, []os.DirEntry, error) {
 			b.WriteByte('$')
 			b.WriteString(k)
 			b.WriteByte('=')
-			b.WriteString(os.Getenv(k))
+			b.WriteString(config.Getenv(k))
 		}
 		if p.uiPath != "" {
 			appendFileStamp(&b, p.uiPath)

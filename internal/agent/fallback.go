@@ -40,7 +40,11 @@ func (a *SessionActor) fallBack(failed config.ModelConfig, remaining []config.Mo
 	if err != nil {
 		return next, nil, false
 	}
-	tokens := compaction.Measure(events, store.BuildSurface(events), 0).TotalTokens
+	header := 0
+	if sess, err := a.mgr.store.GetSession(context.Background(), a.sessionID); err == nil {
+		header = compaction.HeaderTokens(sess.RequestHeader)
+	}
+	tokens := compaction.Measure(events, store.BuildSurface(events), header).TotalTokens
 	for i, m := range remaining {
 		if sharedByEndpoint && m.Endpoint == failed.Endpoint {
 			continue

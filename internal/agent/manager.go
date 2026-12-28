@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -61,9 +62,10 @@ type Manager struct {
 
 	mu        sync.Mutex
 	actors    map[uuid.UUID]*SessionActor
-	closed    bool          // set by Shutdown: new actors accept no work
-	done      chan struct{} // closed by Shutdown: the reaper loop ends
-	idleFor   time.Duration // how long an actor may stay without work before it ends
+	deleting  map[uuid.UUID]struct{} // tombstones so late wakes cannot resurrect deleted sessions
+	closed    bool                   // set by Shutdown: new actors accept no work
+	done      chan struct{}          // closed by Shutdown: the reaper loop ends
+	idleFor   time.Duration          // how long an actor may stay without work before it ends
 	reapEvery time.Duration
 
 	subMu sync.RWMutex
@@ -72,15 +74,16 @@ type Manager struct {
 
 func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *tools.Registry, w *wiki.Manager) *Manager {
 	m := &Manager{
-		cfg:     cfg,
-		store:   st,
-		llm:     client,
-		tools:   reg,
-		wiki:    w,
-		actors:  make(map[uuid.UUID]*SessionActor),
-		subs:    make(map[chan StreamEvent]struct{}),
-		done:    make(chan struct{}),
-		idleFor: defaultActorIdle, reapEvery: defaultReapEvery,
+		cfg:      cfg,
+		store:    st,
+		llm:      client,
+		tools:    reg,
+		wiki:     w,
+		actors:   make(map[uuid.UUID]*SessionActor),
+		deleting: make(map[uuid.UUID]struct{}),
+		subs:     make(map[chan StreamEvent]struct{}),
+		done:     make(chan struct{}),
+		idleFor:  defaultActorIdle, reapEvery: defaultReapEvery,
 
 		approvals: make(map[uuid.UUID]*Approval),
 		grants:    make(map[string]bool),
@@ -114,9 +117,20 @@ func (m *Manager) jobChanged(sessionID uuid.UUID, ended *tools.Job) {
 	m.wake(sessionID, msg)
 }
 
+func (m *Manager) isDeleting(id uuid.UUID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.deleting[id]
+	return ok
+}
+
 // wake continues a session with a message no person sent. A session whose actor was ended gets a new one; one that is
 // gone is left alone, so a report that arrives late does not bring it back.
 func (m *Manager) wake(sessionID uuid.UUID, msg QueuedMessage) {
+	if m.isDeleting(sessionID) {
+		msg.finish(TurnResult{Status: TurnStopped})
+		return
+	}
 	if _, err := m.store.GetSessionMeta(context.Background(), sessionID); err != nil {
 		msg.finish(TurnResult{Status: TurnStopped})
 		return
@@ -164,6 +178,10 @@ func (m *Manager) Actor(sessionID uuid.UUID) *SessionActor {
 		a.closed = true
 		return a
 	}
+	if _, gone := m.deleting[sessionID]; gone {
+		a.closed = true
+		return a
+	}
 	m.actors[sessionID] = a
 	go a.run()
 	return a
@@ -186,10 +204,15 @@ func (m *Manager) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var firstErr error
 	for _, id := range ids {
 		sess, err := m.store.GetSession(ctx, id)
 		if err != nil {
-			return err
+			log.Printf("recover session %s: %v", id, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		// Compacting is not a turn, so there is nothing to continue.
 		if sess.Status != "compacting" {
@@ -198,14 +221,24 @@ func (m *Manager) Recover(ctx context.Context) error {
 				Source:  "system",
 				Payload: map[string]any{"partial_content": "", "reason": "restart"},
 			}); err != nil {
-				return err
+				log.Printf("recover session %s: append interrupted: %v", id, err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
 			}
 		}
 		if err := m.store.UpdateSessionStatus(ctx, id, "idle"); err != nil {
-			return err
+			log.Printf("recover session %s: reset status: %v", id, err)
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
-	return m.store.PauseActiveGoals(ctx, "The server restarted.")
+	if err := m.store.PauseActiveGoals(ctx, "The server restarted."); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // Shutdown interrupts every active turn and waits for each to record where it stopped.
@@ -221,10 +254,11 @@ func (m *Manager) Shutdown() {
 	m.helpers.close()
 	var wg sync.WaitGroup
 	for _, a := range actors {
-		for _, q := range a.ListQueue() {
-			a.appendUnsent(q)
-		}
-		wg.Go(a.Shutdown)
+		wg.Go(func() {
+			for _, q := range a.Shutdown() {
+				a.appendUnsent(q)
+			}
+		})
 	}
 	wg.Wait()
 	m.tools.Close()
@@ -234,6 +268,7 @@ func (m *Manager) Queue(sessionID uuid.UUID, text, source string, attachments ..
 	msg := newMessage(text, source, attachments)
 	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.enqueue(msg) }); !ok {
 		msg.finish(TurnResult{Status: TurnStopped})
+		m.keepUnsent(sessionID, msg)
 	}
 	return msg
 }
@@ -242,6 +277,14 @@ func (m *Manager) Interrupt(sessionID uuid.UUID, text, source string, attachment
 	msg := newMessage(text, source, attachments)
 	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.Interrupt(msg) }); !ok {
 		msg.finish(TurnResult{Status: TurnStopped})
+		m.keepUnsent(sessionID, msg)
+	}
+}
+
+// keepUnsent records a message that someone sent while the server was already stopping.
+func (m *Manager) keepUnsent(sessionID uuid.UUID, msg QueuedMessage) {
+	if m.isClosed() && msg.fromPerson() {
+		newSessionActor(m, sessionID).appendUnsent(msg)
 	}
 }
 
@@ -254,11 +297,18 @@ func (m *Manager) Release(sessionID uuid.UUID) {
 
 // Rewind stops the session and takes back a user message with everything after it.
 func (m *Manager) Rewind(ctx context.Context, sessionID uuid.UUID, seq int64) error {
-	a := m.Actor(sessionID)
-	a.Stop()
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
-	return m.store.Rewind(ctx, sessionID, seq)
+	var err error
+	m.dispatch(sessionID, func(a *SessionActor) bool {
+		a.Stop()
+		a.turnMu.Lock()
+		defer a.turnMu.Unlock()
+		if a.isClosed() {
+			return false
+		}
+		err = m.store.Rewind(ctx, sessionID, seq)
+		return true
+	})
+	return err
 }
 
 // UndoChange takes back one file edit and remembers it, so the agent is told with the next message.
@@ -289,13 +339,14 @@ func (m *Manager) Stop(sessionID uuid.UUID) {
 
 // Delete ends everything a session has running: its turn, subagents, jobs, and browser.
 func (m *Manager) Delete(sessionID uuid.UUID) {
-	m.helpers.stop(sessionID)
 	m.mu.Lock()
+	m.deleting[sessionID] = struct{}{}
 	a, ok := m.actors[sessionID]
 	if ok {
 		delete(m.actors, sessionID)
 	}
 	m.mu.Unlock()
+	m.helpers.stop(sessionID)
 	if ok {
 		a.Shutdown()
 	}
@@ -311,7 +362,13 @@ func (m *Manager) Delete(sessionID uuid.UUID) {
 }
 
 func (m *Manager) Compact(ctx context.Context, sessionID uuid.UUID) error {
-	return m.Actor(sessionID).Compact(ctx)
+	var err error
+	m.dispatch(sessionID, func(a *SessionActor) bool {
+		var ok bool
+		ok, err = a.compact(ctx)
+		return ok
+	})
+	return err
 }
 
 // WarmSession asynchronously primes the session's model endpoint KV cache with its frozen request header

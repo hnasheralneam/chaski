@@ -98,26 +98,43 @@ func prefixed(prefix, text string) string {
 
 // SaveCredential stores what the user entered for a waiting request and lets the agent go on, without the values.
 func (m *Manager) SaveCredential(id uuid.UUID, values map[string]string, source string) error {
-	// Held while saving, so that a request that was canceled or answered elsewhere stores nothing.
 	m.approvalMu.Lock()
-	defer m.approvalMu.Unlock()
 	req := m.approvals[id]
-	if req == nil {
+	if req == nil || req.saving {
+		m.approvalMu.Unlock()
 		return ErrApprovalGone
 	}
 	if req.Credential == nil {
+		m.approvalMu.Unlock()
 		return errors.New("this request does not ask for a credential")
 	}
-	var fields []config.CredentialField
+	req.saving = true
+	fields := make([]config.CredentialField, 0, len(req.Credential.Fields))
 	for _, f := range req.Credential.Fields {
 		fields = append(fields, config.CredentialField{Name: f.Name, Value: values[f.Name], Secret: f.Secret})
 	}
-	if err := m.cfg.SaveCredential(req.Credential.Name, fields); err != nil {
+	credName := req.Credential.Name
+	m.approvalMu.Unlock()
+
+	err := m.cfg.SaveCredential(credName, fields)
+
+	m.approvalMu.Lock()
+	if err != nil {
+		if m.approvals[id] == req {
+			req.saving = false
+		}
+		m.approvalMu.Unlock()
 		return err
 	}
-	delete(m.approvals, id)
-	req.answer <- approvalAnswer{decision: DecisionAnswer, source: source}
-	return nil
+	if m.approvals[id] == req {
+		delete(m.approvals, id)
+		m.approvalMu.Unlock()
+		req.answer <- approvalAnswer{decision: DecisionAnswer, source: source}
+		return nil
+	}
+	m.approvalMu.Unlock()
+	// Already canceled/taken while saving; askUser did not wait on req.answer.
+	return ErrApprovalGone
 }
 
 // askUser shows a tool's own request to the user and waits for the answer. The caller sets what is asked.
@@ -146,7 +163,9 @@ func (m *Manager) askUser(ctx context.Context, ec tools.ExecContext, req *Approv
 	select {
 	case answer = <-req.answer:
 	case <-ctx.Done():
-		m.takeApproval(req.ID)
+		if m.takeApproval(req.ID) == nil {
+			answer = <-req.answer
+		}
 	}
 	payload := map[string]any{
 		"approval_id": req.ID, "tool_call_id": ec.CallID, "decision": answer.decision, "note": answer.note,

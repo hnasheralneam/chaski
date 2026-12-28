@@ -41,6 +41,7 @@ type Bridge struct {
 
 	// asideSlots holds one token per side question being answered, so they cannot pile up without end.
 	asideSlots chan struct{}
+	regOnce    sync.Once
 }
 
 // maxAside limits how many side questions Chaski answers at once.
@@ -73,9 +74,16 @@ func NewWithCredentials(cfg *config.Config, st *store.Store, mgr *agent.Manager,
 		lookup:     st.GetSessionMeta,
 		asideSlots: make(chan struct{}, maxAside),
 	}
+	dg.AddHandler(b.onReady)
 	dg.AddHandler(b.onMessageCreate)
 	dg.AddHandler(b.onInteractionCreate)
 	return b, nil
+}
+
+func (b *Bridge) onReady(_ *discordgo.Session, _ *discordgo.Ready) {
+	b.regOnce.Do(func() {
+		go b.registerCommands()
+	})
 }
 
 // BotUsername returns the connected bot's username if available.
@@ -90,7 +98,11 @@ func (b *Bridge) Start(ctx context.Context) error {
 	if err := b.dg.Open(); err != nil {
 		return err
 	}
-	go b.registerCommands()
+	if b.dg.State != nil && b.dg.State.User != nil {
+		b.regOnce.Do(func() {
+			go b.registerCommands()
+		})
+	}
 	go b.watchEvents(ctx)
 	go b.watchStreams(ctx)
 	go func() {
@@ -257,6 +269,16 @@ func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.Interact
 		return
 	}
 	if i.GuildID == "" || i.Type != discordgo.InteractionApplicationCommand {
+		return
+	}
+	ch, err := s.State.Channel(i.ChannelID)
+	if err != nil {
+		ch, err = s.Channel(i.ChannelID)
+		if err != nil {
+			return
+		}
+	}
+	if !isAllowedScope(i.GuildID, i.ChannelID, ch.ParentID, b.channelID) {
 		return
 	}
 	sess, err := b.store.GetSessionByDiscordThread(context.Background(), i.ChannelID)
@@ -452,6 +474,9 @@ func (b *Bridge) rename(threadID, name string) {
 	if ch, err := b.dg.State.Channel(threadID); err == nil && b.names[threadID] == "" && ch.Name == name {
 		return
 	}
+	if len(b.names) > 1000 {
+		clear(b.names)
+	}
 	b.names[threadID] = name
 	go func() { _, _ = b.dg.ChannelEditComplex(threadID, &discordgo.ChannelEdit{Name: name}) }()
 }
@@ -459,6 +484,28 @@ func (b *Bridge) rename(threadID, name string) {
 func (b *Bridge) watchStreams(ctx context.Context) {
 	ch, unsub := b.agent.Subscribe()
 	defer unsub()
+
+	type streamJob func()
+	jobs := make(chan streamJob, 1024)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		for job := range jobs {
+			job()
+		}
+	}()
+	defer func() {
+		close(jobs)
+		<-workerDone
+	}()
+	enqueue := func(fn streamJob) {
+		select {
+		case jobs <- fn:
+		default:
+			log.Printf("discord: stream queue full; dropping event")
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -471,38 +518,43 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 			switch ev.Type {
 			case "approval":
 				if req, ok := ev.Data.(*agent.Approval); ok {
-					b.showApproval(ctx, req, ev.Status)
+					status := ev.Status
+					go b.showApproval(ctx, req, status)
 				}
 			case "assistant_delta":
-				// A session without a thread is left alone for the rest of the step, and the database is not asked
-				// under the lock.
-				b.mu.Lock()
-				ed, alone := b.editors[id], b.noThread[id]
-				b.mu.Unlock()
-				if ed == nil && !alone {
-					thread, err := b.threadOf(ctx, id)
+				delta := ev.Delta
+				enqueue(func() {
+					// A session without a thread is left alone for the rest of the step, and the database is not asked
+					// under the lock.
 					b.mu.Lock()
-					if err == nil {
-						if thread == nil {
-							b.noThread[id] = true
-						} else {
-							ed = NewStreamEditor(b.msg, *thread)
-							b.editors[id] = ed
-						}
-					}
+					ed, alone := b.editors[id], b.noThread[id]
 					b.mu.Unlock()
-				}
-				if ed != nil {
-					ed.Append(ev.Delta)
-				}
+					if ed == nil && !alone {
+						thread, err := b.threadOf(ctx, id)
+						b.mu.Lock()
+						if err == nil {
+							if thread == nil {
+								b.noThread[id] = true
+							} else {
+								ed = NewStreamEditor(b.msg, *thread)
+								b.editors[id] = ed
+							}
+						}
+						b.mu.Unlock()
+					}
+					if ed != nil {
+						ed.Append(delta)
+					}
+				})
 			case "assistant_end":
-				b.finish(id) // each step's text is a message of its own
+				enqueue(func() { b.finish(id) }) // each step's text is a message of its own
 			case "session_status":
 				if ev.Status == "running" {
-					b.clearPendingReaction(ev.SessionID)
+					sid := ev.SessionID
+					go b.clearPendingReaction(sid)
 				}
 				if ev.Status == "idle" {
-					b.finish(id)
+					enqueue(func() { b.finish(id) })
 				}
 			}
 		}
