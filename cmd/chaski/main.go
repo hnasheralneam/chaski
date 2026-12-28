@@ -184,6 +184,7 @@ func main() {
 		}
 	}
 	bl := blobs.New(filepath.Join(cfg.Workspace.Path, ".chaski", "blobs"), st)
+	bl.DeleteUnused(w)
 	llmClient.Images, llmClient.Endpoints = bl.DataURL, cfg.Endpoint
 	watchContextLimits(ctx, cfg, st)
 	reg := tools.NewRegistry(cfg, st, w, bl)
@@ -277,10 +278,12 @@ func main() {
 		log.Fatalf("embed web/dist: %v", err)
 	}
 	upd := updates.New(ctx, homeDir, version)
+	var restarting atomic.Bool
 	upd.SetRuntime(mgr.ActiveCount, func(_ bool) {
+		// A clean exit does not make a service manager start the new binary, so this process starts it.
+		restarting.Store(true)
 		shutdown()
 	})
-	var restarting atomic.Bool
 	srv := api.NewServer(ctx, api.Deps{
 		Home: homeDir, Version: version, Restart: func() {
 			restarting.Store(true)

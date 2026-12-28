@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"chaski/internal/store"
 
@@ -39,6 +40,8 @@ type Store struct {
 	dir  string
 	db   *store.Store
 	urls dataURLs
+	// files is shared by those who store files, and held alone while unused ones are deleted.
+	files sync.RWMutex
 }
 
 func New(dir string, db *store.Store) *Store {
@@ -51,6 +54,8 @@ func Hash(data []byte) string {
 }
 
 func (s *Store) Put(ctx context.Context, data []byte, mime string) (string, error) {
+	s.files.RLock()
+	defer s.files.RUnlock()
 	sha := Hash(data)
 	path := filepath.Join(s.dir, sha)
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
@@ -173,13 +178,18 @@ func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.At
 	if !errors.Is(err, ErrNotImage) {
 		return img, err
 	}
-	sha := Hash(data)
-	path := filepath.Join(filepath.Dir(s.dir), "uploads", sha[:12], name)
+	s.files.RLock()
+	defer s.files.RUnlock()
+	sha, kind := Hash(data), http.DetectContentType(data)
+	path := filepath.Join(s.uploadDir(sha), name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return store.Attachment{}, err
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return store.Attachment{}, err
 	}
-	return store.Attachment{SHA256: sha, Mime: http.DetectContentType(data), Name: name, Path: path}, nil
+	if err := s.db.PutBlob(ctx, sha, kind, int64(len(data)), path); err != nil {
+		return store.Attachment{}, err
+	}
+	return store.Attachment{SHA256: sha, Mime: kind, Name: name, Path: path}, nil
 }

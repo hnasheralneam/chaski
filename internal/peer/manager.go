@@ -131,7 +131,15 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 	if displayName == "" {
 		displayName = "Chaski"
 	}
-	conn, ready, err := m.handshake(ctx, baseURL, displayName, inviteCode, "")
+	identity := m.identity.at(baseURL)
+	servers, err := m.store.ListPeerServers(ctx)
+	if err != nil {
+		return store.PeerServer{}, err
+	}
+	if i := slices.IndexFunc(servers, func(s store.PeerServer) bool { return s.URL == baseURL }); i >= 0 {
+		identity = m.identity.of(servers[i])
+	}
+	conn, ready, err := m.handshake(ctx, identity, baseURL, displayName, inviteCode, "")
 	if err != nil {
 		return store.PeerServer{}, err
 	}
@@ -161,8 +169,12 @@ func (m *Manager) JoinServer(ctx context.Context, inviteURI, displayName string)
 		if err != nil {
 			return store.PeerServer{}, err
 		}
-		_ = m.store.UpdatePeerServerIdentity(ctx, srv.ID, ready.ServerName, ready.MemberID, effectiveDisplay)
-		srv.MemberID = ready.MemberID
+		memberID := ready.MemberID
+		if existing.URL != baseURL {
+			memberID = existing.MemberID // it is still reached at the address it was joined at, with that identity
+		}
+		_ = m.store.UpdatePeerServerIdentity(ctx, srv.ID, ready.ServerName, memberID, effectiveDisplay)
+		srv.MemberID = memberID
 		srv.DisplayName = effectiveDisplay
 	} else {
 		srv, err = m.store.CreatePeerServer(ctx, store.PeerServer{

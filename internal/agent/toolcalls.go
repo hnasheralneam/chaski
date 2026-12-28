@@ -114,20 +114,25 @@ func (a *SessionActor) recordCall(tc store.WireToolCall) {
 
 // runToolCall executes one call and returns its result for the log.
 func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc store.WireToolCall) store.EventInput {
+	shown := a.mgr.cfg.StreamRedactor()
+	show := func(text string) {
+		if text == "" {
+			return
+		}
+		a.mgr.Broadcast(StreamEvent{
+			Type:       "tool_output",
+			SessionID:  a.sessionID.String(),
+			ToolCallID: tc.ID,
+			ToolName:   tc.Function.Name,
+			Delta:      text,
+		})
+	}
 	ec := tools.ExecContext{
 		SessionID: a.sessionID,
 		CallID:    tc.ID,
 		Workspace: sess.WorkspacePath,
 		Observer:  a.observer,
-		OnOutput: func(chunk string) {
-			a.mgr.Broadcast(StreamEvent{
-				Type:       "tool_output",
-				SessionID:  a.sessionID.String(),
-				ToolCallID: tc.ID,
-				ToolName:   tc.Function.Name,
-				Delta:      a.mgr.cfg.Redact(chunk),
-			})
-		},
+		OnOutput:  func(chunk string) { show(shown.Next(chunk)) },
 	}
 	var res tools.Result
 	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
@@ -136,6 +141,7 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	}
 	if err == nil {
 		res, err = a.mgr.tools.Execute(ctx, ec, spec, args)
+		show(shown.Rest())
 	}
 	text := res.Text
 	interrupted := err != nil && ctx.Err() != nil

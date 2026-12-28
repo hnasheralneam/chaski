@@ -444,6 +444,7 @@ export function App() {
   const list = (
     <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
   );
+  const shownEvents = useMemo(() => activeEvents(detail?.events ?? []), [detail?.events]);
   const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);
   const modelNames = useMemo(() => Object.values(config?.settings.models ?? {}).map((m) => m.model), [config]);
   const settingUp = view === 'chat' && !sessionId && auth === 'ready' && Boolean(config?.system.model_problem);
@@ -488,7 +489,7 @@ export function App() {
           )}
           {view === 'chat' && !sessionId && config?.system.managed && <TeamWelcome key={team?.username} team={team} model={settingUp ? undefined : modelLabels[config.settings.default_alias] || modelLabels[models[0]]} />}
           {view === 'chat' && detail && detail.session.id === sessionId &&
-            <GroupDraft key={sessionId} events={activeEvents(detail.events)} managed={!!config?.system.managed}
+            <GroupDraft key={sessionId} events={shownEvents} managed={!!config?.system.managed}
               ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
           {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
           {!settingUp && (

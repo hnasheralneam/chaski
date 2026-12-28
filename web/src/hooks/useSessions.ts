@@ -63,6 +63,9 @@ const RETRY_MS = 3000;
 /** Streamed output is drawn at this pace, which looks fluent and leaves the page free. */
 const DRAW_MS = 80;
 
+/** Compares lists by content: a job that ended or a child that changed leaves the length as it was. */
+const sameList = (a: unknown[] | null | undefined, b: unknown[] | null | undefined) =>
+  a === b || ((a?.length ?? 0) === (b?.length ?? 0) && JSON.stringify(a ?? []) === JSON.stringify(b ?? []));
 const byRecent = (a: Session, b: Session) => instant(b.updated_at) - instant(a.updated_at);
 
 export function useSessions(
@@ -193,15 +196,16 @@ export function useSessions(
                 prev.session.last_seq === next.session.last_seq &&
                 prev.session.model_alias === next.session.model_alias &&
                 prev.session.effort === next.session.effort &&
-                prev.session.approval === next.session.approval;
+                prev.session.approval === next.session.approval &&
+                JSON.stringify(prev.session.goal ?? null) === JSON.stringify(next.session.goal ?? null);
               if (
                 newEvents.length === 0 &&
                 sameSession &&
                 nextHeaderOutdated === prev.header_outdated &&
-                (prev.approvals?.length ?? 0) === (next.approvals?.length ?? 0) &&
-                (prev.queue?.length ?? 0) === (next.queue?.length ?? 0) &&
-                (prev.children?.length ?? 0) === (next.children?.length ?? 0) &&
-                (prev.jobs?.length ?? 0) === (next.jobs?.length ?? 0)
+                sameList(prev.approvals, next.approvals) &&
+                sameList(prev.queue, next.queue) &&
+                (!next.children || sameList(prev.children, next.children)) &&
+                sameList(prev.jobs, next.jobs)
               ) {
                 return prev;
               }
@@ -470,11 +474,14 @@ export function useSessions(
         case 'pg_event': {
           // A persisted event makes the session unread again unless it is the one open.
           if (!active) {
-            const now = new Date().toISOString();
-            setSessions((list) =>
-              list.map((s) => (s.id === ev.session_id
-                ? { ...s, updated_at: now, seen_at: undefined }
-                : s)).sort(byRecent));
+            setSessions((list) => {
+              const s = list.find((s) => s.id === ev.session_id);
+              // Subagents and scheduled runs are not listed. A session that is already first and unread only needs a
+              // new time now and then. Neither is worth rendering the app for.
+              if (!s || (s === list[0] && !s.seen_at && Date.now() - Date.parse(s.updated_at) < 10_000)) return list;
+              const now = new Date().toISOString();
+              return list.map((x) => (x === s ? { ...s, updated_at: now, seen_at: undefined } : x)).sort(byRecent);
+            });
           } else {
             if (ev.data?.kind === 'assistant/message' || ev.data?.kind === 'run/interrupted') {
               commitRef.current = streamRef.current;

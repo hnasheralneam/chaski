@@ -44,6 +44,11 @@ func NewSpillManager(workspace string, st *store.Store) *SpillManager {
 
 // Cap returns text verbatim if within limits, or spills full output to disk with head+tail preserved.
 func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
+	return m.CapFor(ctx, m.workspace, text)
+}
+
+// CapFor is Cap for a session that works in dir, which its tools resolve relative paths against.
+func (m *SpillManager) CapFor(ctx context.Context, dir, text string) SpillResult {
 	text = strings.ToValidUTF8(text, "\uFFFD")
 	lines := strings.Split(text, "\n")
 	if len(text) <= MaxOutputBytes && len(lines) <= MaxOutputLines {
@@ -86,6 +91,11 @@ func (m *SpillManager) Cap(ctx context.Context, text string) SpillResult {
 	}
 
 	relPath := filepath.Join(".chaski", "spills", hexSum+".txt")
+	if dir != "" && filepath.Clean(dir) != filepath.Clean(m.workspace) {
+		if abs, err := filepath.Abs(diskPath); err == nil {
+			relPath = abs
+		}
+	}
 	capped := fmt.Sprintf("%s\n\n... [shortened from %d bytes / %d lines; full output spilled to %s (sha256: %s) — paginate with read] ...\n\n%s",
 		head, len(text), len(lines), relPath, hexSum[:12], tail)
 	return SpillResult{

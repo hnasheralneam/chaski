@@ -74,6 +74,10 @@ func (s *Store) Branch(ctx context.Context, id uuid.UUID, seq int64) (*Session, 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// The original cannot be deleted before the copy is there, so the files both mention stay.
+	if err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE id = $1 FOR KEY SHARE`, id).Scan(&id); err != nil {
+		return nil, err
+	}
 	sess, err := s.scanSession(tx.QueryRow(ctx, `
 		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, last_seq, branch_seq, memory_seq)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7)

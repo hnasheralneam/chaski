@@ -169,8 +169,11 @@ func (m *Manager) connect(name string, s Server) <-chan struct{} {
 			if !known {
 				problem = err
 			}
-			if s.plugin {
-				m.retry(name, c)
+			switch {
+			case s.plugin:
+				m.retry(name, c, retryPlugins)
+			case !s.managed: // SyncManaged retries those
+				m.retry(name, c, retryServers)
 			}
 			return
 		}

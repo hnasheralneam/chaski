@@ -481,36 +481,97 @@ func (b *Bridge) rename(threadID, name string) {
 	go func() { _, _ = b.dg.ChannelEditComplex(threadID, &discordgo.ChannelEdit{Name: name}) }()
 }
 
-func (b *Bridge) watchStreams(ctx context.Context) {
-	ch, unsub := b.agent.Subscribe()
-	defer unsub()
+// streamStep is text to add to a session's message, or the end of that message.
+type streamStep struct {
+	session uuid.UUID
+	delta   strings.Builder
+	end     bool
+}
 
-	type streamJob func()
-	jobs := make(chan streamJob, 1024)
+// streamQueue holds what is still to be shown while Discord limits how fast messages may change. Text that waits is
+// joined, so the queue drops nothing and stays short.
+type streamQueue struct {
+	mu    sync.Mutex
+	steps []*streamStep
+	ready chan struct{} // holds a value while there may be steps to take
+}
+
+func newStreamQueue() *streamQueue { return &streamQueue{ready: make(chan struct{}, 1)} }
+
+func (q *streamQueue) add(session uuid.UUID, delta string, end bool) {
+	q.mu.Lock()
+	var step *streamStep
+	// Steps of other sessions may lie in between: each session has a message of its own.
+	for i := len(q.steps) - 1; i >= 0 && step == nil; i-- {
+		if q.steps[i].session == session {
+			step = q.steps[i]
+		}
+	}
+	if step == nil || step.end && !end {
+		step = &streamStep{session: session}
+		q.steps = append(q.steps, step)
+	}
+	step.delta.WriteString(delta)
+	step.end = step.end || end
+	q.mu.Unlock()
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (q *streamQueue) take() []*streamStep {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	steps := q.steps
+	q.steps = nil
+	return steps
+}
+
+func (b *Bridge) watchStreams(ctx context.Context) {
+	queue := newStreamQueue()
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
-		for job := range jobs {
-			job()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-queue.ready:
+			}
+			for _, step := range queue.take() {
+				if ctx.Err() != nil {
+					return
+				}
+				if step.delta.Len() > 0 {
+					b.stream(ctx, step.session, step.delta.String())
+				}
+				if step.end {
+					b.finish(step.session)
+				}
+			}
 		}
 	}()
-	defer func() {
-		close(jobs)
-		<-workerDone
-	}()
-	enqueue := func(fn streamJob) {
-		select {
-		case jobs <- fn:
-		default:
-			log.Printf("discord: stream queue full; dropping event")
-		}
-	}
+	defer func() { <-workerDone }()
 
+	for ctx.Err() == nil {
+		b.followAgent(ctx, queue)
+	}
+}
+
+// followAgent follows the agent's events until ctx ends or the agent drops this subscriber for falling behind.
+func (b *Bridge) followAgent(ctx context.Context, queue *streamQueue) {
+	ch, unsub := b.agent.Subscribe()
+	defer unsub()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case ev := <-ch:
+		case ev, ok := <-ch:
+			if !ok {
+				log.Printf("discord: fell behind the agent's events; subscribing again")
+				return
+			}
 			id, err := uuid.Parse(ev.SessionID)
 			if err != nil {
 				continue
@@ -522,42 +583,43 @@ func (b *Bridge) watchStreams(ctx context.Context) {
 					go b.showApproval(ctx, req, status)
 				}
 			case "assistant_delta":
-				delta := ev.Delta
-				enqueue(func() {
-					// A session without a thread is left alone for the rest of the step, and the database is not asked
-					// under the lock.
-					b.mu.Lock()
-					ed, alone := b.editors[id], b.noThread[id]
-					b.mu.Unlock()
-					if ed == nil && !alone {
-						thread, err := b.threadOf(ctx, id)
-						b.mu.Lock()
-						if err == nil {
-							if thread == nil {
-								b.noThread[id] = true
-							} else {
-								ed = NewStreamEditor(b.msg, *thread)
-								b.editors[id] = ed
-							}
-						}
-						b.mu.Unlock()
-					}
-					if ed != nil {
-						ed.Append(delta)
-					}
-				})
+				queue.add(id, ev.Delta, false)
 			case "assistant_end":
-				enqueue(func() { b.finish(id) }) // each step's text is a message of its own
+				queue.add(id, "", true) // each step's text is a message of its own
 			case "session_status":
 				if ev.Status == "running" {
 					sid := ev.SessionID
 					go b.clearPendingReaction(sid)
 				}
 				if ev.Status == "idle" {
-					enqueue(func() { b.finish(id) })
+					queue.add(id, "", true)
 				}
 			}
 		}
+	}
+}
+
+// stream adds text to the message that shows a session's current step.
+func (b *Bridge) stream(ctx context.Context, id uuid.UUID, delta string) {
+	// A session without a thread is left alone for the rest of the step, and the database is not asked under the lock.
+	b.mu.Lock()
+	ed, alone := b.editors[id], b.noThread[id]
+	b.mu.Unlock()
+	if ed == nil && !alone {
+		thread, err := b.threadOf(ctx, id)
+		b.mu.Lock()
+		if err == nil {
+			if thread == nil {
+				b.noThread[id] = true
+			} else {
+				ed = NewStreamEditor(b.msg, *thread)
+				b.editors[id] = ed
+			}
+		}
+		b.mu.Unlock()
+	}
+	if ed != nil {
+		ed.Append(delta)
 	}
 }
 

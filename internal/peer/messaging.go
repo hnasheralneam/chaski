@@ -14,6 +14,21 @@ import (
 	"github.com/hnasheralneam/chaski-relay/proto"
 )
 
+var errNotConnected = errors.New("server is not connected")
+
+// connected tells whether a server can be sent anything now.
+func (m *Manager) connected(serverID uuid.UUID) bool {
+	m.mu.Lock()
+	sc := m.conns[serverID]
+	m.mu.Unlock()
+	if sc == nil {
+		return false
+	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.live
+}
+
 func (m *Manager) SendFrame(serverID uuid.UUID, f proto.Frame) error {
 	if f.Type == proto.FrameMessageSend {
 		body, err := proto.ValidateMessageBody(f.Body, len(f.Attachments))
@@ -26,7 +41,7 @@ func (m *Manager) SendFrame(serverID uuid.UUID, f proto.Frame) error {
 	sc := m.conns[serverID]
 	m.mu.Unlock()
 	if sc == nil {
-		return errors.New("server is not connected")
+		return errNotConnected
 	}
 	if f.Type == proto.FrameMessageSend && !sc.limiter.allow() {
 		return errors.New("message rate limit exceeded; please slow down")

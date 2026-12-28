@@ -12,6 +12,9 @@ import (
 // often run next to Chaski and start later.
 var retryPlugins = 30 * time.Second
 
+// retryServers is the same for a server in mcp.json. Trying one can mean starting a program, so it is done less often.
+var retryServers = 5 * time.Minute
+
 // PluginServer describes the web server a plugin asks for. Its values are final: ${NAME} is not looked up again.
 func PluginServer(url string, headers map[string]string) Server {
 	return Server{URL: url, Headers: headers, plugin: true}
@@ -66,9 +69,9 @@ func (m *Manager) PluginState(name string) (state, problem string) {
 	return c.state, ""
 }
 
-// retry tries a plugin's failed server again later, unless something else has replaced it by then.
-func (m *Manager) retry(name string, failed *conn) {
-	time.AfterFunc(retryPlugins, func() {
+// retry tries a failed server again later, unless something else has replaced it by then.
+func (m *Manager) retry(name string, failed *conn, after time.Duration) {
+	time.AfterFunc(after, func() {
 		m.mu.Lock()
 		current := m.conns[name] == failed
 		m.mu.Unlock()

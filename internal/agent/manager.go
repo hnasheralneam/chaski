@@ -333,6 +333,9 @@ func (m *Manager) UndoChange(ctx context.Context, sessionID uuid.UUID, seq int64
 // Jobs lists a session's background commands and coding agent runs.
 func (m *Manager) Jobs(sessionID uuid.UUID) []tools.JobInfo { return m.tools.Jobs.List(sessionID) }
 
+// RunningJobs counts the background jobs of all sessions that have not ended.
+func (m *Manager) RunningJobs() int { return m.tools.Jobs.Running() }
+
 func (m *Manager) KillJob(sessionID uuid.UUID, id string) error {
 	return m.tools.Jobs.Kill(sessionID, id)
 }

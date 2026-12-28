@@ -208,8 +208,7 @@ func (s *Store) SetPeerServerStatus(ctx context.Context, id uuid.UUID, status, l
 }
 
 func (s *Store) DeletePeerServer(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM peer_servers WHERE id = $1`, id)
-	return err
+	return s.deletePeerChannels(ctx, id, nil, true)
 }
 
 func (s *Store) UpsertPeerChannel(ctx context.Context, ch PeerChannel) (PeerChannel, error) {
@@ -226,12 +225,7 @@ func (s *Store) UpsertPeerChannel(ctx context.Context, ch PeerChannel) (PeerChan
 
 // PrunePeerChannels removes channels for a server whose remote_id is no longer in keepRemoteIDs.
 func (s *Store) PrunePeerChannels(ctx context.Context, serverID uuid.UUID, keepRemoteIDs []string) error {
-	if len(keepRemoteIDs) == 0 {
-		_, err := s.pool.Exec(ctx, `DELETE FROM peer_channels WHERE server_id = $1`, serverID)
-		return err
-	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM peer_channels WHERE server_id = $1 AND NOT (remote_id = ANY($2))`, serverID, keepRemoteIDs)
-	return err
+	return s.deletePeerChannels(ctx, serverID, keepRemoteIDs, false)
 }
 
 func (s *Store) ListPeerChannels(ctx context.Context, serverID uuid.UUID) ([]PeerChannel, error) {

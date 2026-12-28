@@ -38,6 +38,8 @@ export function WikiView({ isMobile, onError }: Props) {
   activeSlugRef.current = slug;
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [newName, setNewName] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -83,7 +85,9 @@ export function WikiView({ isMobile, onError }: Props) {
   useEffect(() => {
     const returned = viewActive && !wasActiveRef.current;
     wasActiveRef.current = viewActive;
-    if (returned) void loadList();
+    if (!returned) return;
+    void loadList();
+    if (activeSlugRef.current && draftRef.current === null && !requestedTarget.current) void openRef.current(activeSlugRef.current);
   }, [viewActive, loadList]);
 
   const pageCache = useRef(new LruCache<string, { content: string; info: SharedPageInfo | null }>(50));
@@ -107,10 +111,12 @@ export function WikiView({ isMobile, onError }: Props) {
       const nextInfo = r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null;
       pageCache.current.set(target, { content: r.content, info: nextInfo });
       if (opening.current !== target) return; // another page was picked meanwhile
+      // An edit of the cached text goes on from that text, so saving it finds out that the page has changed since.
+      if (cached && draftRef.current !== null) return;
       setSlug(target);
       setSaved(r.content);
       setInfo(nextInfo);
-      setDraft((prev) => (cached && prev !== null ? prev : null));
+      setDraft(null);
       setGrants([]);
       if (!target.includes('/')) api.peerGrants({ slug: target }).then((g) => { if (opening.current === target) setGrants(g.grants || []); }).catch(() => {});
     } catch (e) {
@@ -158,7 +164,7 @@ export function WikiView({ isMobile, onError }: Props) {
     const saveSlug = slug;
     const saveDraft = draft;
     try {
-      const r = await api.wikiWrite(saveSlug, saveDraft, info?.version);
+      const r = await api.wikiWrite(saveSlug, saveDraft, info?.version, saved);
       const nextInfo = r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null;
       pageCache.current.set(saveSlug, { content: saveDraft, info: nextInfo });
       if (activeSlugRef.current !== saveSlug) {

@@ -2,7 +2,9 @@ package discord
 
 import (
 	"context"
+	"log"
 	"sync"
+	"time"
 
 	"chaski/internal/agent"
 	"chaski/internal/blobs"
@@ -46,19 +48,55 @@ func NewManager(parent context.Context, cfg *config.Config, st *store.Store, mgr
 	}
 }
 
-// Start connects the bridge if credentials are already configured.
+// Start connects the bridge if credentials are already configured. A failure is reported and tried again later, with
+// the credentials that are set by then.
 func (m *Manager) Start() error {
-	tok, ch := m.cfg.DiscordConfig()
-	if tok == "" || ch == "" {
-		return nil
+	_, err := m.startIfOff()
+	if err != nil {
+		go m.keepStarting()
 	}
-	return m.Apply(tok, ch)
+	return err
+}
+
+// startIfOff connects the bridge unless one is running or no credentials are set. off tells whether to try again.
+func (m *Manager) startIfOff() (off bool, err error) {
+	m.apply.Lock()
+	defer m.apply.Unlock()
+	m.mu.Lock()
+	running := m.bridge != nil
+	m.mu.Unlock()
+	tok, ch := m.cfg.DiscordConfig()
+	if running || tok == "" || ch == "" {
+		return false, nil
+	}
+	err = m.applyLocked(tok, ch)
+	return err != nil, err
+}
+
+func (m *Manager) keepStarting() {
+	const longest = 10 * time.Minute
+	for wait := 30 * time.Second; ; wait = min(wait*2, longest) {
+		select {
+		case <-m.parent.Done():
+			return
+		case <-time.After(wait):
+		}
+		if off, err := m.startIfOff(); !off {
+			return
+		} else {
+			log.Printf("start discord: %v", err)
+		}
+	}
 }
 
 // Apply connects a new bridge with the given credentials, or disconnects when empty.
 func (m *Manager) Apply(botToken, channelID string) error {
 	m.apply.Lock()
 	defer m.apply.Unlock()
+	return m.applyLocked(botToken, channelID)
+}
+
+func (m *Manager) applyLocked(botToken, channelID string) error {
 
 	if botToken == "" && channelID == "" {
 		m.mu.Lock()
