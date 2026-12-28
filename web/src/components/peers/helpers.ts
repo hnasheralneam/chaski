@@ -9,6 +9,17 @@ export function extractWikiRefs(text: string): string[] {
   return [...refs];
 }
 
+const SITE_URL_RE = /https?:\/\/sites\.[a-z0-9.-]+\/[^\s)>"]+|\/s\/[a-z0-9][a-z0-9-]{0,48}[a-z0-9]\/?/gi;
+
+export function extractSiteUrls(text: string): string[] {
+  const urls = new Set<string>();
+  for (const m of text.matchAll(SITE_URL_RE)) {
+    const u = m[0].trim();
+    if (u) urls.add(u);
+  }
+  return [...urls];
+}
+
 export function parseGroupHash(hash: string): [string, string, string] {
   const parts = hash.split('/').slice(2).map((p) => {
     try { return decodeURIComponent(p); } catch { return ''; }

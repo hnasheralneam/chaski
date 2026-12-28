@@ -5,6 +5,7 @@ import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
 import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
+import { siteUsage } from '../lib/sites';
 import { NEW_SESSION, readDraft, restoreDraft, writeDraft } from '../lib/drafts';
 import type { Tip } from '../lib/tips';
 import type { Unsent } from '../lib/recovery';
@@ -16,6 +17,7 @@ import { ApprovalCard } from './ApprovalCard';
 import type { AsideQuestion } from './AsideCard';
 import { CredentialCard } from './CredentialCard';
 import { DesktopPanel, DesktopPill } from './DesktopPanel';
+import { SitePanel } from './SitePanel';
 import { QuestionCard } from './QuestionCard';
 import { Composer, type SendMode } from './Composer';
 import { AgentsPanel, GoalPanel, JobsPanel, TodoPanel } from './Dock';
@@ -124,7 +126,9 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const { backdrop } = useAppearance();
   const [filesOpen, setFilesOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
+  const [siteOpen, setSiteOpen] = useState(false);
   const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
+  const lastSeenSiteRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const [aside, setAside] = useState<AsideQuestion | null>(null);
   const closeAside = useCallback(() => setAside(null), []);
   // Incremented when a start-page tip fills the composer, so it takes the cursor.
@@ -132,6 +136,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const all = detail?.events;
   const events = useMemo(() => (all ? activeEvents(all) : NO_EVENTS), [all]);
   const desktop = useMemo(() => desktopUsage(events), [events]);
+  const activeSite = useMemo(() => siteUsage(events), [events]);
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
   const id = session?.id;
@@ -140,9 +145,25 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   useEffect(() => {
     setDesktopOpen(false);
+    setSiteOpen(false);
     setFilesOpen(false);
     lastSeenDesktopRef.current = { sessionId, seq: 0 };
+    lastSeenSiteRef.current = { sessionId, seq: 0 };
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!detail || detail.session.id !== sessionId || !activeSite.siteId || activeSite.lastSeq === 0) return;
+    const seen = lastSeenSiteRef.current;
+    if (seen.sessionId !== sessionId) {
+      lastSeenSiteRef.current = { sessionId, seq: activeSite.lastSeq };
+      return;
+    }
+    if (activeSite.lastSeq > seen.seq) {
+      lastSeenSiteRef.current = { sessionId, seq: activeSite.lastSeq };
+      setDesktopOpen(false);
+      setSiteOpen(true);
+    }
+  }, [detail, sessionId, activeSite.siteId, activeSite.lastSeq]);
 
   useEffect(() => {
     if (!desktopPlugin || !detail || detail.session.id !== sessionId) return;
@@ -490,6 +511,17 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         )}
       </Stack>
       {desktopPanel}
+      {activeSite.siteId && (
+        <SitePanel
+          open={siteOpen}
+          isMobile={isMobile}
+          docked={wideDesktop}
+          siteId={activeSite.siteId}
+          onClose={() => setSiteOpen(false)}
+          onToast={onToast}
+          onError={onError}
+        />
+      )}
     </Stack>
   );
 }

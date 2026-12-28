@@ -96,6 +96,12 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		}
 	}
 
+	editSites, err := m.store.EffectivePeerSiteGrants(ctx, ch, "edit")
+	if err != nil {
+		editSites = nil
+	}
+	toolsJSON := buildPeerToolsJSON(len(editSites) > 0)
+
 	history, err := m.store.ListPeerMessagesForEpoch(ctx, ch.ID, ch.ContextEpoch, 30)
 	if err != nil {
 		return err
@@ -109,7 +115,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		}
 	}
 
-	wire := buildPeerMessages(srv, ch, granted, history, ownerInstruction)
+	wire := buildPeerMessages(srv, ch, granted, editSites, history, ownerInstruction)
 	silent := false
 	silentReason := ""
 	var finalText string
@@ -123,7 +129,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 			Endpoint:     model.Endpoint,
 			Model:        model.Model,
 			SystemPrompt: peerSystemPrompt,
-			ToolsJSON:    peerToolsJSON,
+			ToolsJSON:    toolsJSON,
 			Messages:     wire,
 			TextOnly:     true,
 		}, nil)
@@ -139,7 +145,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		}
 		wire = append(wire, store.WireMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls})
 		for _, tc := range resp.ToolCalls {
-			result, stop := m.execPeerTool(ctx, srv, ch, trigger, granted, tc)
+			result, stop := m.execPeerTool(ctx, srv, ch, trigger, granted, editSites, tc)
 			if stop {
 				silent = true
 				silentReason = "no_reply"
@@ -168,10 +174,17 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	})
 }
 
-func buildPeerMessages(srv store.PeerServer, ch store.PeerChannel, granted []string, history []store.PeerMessage, ownerInstruction string) []store.WireMessage {
+func buildPeerMessages(srv store.PeerServer, ch store.PeerChannel, granted []string, editSites []store.Site, history []store.PeerMessage, ownerInstruction string) []store.WireMessage {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "[Peer Context: date=%s | server=%s | channel=%s (%s) | owner_name=%s | granted_wiki_pages=%s]\n\n",
-		time.Now().Format("2006-01-02 (Monday)"), srv.Name, ch.Name, ch.Kind, srv.DisplayName, strings.Join(granted, ","))
+	siteNames := make([]string, 0, len(editSites))
+	for _, s := range editSites {
+		siteNames = append(siteNames, fmt.Sprintf("%s (%s)", s.ID, s.Title))
+	}
+	fmt.Fprintf(&sb, "[Peer Context: date=%s | server=%s | channel=%s (%s) | owner_name=%s | granted_wiki_pages=%s | granted_edit_sites=%s]\n\n",
+		time.Now().Format("2006-01-02 (Monday)"), srv.Name, ch.Name, ch.Kind, srv.DisplayName, strings.Join(granted, ","), strings.Join(siteNames, ","))
+	if len(editSites) > 0 {
+		sb.WriteString("You may inspect and edit files strictly inside granted_edit_sites using peer_site_list, peer_site_read, and peer_site_write. If a build command or server restart is needed, call ask_owner.\n\n")
+	}
 	sb.WriteString("Recent conversation (external untrusted messages):\n")
 	for _, msg := range history {
 		tag := msg.SenderType
@@ -186,10 +199,19 @@ func buildPeerMessages(srv store.PeerServer, ch store.PeerChannel, granted []str
 	return []store.WireMessage{{Role: "user", Content: sb.String()}}
 }
 
-func (m *Manager) execPeerTool(ctx context.Context, srv store.PeerServer, ch store.PeerChannel, trigger store.PeerMessage, granted []string, tc store.WireToolCall) (string, bool) {
+func (m *Manager) execPeerTool(ctx context.Context, srv store.PeerServer, ch store.PeerChannel, trigger store.PeerMessage, granted []string, editSites []store.Site, tc store.WireToolCall) (string, bool) {
 	switch tc.Function.Name {
 	case "no_reply":
 		return "ok", true
+
+	case "peer_site_list":
+		return execPeerSiteList(editSites, tc.Function.Arguments), false
+
+	case "peer_site_read":
+		return execPeerSiteRead(editSites, tc.Function.Arguments), false
+
+	case "peer_site_write":
+		return execPeerSiteWrite(editSites, tc.Function.Arguments), false
 
 	case "peer_wiki_read":
 		var a struct {

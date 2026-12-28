@@ -1,0 +1,45 @@
+{
+  "name": "site_publish",
+  "description": "Register or update a web app (static build directory or live HTTP server on a local port) so the user can preview it live beside chat and optionally share it.",
+  "handler": "builtin",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "URL-safe slug (2-50 lowercase letters, digits, or hyphens)."
+      },
+      "title": {
+        "type": "string",
+        "description": "Human-readable title for the app."
+      },
+      "description": {
+        "type": "string",
+        "description": "Short description of what the app does."
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["static", "server"],
+        "description": "static serves files from root_dir; server proxies to 127.0.0.1:port."
+      },
+      "root_dir": {
+        "type": "string",
+        "description": "Directory containing the built static site (e.g. index.html and assets) or project root for a server app."
+      },
+      "port": {
+        "type": "integer",
+        "description": "Loopback port (1024-65535, excluding 8085 and 5432) for kind=server."
+      },
+      "spa_fallback": {
+        "type": "boolean",
+        "description": "Serve index.html for extension-less unknown paths (default true)."
+      },
+      "visibility": {
+        "type": "string",
+        "enum": ["private", "public"],
+        "description": "private (preview only) or public (shareable when on the Hosted plan)."
+      }
+    },
+    "required": ["id", "title"]
+  }
+}

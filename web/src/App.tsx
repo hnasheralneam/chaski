@@ -28,6 +28,7 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 
 const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
 const PeersView = lazy(() => import('./components/PeersView').then((m) => ({ default: m.PeersView })));
+const SitesView = lazy(() => import('./components/SitesView').then((m) => ({ default: m.SitesView })));
 const UsageView = lazy(() => import('./components/UsageView').then((m) => ({ default: m.UsageView })));
 const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
 const ConfigView = lazy(() => import('./components/ConfigView').then((m) => ({ default: m.ConfigView })));
@@ -557,6 +558,17 @@ export function App() {
                           team={team}
                           onStartChat={startPluginChat}
                           onOpenWiki={openWiki}
+                          onToast={setToast}
+                          onError={onError}
+                        />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('sites') && (
+                    <ViewSlot active={view === 'sites'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <SitesView
+                          onOpenChat={(sid) => openChat(sid)}
                           onToast={setToast}
                           onError={onError}
                         />

@@ -413,13 +413,13 @@ func TestPeerIsolationGrantsAndRevocation(t *testing.T) {
 	}
 
 	// 5. Opaque peer_wiki_read: denied/ungranted and nonexistent slugs return identical text.
-	r1, _ := mgr.execPeerTool(ctx, srv, dmAfter, store.PeerMessage{}, nil, store.WireToolCall{
+	r1, _ := mgr.execPeerTool(ctx, srv, dmAfter, store.PeerMessage{}, nil, nil, store.WireToolCall{
 		ID: "c1", Function: struct {
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
 		}{Name: "peer_wiki_read", Arguments: `{"slug":"salary"}`},
 	})
-	r2, _ := mgr.execPeerTool(ctx, srv, dmAfter, store.PeerMessage{}, nil, store.WireToolCall{
+	r2, _ := mgr.execPeerTool(ctx, srv, dmAfter, store.PeerMessage{}, nil, nil, store.WireToolCall{
 		ID: "c2", Function: struct {
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`

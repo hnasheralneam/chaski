@@ -220,6 +220,18 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("GET /api/backdrop/{id}/image", s.handleBackdropImage)
 	mux.HandleFunc("GET /api/folders", s.handleFolders)
 
+	mux.HandleFunc("GET /api/sites", s.handleListSites)
+	mux.HandleFunc("POST /api/sites", s.handleCreateSite)
+	mux.HandleFunc("GET /api/sites/{id}", s.handleGetSite)
+	mux.HandleFunc("PATCH /api/sites/{id}", s.handleUpdateSite)
+	mux.HandleFunc("DELETE /api/sites/{id}", s.handleDeleteSite)
+	mux.HandleFunc("POST /api/sites/{id}/share-peer", s.handleShareSitePeer)
+	mux.HandleFunc("DELETE /api/sites/{id}/grants/{grantId}", s.handleDeleteSiteGrant)
+	mux.HandleFunc("/s/{id}", s.handleSitePreview)
+	mux.HandleFunc("/s/{id}/{rest...}", s.handleSitePreview)
+	mux.HandleFunc("/internal/public-site/{id}", s.handlePublicSite)
+	mux.HandleFunc("/internal/public-site/{id}/{rest...}", s.handlePublicSite)
+
 	mux.HandleFunc("GET /api/schedules", s.handleListSchedules)
 	mux.HandleFunc("POST /api/schedules", s.handleSaveSchedule)
 	mux.HandleFunc("PUT /api/schedules/{id}", s.handleSaveSchedule)
