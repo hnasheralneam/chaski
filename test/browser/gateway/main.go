@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer")
+	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office")
 	flag.Parse()
 
 	var (
@@ -37,6 +37,23 @@ func main() {
 		switch *scenario {
 		case "answer":
 			return llmtest.Say("Browser answer.")
+		case "office":
+			mu.Lock()
+			n++
+			step := n
+			mu.Unlock()
+			switch step {
+			case 1:
+				return llmtest.Do("sheet_edit", map[string]any{"path": "Budget.xlsx", "add_sheets": []string{"Budget"}, "append_rows": []map[string]any{{
+					"sheet": "Budget", "rows": [][]any{{"Item", "Cost"}, {"Rent", 1200}, {"Power", 90}},
+				}}})
+			case 3:
+				return llmtest.Do("sheet_edit", map[string]any{"path": "Budget.xlsx", "edits": []map[string]any{{"cell": "B2", "value": 1300}}})
+			case 2, 4:
+				return llmtest.Say("Here is [your budget](Budget.xlsx).")
+			default:
+				return llmtest.Say("Done.")
+			}
 		case "smoke":
 			mu.Lock()
 			n++

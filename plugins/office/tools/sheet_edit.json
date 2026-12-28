@@ -1,0 +1,83 @@
+{
+  "name": "sheet_edit",
+  "description": "Change cells of an .xlsx, .xlsm, or .csv file in place, or create the file. Keeps charts, macros, and styles.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "sheet"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "edits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "cell"
+          ],
+          "properties": {
+            "sheet": {
+              "type": "string",
+              "description": "Default: the first sheet."
+            },
+            "cell": {
+              "type": "string",
+              "description": "Such as B2."
+            },
+            "value": {
+              "description": "Text, number, true, false, a date as YYYY-MM-DD, or null to empty the cell."
+            },
+            "formula": {
+              "type": "string",
+              "description": "Such as =SUM(B2:B9)."
+            },
+            "format": {
+              "type": "string",
+              "description": "Number format, such as #,##0.00."
+            },
+            "bold": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "append_rows": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "rows"
+          ],
+          "properties": {
+            "sheet": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              },
+              "description": "Added below the last row. Text starting with = is a formula."
+            }
+          }
+        }
+      },
+      "add_sheets": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

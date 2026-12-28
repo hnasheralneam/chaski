@@ -71,6 +71,11 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   wiki_read: 'Read notes',
   wiki_write: 'Saved notes',
   request_credential: 'Requested login',
+  office_read: 'Read document',
+  sheet_edit: 'Edited spreadsheet',
+  word_edit: 'Edited Word document',
+  pdf_edit: 'Edited PDF',
+  office_export: 'Converted document',
 };
 
 export const ToolStepRow = memo(function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
@@ -110,7 +115,7 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
           <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 12.5, color: 'text.secondary' }}>
             {summarizeArgs(step.args, workspace)}
           </Typography>
-          {change && <ChangeCount added={change.added} removed={change.removed} />}
+          {change && (change.added > 0 || change.removed > 0) && <ChangeCount added={change.added} removed={change.removed} />}
           <Typography variant="caption" sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: bad ? 'error.main' : asking ? 'primary.main' : pending ? m3Tokens.tertiary : 'text.secondary' }}>
             {state}
           </Typography>

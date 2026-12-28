@@ -18,6 +18,7 @@ type Summary struct {
 	Nav         string   `json:"nav"`
 	HasUI       bool     `json:"has_ui"`
 	HasSkill    bool     `json:"has_skill"`
+	Opens       []string `json:"opens"`
 	Enabled     bool     `json:"enabled"`
 	Tools       []string `json:"tools"`
 	Actions     []string `json:"actions"`
@@ -63,6 +64,7 @@ func (m *Manager) summariesLocked(taken map[string]string) []Summary {
 			Nav:         p.manifest.Nav,
 			HasUI:       p.uiPath != "",
 			HasSkill:    p.skillPath != "",
+			Opens:       append([]string{}, p.manifest.Opens...),
 			Enabled:     m.on(p),
 			Tools:       []string{},
 			Actions:     []string{},

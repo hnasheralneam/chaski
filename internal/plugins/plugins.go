@@ -29,6 +29,8 @@ type Manifest struct {
 	Nav         string   `json:"nav,omitempty"`
 	UI          string   `json:"ui,omitempty"`
 	Env         []string `json:"env,omitempty"`
+	// Opens lists the file extensions, such as ".pdf", that the plugin's page shows beside a chat.
+	Opens []string `json:"opens,omitempty"`
 
 	// MCP and Network need the user's approval; see access.go.
 	MCP     *MCPRequest `json:"mcp,omitempty"`
@@ -51,6 +53,7 @@ type loaded struct {
 
 var (
 	idPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	extPattern      = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
 	toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 

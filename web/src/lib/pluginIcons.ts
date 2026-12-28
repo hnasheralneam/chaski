@@ -27,6 +27,7 @@ const ICONS: Record<string, typeof ExtensionIcon> = {
   calendar: CalendarIcon,
   mail: MailIcon,
   note: NoteIcon,
+  description: NoteIcon,
   bookmark: BookmarkIcon,
   code: CodeIcon,
   terminal: TerminalIcon,

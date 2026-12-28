@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Box, ButtonBase, Collapse, Drawer, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
+import OpenIcon from '@mui/icons-material/VisibilityOutlined';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import UndoIcon from '@mui/icons-material/Undo';
 import { api, fileURL } from '../api';
@@ -9,6 +10,7 @@ import { clock, shortPath } from '../lib/format';
 import { m3Tokens, mono, motion, segmented } from '../theme/m3';
 import type { FileChange, Session } from '../types';
 import { DiffView } from './DiffView';
+import { DocumentContext } from './DocumentPanel';
 
 export function ChangeCount({ added, removed }: { added: number; removed: number }) {
   return (
@@ -20,6 +22,7 @@ export function ChangeCount({ added, removed }: { added: number; removed: number
 
 function FileRow({ path, changes, session, onUndo }: { path: string; changes: FileChange[]; session: Session; onUndo: (c: FileChange) => void }) {
   const [open, setOpen] = useState(false);
+  const documents = useContext(DocumentContext);
   const live = changes.filter((c) => !c.undone);
   return (
     <Box>
@@ -29,6 +32,7 @@ function FileRow({ path, changes, session, onUndo }: { path: string; changes: Fi
           <Typography title={path} sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 13, overflowWrap: 'anywhere', opacity: live.length ? 1 : 0.6 }}>{shortPath(path, session.workspace_path)}</Typography>
           <ChangeCount added={live.reduce((n, c) => n + c.added, 0)} removed={live.reduce((n, c) => n + c.removed, 0)} />
         </ButtonBase>
+        {documents.canOpen(path) && <Tooltip title="Open beside the chat"><IconButton size="small" aria-label={`Open ${path}`} onClick={() => documents.open(path)}><OpenIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>}
         <Tooltip title="Download"><IconButton size="small" component="a" href={fileURL(session.id, path)} download aria-label={`Download ${path}`}><DownloadIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
       </Stack>
       <Collapse in={open} unmountOnExit>

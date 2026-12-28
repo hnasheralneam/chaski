@@ -50,7 +50,16 @@ func sameOrigin(r *http.Request) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	return err == nil && strings.EqualFold(u.Host, r.Host)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if xfh := forwardedHost(r); xfh != "" && isTrustedProxyAddr(r.RemoteAddr) {
+		return strings.EqualFold(u.Host, xfh)
+	}
+	return false
 }
 
 // Broadcast never blocks. A client that falls too far behind is disconnected; it reconnects and reloads,

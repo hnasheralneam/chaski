@@ -72,6 +72,7 @@ func runCommand(cmd *exec.Cmd, command string) error {
 		return err
 	}
 	cmd.Args[len(cmd.Args)-1] = `
+ $ErrorActionPreference = 'Stop'
  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
  $line = [Console]::ReadLine()
  if (!$line) { exit 1 }

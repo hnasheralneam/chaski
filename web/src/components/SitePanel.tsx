@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Drawer, FormControl, FormControlLabel, IconButton, InputLabel,
-  MenuItem, Radio, RadioGroup, Select, Stack, Switch, TextField, Tooltip, Typography,
-} from '@mui/material';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Box, Button, Drawer, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
-import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
-import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import FullIcon from '@mui/icons-material/FitScreenOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PhoneIcon from '@mui/icons-material/PhoneIphoneOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ShareIcon from '@mui/icons-material/ShareOutlined';
-import { api } from '../api';
-import { copyText } from '../lib/clipboard';
+import TabletIcon from '@mui/icons-material/TabletMacOutlined';
+import UnavailableIcon from '@mui/icons-material/CloudOffOutlined';
+import { api, ApiError } from '../api';
+import { fixPrompt, isUp, siteStatus } from '../lib/sites';
 import { m3Tokens } from '../theme/m3';
-import type { PeerChannel, PeerServer, Site } from '../types';
-import { Loader } from './Shapes';
+import type { Site } from '../types';
+import { Loader, ShapeIcon } from './Shapes';
+import { ShareSiteDialog } from './ShareSiteDialog';
 
 interface PanelProps {
   open: boolean;
@@ -25,146 +24,170 @@ interface PanelProps {
   /** Direct URL for viewing a remote shared site (e.g. from a Relay group card). */
   externalUrl?: string | null;
   title?: string;
+  /** Changes when any site does, so the panel follows along. */
+  version?: number;
+  /** Puts a prompt in a chat, for a site that needs repair. */
+  onAsk?: (prompt: string, site: Site) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
   onError: (e: unknown) => void;
 }
 
-export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, onClose, onToast, onError }: PanelProps) {
-  const [site, setSite] = useState<Site | null>(null);
-  const [reloadTick, setReloadTick] = useState(0);
-  const [shareOpen, setShareOpen] = useState(false);
+/** Page widths to try a site at, in CSS pixels. Full uses the panel as it is. */
+const WIDTHS = { phone: 390, tablet: 820, full: 0 };
+type Device = keyof typeof WIDTHS;
 
+const DEVICES: { device: Device; label: string; Icon: typeof PhoneIcon }[] = [
+  { device: 'phone', label: 'Phone width', Icon: PhoneIcon },
+  { device: 'tablet', label: 'Tablet width', Icon: TabletIcon },
+  { device: 'full', label: 'Full width', Icon: FullIcon },
+];
+
+function Unavailable({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
+  return (
+    <Stack role="status" alignItems="center" justifyContent="center" sx={{ height: '100%', p: 3, textAlign: 'center' }}>
+      <ShapeIcon size={104}><UnavailableIcon /></ShapeIcon>
+      <Typography component="h3" variant="h6" sx={{ mt: 2 }}>{title}</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2.5, maxWidth: 360 }}>{body}</Typography>
+      <Stack direction="row" flexWrap="wrap" justifyContent="center" gap={1}>{children}</Stack>
+    </Stack>
+  );
+}
+
+/** The site itself, drawn at the chosen width and scaled down when the panel is narrower. */
+function Frame({ src, title, device }: { src: string; title: string; device: Device }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const width = WIDTHS[device] || size.w;
+  const scale = width > size.w && width > 0 ? size.w / width : 1;
+  return (
+    <Box ref={box} sx={{ position: 'relative', height: '100%', overflow: 'hidden' }}>
+      <Box
+        component="iframe" src={src} title={title} onLoad={() => setLoaded(true)}
+        sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals"
+        style={{ width: width || '100%', height: scale < 1 ? size.h / scale : '100%', left: scale < 1 ? 0 : `calc(50% - ${width / 2}px)`, transform: scale < 1 ? `scale(${scale})` : undefined }}
+        sx={{ position: 'absolute', top: 0, border: 0, display: 'block', transformOrigin: '0 0', bgcolor: '#fff' }}
+      />
+      {!loaded && <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', bgcolor: m3Tokens.surface }}><Loader label="Loading site" /></Box>}
+    </Box>
+  );
+}
+
+export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, version = 0, onAsk, onClose, onToast, onError }: PanelProps) {
+  const [loadedSite, setSite] = useState<Site | null>(null);
+  const [gone, setGone] = useState('');
+  const [reloads, setReloads] = useState(0);
+  const [device, setDevice] = useState<Device>('full');
+  const [shareOpen, setShareOpen] = useState(false);
+  // The last site stays in state until the next one has loaded, and must not show under its name.
+  const site = loadedSite?.id === siteId ? loadedSite : null;
+  const missing = Boolean(siteId) && gone === siteId;
+
+  const requestRef = useRef(0);
   const loadSite = useCallback(async () => {
-    if (!siteId) { setSite(null); return; }
+    if (!siteId) return;
+    const request = ++requestRef.current;
     try {
-      const s = await api.getSite(siteId);
-      setSite(s);
+      const next = await api.getSite(siteId);
+      if (request !== requestRef.current) return;
+      setSite(next);
+      setGone('');
     } catch (e) {
-      onError(e);
+      if (request !== requestRef.current) return;
+      if (e instanceof ApiError && e.status === 404) setGone(siteId);
+      else onError(e);
     }
   }, [siteId, onError]);
 
   useEffect(() => {
-    if (open && siteId) void loadSite();
-  }, [open, siteId, loadSite]);
+    if (open) void loadSite();
+  }, [open, loadSite, version]);
 
-  const frameSrc = externalUrl
-    ? `${externalUrl}${externalUrl.includes('?') ? '&' : '?'}_r=${reloadTick}`
-    : site
-      ? `${site.preview_url}?_r=${reloadTick}`
-      : '';
+  const reload = () => {
+    setReloads((n) => n + 1);
+    void loadSite();
+  };
 
-  const openFullUrl = externalUrl || site?.public_url || site?.preview_url || '';
-  const heading = site?.title || title || siteId || 'Site Preview';
+  // The page only allows frames of this server, so a site hosted elsewhere opens in its own tab.
+  const elsewhere = Boolean(externalUrl) && new URL(externalUrl!, location.href).origin !== location.origin;
+  const src = externalUrl || site?.preview_url || '';
+  const fullUrl = externalUrl || site?.public_url || site?.preview_url || '';
+  const heading = site?.title || title || siteId || 'Site preview';
+  const showFrame = Boolean(src) && !elsewhere && !missing && (!site || isUp(site));
+  const openFull = () => window.open(fullUrl, '_blank', 'noopener,noreferrer');
 
-  const statusColor: 'success' | 'warning' | 'error' | 'default' =
-    site?.status === 'ready' || site?.status === 'running'
-      ? 'success'
-      : site?.status === 'missing' || site?.status === 'stopped'
-        ? 'warning'
-        : 'default';
+  const content = () => {
+    if (missing) return <Unavailable title="This site was removed" body="It is no longer registered. Ask Chaski to publish it again if you still need it." />;
+    if (elsewhere) {
+      return (
+        <Unavailable title="Hosted outside this server" body="For your safety, Chaski only previews sites from its own server here.">
+          <Button variant="contained" startIcon={<OpenInNewIcon />} onClick={openFull}>Open in new tab</Button>
+        </Unavailable>
+      );
+    }
+    if (site && !isUp(site)) {
+      return (
+        <Unavailable
+          title={siteStatus(site)}
+          body={site.status === 'missing' ? 'The folder with this site’s files was moved or deleted.' : `Nothing is answering on port ${site.port}, so there is no page to show.`}
+        >
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={reload}>Retry</Button>
+          {onAsk && <Button variant="contained" onClick={() => onAsk(fixPrompt(site), site)}>Ask Chaski to fix it</Button>}
+        </Unavailable>
+      );
+    }
+    // A publish changes updated_at, which loads the new version.
+    if (showFrame) return <Frame key={`${src} ${site?.updated_at ?? ''} ${reloads}`} src={src} title={heading} device={isMobile ? 'full' : device} />;
+    return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}><Loader label="Loading site" /></Box>;
+  };
 
   const body = (
-    <Stack sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={0.75}
-        sx={{ px: 1.5, py: 0.75, borderBottom: `1px solid ${m3Tokens.outlineVariant}`, flexShrink: 0 }}
-      >
-        <Typography component="h2" variant="subtitle2" fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap>
-          {heading}
-        </Typography>
-        {site && (
-          <Chip
-            size="small"
-            color={statusColor}
-            variant="outlined"
-            label={site.kind === 'server' ? `:${site.port} · ${site.status}` : site.status}
-          />
-        )}
-        <Tooltip title="Reload preview">
-          <IconButton size="small" aria-label="Reload preview" onClick={() => { setReloadTick((n) => n + 1); if (siteId) void loadSite(); }}>
-            <RefreshIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-        {site && (
-          <Tooltip title="Share">
-            <IconButton size="small" aria-label="Share site" onClick={() => setShareOpen(true)}>
-              <ShareIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        )}
-        {openFullUrl && (
-          <Tooltip title="Open full page">
-            <IconButton size="small" aria-label="Open full page" onClick={() => window.open(openFullUrl, '_blank', 'noopener,noreferrer')}>
-              <OpenInNewIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        )}
-        <Tooltip title="Close">
-          <IconButton size="small" aria-label="Close site preview" onClick={onClose}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
+    <Stack sx={{ flex: 1, minHeight: 0, px: 1.5, pb: 1.5, overflow: 'hidden' }}>
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minHeight: { xs: 56, md: 76 }, pl: 1, flexShrink: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography component="h2" variant="subtitle1" noWrap title={heading}>{heading}</Typography>
+          {site && !missing && <Typography variant="caption" color={isUp(site) ? 'text.secondary' : 'error'} component="p" noWrap>{siteStatus(site)}{site.public_url ? ', public' : ''}</Typography>}
+        </Box>
+        {site && !missing && <Button size="small" variant="contained" startIcon={<ShareIcon />} onClick={() => setShareOpen(true)}>Share</Button>}
+        <Tooltip title="Close"><IconButton aria-label="Close site preview" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
       </Stack>
 
-      <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#fff' }}>
-        {frameSrc ? (
-          <Box
-            component="iframe"
-            key={frameSrc}
-            src={frameSrc}
-            title={heading}
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals"
-            sx={{ width: '100%', height: '100%', border: 0, display: 'block' }}
-          />
-        ) : (
-          <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', bgcolor: m3Tokens.surface }}>
-            <Loader label="Loading site" />
-          </Box>
-        )}
-      </Box>
+      <Box sx={{ flex: 1, minHeight: 0, borderRadius: '20px', overflow: 'hidden', bgcolor: m3Tokens.surface }}>{content()}</Box>
 
-      {site && (
-        <ShareSiteDialog
-          open={shareOpen}
-          site={site}
-          onClose={() => setShareOpen(false)}
-          onUpdated={(next) => setSite(next)}
-          onToast={onToast}
-          onError={onError}
-        />
+      {showFrame && (
+        <Stack role="toolbar" aria-label="Preview" direction="row" alignItems="center" spacing={0.5} sx={{ alignSelf: 'center', mt: 1.5, p: 0.75, borderRadius: '28px', bgcolor: m3Tokens.surfaceContainerHigh, flexShrink: 0 }}>
+          {!isMobile && (
+            <ToggleButtonGroup exclusive value={device} onChange={(_, next: Device | null) => next && setDevice(next)} aria-label="Preview width">
+              {DEVICES.map(({ device: d, label, Icon }) => (
+                <ToggleButton key={d} value={d} aria-label={label} title={label}><Icon fontSize="small" /></ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          )}
+          <Tooltip title="Reload"><IconButton aria-label="Reload preview" onClick={reload}><RefreshIcon /></IconButton></Tooltip>
+          <Tooltip title="Open in new tab"><IconButton aria-label="Open in new tab" onClick={openFull}><OpenInNewIcon /></IconButton></Tooltip>
+        </Stack>
       )}
+
+      {site && <ShareSiteDialog open={shareOpen} site={site} onClose={() => setShareOpen(false)} onUpdated={setSite} onToast={onToast} onError={onError} />}
     </Stack>
   );
 
   if (isMobile) {
     return (
       <Drawer
-        anchor="bottom"
-        open={open}
-        onClose={onClose}
-        slotProps={{
-          paper: {
-            sx: {
-              height: '78dvh',
-              maxHeight: 'calc(100dvh - 32px)',
-              borderRadius: '24px 24px 0 0',
-              bgcolor: m3Tokens.surface,
-              overflow: 'hidden',
-              display: 'flex',
-              flexDirection: 'column',
-              pb: 'env(safe-area-inset-bottom, 0px)',
-            },
-          },
-        }}
+        anchor="bottom" open={open} onClose={onClose}
+        slotProps={{ paper: { 'aria-label': 'Site preview', sx: { height: '86dvh', maxHeight: 'calc(100dvh - 32px)', borderRadius: '28px 28px 0 0', overflow: 'hidden', display: 'flex', flexDirection: 'column', pb: 'env(safe-area-inset-bottom, 0px)' } } }}
       >
-        <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1, pb: 0.5, flexShrink: 0 }}>
-          <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: m3Tokens.outlineVariant }} />
-        </Box>
-        <Stack sx={{ flex: 1, minHeight: 0 }}>{open && body}</Stack>
+        <Box sx={{ width: 36, height: 4, mt: 1, mx: 'auto', borderRadius: 2, bgcolor: m3Tokens.outlineVariant, flexShrink: 0 }} />
+        {open && body}
       </Drawer>
     );
   }
@@ -172,226 +195,15 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
   if (docked) {
     if (!open) return null;
     return (
-      <Stack
-        component="aside"
-        aria-label="Site preview"
-        sx={{
-          width: 'clamp(380px, 46%, 720px)',
-          minWidth: 0,
-          flexShrink: 0,
-          minHeight: 0,
-          borderLeft: `1px solid ${m3Tokens.outlineVariant}`,
-          bgcolor: m3Tokens.surface,
-        }}
-      >
+      <Stack component="aside" aria-label="Site preview" sx={{ width: 'clamp(380px, 46%, 720px)', minWidth: 0, minHeight: 0, flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow, borderRadius: '28px' }}>
         {body}
       </Stack>
     );
   }
 
   return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={onClose}
-      slotProps={{
-        paper: {
-          sx: {
-            width: 'min(600px, 65vw)',
-            bgcolor: m3Tokens.surface,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          },
-        },
-      }}
-    >
+    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { 'aria-label': 'Site preview', sx: { width: 'min(600px, 80vw)', display: 'flex', flexDirection: 'column', overflow: 'hidden' } } }}>
       {open && body}
     </Drawer>
-  );
-}
-
-export function ShareSiteDialog({
-  open, site, onClose, onUpdated, onToast, onError,
-}: {
-  open: boolean;
-  site: Site;
-  onClose: () => void;
-  onUpdated: (s: Site) => void;
-  onToast: (msg: string) => void;
-  onError: (e: unknown) => void;
-}) {
-  const [servers, setServers] = useState<PeerServer[]>([]);
-  const [channels, setChannels] = useState<PeerChannel[]>([]);
-  const [serverId, setServerId] = useState('');
-  const [channelId, setChannelId] = useState('');
-  const [mode, setMode] = useState<'view' | 'edit'>('view');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    api.peerServers().then((res) => {
-      const list = res.servers ?? [];
-      setServers(list);
-      if (list.length > 0 && !serverId) setServerId(list[0].id);
-    }).catch(() => {});
-  }, [open, serverId]);
-
-  useEffect(() => {
-    if (!open || !serverId) { setChannels([]); return; }
-    api.peerChannels(serverId).then((res) => {
-      const list = res.channels ?? [];
-      setChannels(list);
-      if (list.length > 0) setChannelId(list[0].id);
-      else setChannelId('');
-    }).catch(() => {});
-  }, [open, serverId]);
-
-  const togglePublic = async (checked: boolean) => {
-    setBusy(true);
-    try {
-      const updated = await api.updateSite(site.id, { visibility: checked ? 'public' : 'private' });
-      onUpdated(updated);
-      onToast(checked ? 'Site is now public' : 'Site is now private');
-    } catch (e) {
-      onError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const shareToGroup = async () => {
-    if (!channelId) return;
-    setBusy(true);
-    try {
-      await api.shareSitePeer(site.id, { channel_id: channelId, mode, note });
-      const refreshed = await api.getSite(site.id);
-      onUpdated(refreshed);
-      setNote('');
-      onToast(`Shared to group in ${mode === 'edit' ? 'edit mode' : 'view-only mode'}`);
-    } catch (e) {
-      onError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const revokeGrant = async (grantId: string) => {
-    setBusy(true);
-    try {
-      await api.deleteSiteGrant(site.id, grantId);
-      const refreshed = await api.getSite(site.id);
-      onUpdated(refreshed);
-      onToast('Revoked relay access');
-    } catch (e) {
-      onError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyUrl = async (url: string) => {
-    if (await copyText(url)) onToast('Copied link');
-  };
-
-  return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Share “{site.title}”</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={2.5}>
-          {site.cloud_sharing_enabled ? (
-            <Stack spacing={1}>
-              <FormControlLabel
-                control={<Switch checked={site.visibility === 'public'} disabled={busy} onChange={(e) => void togglePublic(e.target.checked)} />}
-                label="Public link (anyone with the URL can view full-page)"
-              />
-              {site.visibility === 'public' && site.public_url && (
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <TextField size="small" fullWidth value={site.public_url} slotProps={{ input: { readOnly: true } }} />
-                  <Tooltip title="Copy public link">
-                    <IconButton onClick={() => void copyUrl(site.public_url!)}><ContentCopyIcon fontSize="small" /></IconButton>
-                  </Tooltip>
-                </Stack>
-              )}
-            </Stack>
-          ) : (
-            <Alert severity="info">
-              Public cloud links on <strong>sites.mychaski.dev</strong> require the <strong>Hosted</strong> plan in Chaski Cloud. Local preview and editing work on all plans.
-            </Alert>
-          )}
-
-          <Divider />
-
-          <Stack spacing={1.5}>
-            <Typography variant="subtitle2" fontWeight={600}>Share to a Relay Group</Typography>
-            {servers.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                Connect a relay server in Groups to share this app with teammates.
-              </Typography>
-            ) : (
-              <>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <FormControl size="small" fullWidth>
-                    <InputLabel>Relay Server</InputLabel>
-                    <Select label="Relay Server" value={serverId} onChange={(e) => setServerId(e.target.value)}>
-                      {servers.map((srv) => (
-                        <MenuItem key={srv.id} value={srv.id}>{srv.name}</MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" fullWidth>
-                    <InputLabel>Channel / DM</InputLabel>
-                    <Select label="Channel / DM" value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-                      {channels.map((ch) => (
-                        <MenuItem key={ch.id} value={ch.id}>{ch.kind === 'dm' ? `@${ch.name}` : `#${ch.name}`}</MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                </Stack>
-                <RadioGroup row value={mode} onChange={(e) => setMode(e.target.value as 'view' | 'edit')}>
-                  <FormControlLabel value="view" control={<Radio size="small" />} label="View-only" />
-                  <FormControlLabel value="edit" control={<Radio size="small" />} label="Edit mode (peer agent can edit files in this site)" />
-                </RadioGroup>
-                <TextField
-                  size="small"
-                  label="Optional note"
-                  placeholder="Check out the latest build!"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-                <Button variant="contained" disabled={busy || !channelId} onClick={() => void shareToGroup()}>
-                  Share to Group
-                </Button>
-              </>
-            )}
-
-            {site.grants && site.grants.length > 0 && (
-              <Stack spacing={0.75} sx={{ pt: 1 }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                  Active Relay Shares
-                </Typography>
-                {site.grants.map((g) => (
-                  <Stack key={g.id} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.5, borderRadius: 2, bgcolor: m3Tokens.surfaceContainerLow }}>
-                    <Typography variant="body2" sx={{ flex: 1 }} noWrap>
-                      {g.server_name || 'Relay'} · {g.scope_type} {g.scope_id}
-                    </Typography>
-                    <Chip size="small" color={g.mode === 'edit' ? 'primary' : 'default'} label={g.mode === 'edit' ? 'Edit' : 'View'} />
-                    <Tooltip title="Revoke">
-                      <IconButton size="small" onClick={() => void revokeGrant(g.id)} disabled={busy}>
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </Stack>
-                ))}
-              </Stack>
-            )}
-          </Stack>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Done</Button>
-      </DialogActions>
-    </Dialog>
   );
 }

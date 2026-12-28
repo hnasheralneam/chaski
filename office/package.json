@@ -1,0 +1,21 @@
+{
+  "name": "chaski-office",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-concurrency=true test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "docx": "9.21.0",
+    "docx-preview": "0.4.1",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "jszip": "3.10.2",
+    "marked": "18.4.4",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

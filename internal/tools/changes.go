@@ -19,6 +19,7 @@ import (
 const (
 	maxDiffInput = 1 << 20
 	maxDiffText  = 64 << 10
+	notText      = "(too large or not text)"
 )
 
 // FileChange records one write by the agent, with enough to show it and take it back.
@@ -58,7 +59,7 @@ func (r *Registry) commitChange(ctx context.Context, ec ExecContext, full string
 
 func (c *FileChange) describe(before, after []byte) {
 	if len(before)+len(after) > maxDiffInput || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0 {
-		c.Diff = "(too large or not text)"
+		c.Diff = notText
 		return
 	}
 	split := func(b []byte) []string {
@@ -110,6 +111,13 @@ func (r *Registry) Undo(c FileChange) error {
 		return err
 	}
 	return os.WriteFile(c.Path, before, info.Mode().Perm())
+}
+
+func fileModTime(path string) time.Time {
+	if info, err := os.Stat(path); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
 }
 
 // undone starts the observation of a file whose change the user took back.

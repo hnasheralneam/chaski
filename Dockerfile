@@ -19,7 +19,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /chaski ./cmd/chaski
 
 # Stage 3: Runtime image with the pi coding agent and a browser
-FROM alpine:3.21
+FROM alpine:3.21 AS runtime
 RUN apk add --no-cache ca-certificates git bash ripgrep tzdata nodejs npm chromium tini su-exec \
     && npm install -g @earendil-works/pi-coding-agent@1 agent-browser \
     && npm cache clean --force \
@@ -41,3 +41,12 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium-browser AGENT_BROWSER_ARGS=-
 ENV CHASKI_LISTEN_ADDR=0.0.0.0:8085
 ENTRYPOINT ["tini", "-g", "--", "/usr/local/bin/chaski-entrypoint.sh", "chaski"]
 CMD ["--home", "/data"]
+
+# The same with LibreOffice, for the Office plugin: --target office. It is large, so it is an image of its own.
+FROM runtime AS office
+USER root
+RUN apk add --no-cache libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils font-liberation font-carlito font-noto
+USER chaski
+
+# The last stage is what a build without --target makes.
+FROM runtime

@@ -1,13 +1,16 @@
-import { isValidElement, memo, useRef, type ReactNode } from 'react';
+import { isValidElement, memo, useContext, useRef, type ReactNode } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { lineBreaks } from '../lib/lineBreaks';
 import { markdownBlocks } from '../lib/markdownBlocks';
 import { m3Tokens, mono, rounded } from '../theme/m3';
+import { baseName, linkedPath } from '../lib/documents';
 import { CopyButton } from './CopyButton';
+import { DocumentContext } from './DocumentPanel';
 import { GraphicBlock, type GraphicKind } from './GraphicBlock';
-import { MarkdownImage } from './MarkdownImage';
+import { fileURL } from '../api';
+import { MarkdownImage, MarkdownSession } from './MarkdownImage';
 import { MarkdownTable } from './MarkdownTable';
 
 const styles = {
@@ -34,6 +37,17 @@ const styles = {
 function language(children: ReactNode): string {
   if (!isValidElement<{ className?: string }>(children)) return '';
   return (children.props.className || '').split(/\s+/).find((c) => c.startsWith('language-'))?.slice(9) ?? '';
+}
+
+/** A link to a web page, or to a file of the session that opens beside the chat or downloads. */
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const documents = useContext(DocumentContext);
+  const sessionId = useContext(MarkdownSession);
+  const path = sessionId ? linkedPath(href) : '';
+  if (path && documents.canOpen(path)) {
+    return <a href={fileURL(sessionId!, path)} onClick={(e) => { e.preventDefault(); documents.open(path, baseName(path)); }}>{children}</a>;
+  }
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -68,7 +82,7 @@ const elements = (streaming: boolean): Components => ({
     if (graphic) return <GraphicBlock code={graphic.code} kind={graphic.kind} streaming={streaming} />;
     return <CodeBlock>{children}</CodeBlock>;
   },
-  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+  a: MarkdownLink,
   img: MarkdownImage,
   table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
 });

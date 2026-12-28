@@ -3,6 +3,8 @@ package agent
 import (
 	"chaski/internal/device"
 	"context"
+	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -245,11 +247,44 @@ func (m *Manager) Recover(ctx context.Context) error {
 				firstErr = err
 			}
 		}
+		if sess.Status != "compacting" && sess.ParentID != nil {
+			m.notifyParentInterrupted(ctx, sess)
+		}
 	}
 	if err := m.store.PauseActiveGoals(ctx, "The server restarted."); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return firstErr
+}
+
+func (m *Manager) notifyParentInterrupted(ctx context.Context, child *store.Session) {
+	parentID := *child.ParentID
+	title := child.Title
+	if title == "" {
+		title = child.ID.String()
+	}
+	if _, err := m.store.AppendEvent(ctx, parentID, store.EventInput{
+		Kind:   store.KindSubagentEvent,
+		Source: "system",
+		Payload: map[string]any{
+			"tool_call_id": child.ParentCallID,
+			"status":       "interrupted",
+			"reason":       "restart",
+			"session_id":   child.ID,
+			"title":        title,
+		},
+	}); err != nil {
+		log.Printf("recover subagent %s: notify parent %s (event): %v", child.ID, parentID, err)
+	}
+	msg := "Subagent \"" + title + "\" was interrupted by a server restart."
+	if _, err := m.store.AppendEvent(ctx, parentID, store.EventInput{
+		Kind:       store.KindSystemNotice,
+		Source:     "system",
+		Payload:    map[string]any{"message": msg, "reason": "subagent_restart", "session_id": child.ID},
+		SearchText: msg,
+	}); err != nil {
+		log.Printf("recover subagent %s: notify parent %s (notice): %v", child.ID, parentID, err)
+	}
 }
 
 // Shutdown interrupts every active turn and waits for each to record where it stopped.
@@ -332,6 +367,20 @@ func (m *Manager) UndoChange(ctx context.Context, sessionID uuid.UUID, seq int64
 		Kind: store.KindFileUndo, Source: SourceWeb, Payload: map[string]any{"path": c.Path, "seq": seq},
 	})
 	return err
+}
+
+// FileAction runs a plugin page's action on a file of the session. What it changes is kept like the agent's own edits,
+// and the agent is told with the next message.
+func (m *Manager) FileAction(ctx context.Context, sess *store.Session, spec config.ToolSpec, path, version string, args json.RawMessage, env []string) (string, error) {
+	text, change, err := m.tools.RunFileAction(ctx, sess.WorkspacePath, spec, path, version, args, env)
+	if change == nil {
+		return text, err
+	}
+	m.Actor(sess.ID).observer.Forget(path)
+	_, recordErr := m.store.AppendEvent(context.WithoutCancel(ctx), sess.ID, store.EventInput{
+		Kind: store.KindFileEdit, Source: SourceWeb, Payload: map[string]any{"path": path, "change": change},
+	})
+	return text, errors.Join(err, recordErr)
 }
 
 // Jobs lists a session's background commands and coding agent runs.

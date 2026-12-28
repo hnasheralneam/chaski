@@ -1,11 +1,12 @@
 import { Suspense, lazy } from 'react';
-import { Box, ButtonBase, Drawer, Stack, Typography } from '@mui/material';
+import { Box, ButtonBase, Typography } from '@mui/material';
 import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import { DESKTOP_PLUGIN_ID } from '../lib/desktop';
 import { m3Tokens } from '../theme/m3';
 import type { PluginSummary } from '../types';
 import { Loader } from './Shapes';
+import { SidePanel } from './SidePanel';
 
 const PluginView = lazy(() => import('./PluginView').then((m) => ({ default: m.PluginView })));
 
@@ -45,75 +46,7 @@ export function DesktopPanel({ open, isMobile, docked, plugin, onClose, onExpand
     </Suspense>
   );
 
-  if (isMobile) {
-    return (
-      <Drawer
-        anchor="bottom"
-        open={open}
-        onClose={onClose}
-        slotProps={{
-          paper: {
-            sx: {
-              height: '75dvh',
-              maxHeight: 'calc(100dvh - 32px)',
-              borderRadius: '24px 24px 0 0',
-              bgcolor: m3Tokens.surface,
-              overflow: 'hidden',
-              display: 'flex',
-              flexDirection: 'column',
-              pb: 'env(safe-area-inset-bottom, 0px)',
-            },
-          },
-        }}
-      >
-        <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1, pb: 0.5, flexShrink: 0 }}>
-          <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: m3Tokens.outlineVariant }} />
-        </Box>
-        <Stack sx={{ flex: 1, minHeight: 0 }}>{open && view}</Stack>
-      </Drawer>
-    );
-  }
-
-  if (docked) {
-    if (!open) return null;
-    return (
-      <Stack
-        component="aside"
-        aria-label="Desktop viewer"
-        sx={{
-          width: 'clamp(360px, 44%, 640px)',
-          minWidth: 0,
-          flexShrink: 0,
-          minHeight: 0,
-          borderLeft: `1px solid ${m3Tokens.outlineVariant}`,
-          bgcolor: m3Tokens.surface,
-        }}
-      >
-        {view}
-      </Stack>
-    );
-  }
-
-  return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={onClose}
-      slotProps={{
-        paper: {
-          sx: {
-            width: 'min(560px, 60vw)',
-            bgcolor: m3Tokens.surface,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          },
-        },
-      }}
-    >
-      {open && view}
-    </Drawer>
-  );
+  return <SidePanel open={open} isMobile={isMobile} docked={docked} label="Desktop viewer" onClose={onClose}>{view}</SidePanel>;
 }
 
 interface PillProps {

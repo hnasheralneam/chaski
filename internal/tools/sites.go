@@ -89,8 +89,8 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 	if err != nil {
 		return Output{}, err
 	}
-	if r.OnSiteUpdated != nil {
-		r.OnSiteUpdated(site)
+	if r.OnSitesChanged != nil {
+		r.OnSitesChanged()
 	}
 	b, _ := json.MarshalIndent(map[string]any{
 		"id":          site.ID,
@@ -124,6 +124,9 @@ func (r *Registry) runSiteDelete(ctx context.Context, _ ExecContext, a struct {
 	}
 	if err := r.store.DeleteSite(ctx, a.ID); err != nil {
 		return Output{}, err
+	}
+	if r.OnSitesChanged != nil {
+		r.OnSitesChanged()
 	}
 	return Output{Text: fmt.Sprintf("Deleted site %q", a.ID)}, nil
 }

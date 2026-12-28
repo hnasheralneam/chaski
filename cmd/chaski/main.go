@@ -194,6 +194,7 @@ func main() {
 	shared := team.New(cfg)
 	reg.Team, cfg.TeamContext = shared, shared.ContextLine
 	mgr.SetCompactor(compaction.New(cfg, st, llmClient))
+	reg.OnSitesChanged = func() { mgr.Broadcast(agent.StreamEvent{Type: "sites_updated"}) }
 
 	mcpServers := mcp.New(ctx, filepath.Join(cfg.Workspace.ConfigDir, "mcp.json"), cfg.Workspace.Path, bl)
 	reg.CloseMCP = mcpServers.Close

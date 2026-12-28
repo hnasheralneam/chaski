@@ -28,6 +28,7 @@ const (
 	KindApprovalRequest  = "approval/request"
 	KindApprovalDecision = "approval/decision"
 	KindFileUndo         = "file/undo"
+	KindFileEdit         = "file/edit" // by the user, on a plugin's page
 )
 
 type Event struct {

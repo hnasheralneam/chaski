@@ -181,3 +181,52 @@ func TestResumeRestartedContinuesAndRespectsSetting(t *testing.T) {
 		}
 	})
 }
+
+func TestRecoverNotifiesParentOfInterruptedSubagent(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, &config.Config{}, func(int, wireReq) string { return text("unused") })
+
+	child, err := h.st.CreateSession(ctx, store.NewSession{
+		Title:        "researcher",
+		ModelAlias:   "main",
+		Hidden:       true,
+		ParentID:     &h.sess.ID,
+		ParentCallID: "call_sub_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.UpdateSessionStatus(ctx, child.ID, "running"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.mgr.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	gotChild, err := h.st.GetSession(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotChild.Status != "idle" {
+		t.Fatalf("expected child idle after Recover, got %q", gotChild.Status)
+	}
+	childEvs, err := h.st.ListEvents(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count(childEvs, store.KindRunInterrupted, `"restart"`) != 1 {
+		t.Fatalf("expected child run/interrupted event, got %v", childEvs)
+	}
+
+	parentEvs, err := h.st.ListEvents(ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count(parentEvs, store.KindSubagentEvent, `"interrupted"`) != 1 {
+		t.Fatalf("expected parent subagent/event interrupted, got %v", parentEvs)
+	}
+	if count(parentEvs, store.KindSystemNotice, "researcher") != 1 {
+		t.Fatalf("expected parent system/notice mentioning child title, got %v", parentEvs)
+	}
+}

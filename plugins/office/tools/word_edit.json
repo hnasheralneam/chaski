@@ -1,0 +1,45 @@
+{
+  "name": "word_edit",
+  "description": "Replace text in a .docx file and keep its format, or create one from Markdown.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "word"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "replace": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "find",
+            "replace"
+          ],
+          "properties": {
+            "find": {
+              "type": "string",
+              "description": "Exact text within one paragraph; every match is replaced."
+            },
+            "replace": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "markdown": {
+        "type": "string",
+        "description": "Content of a new document."
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

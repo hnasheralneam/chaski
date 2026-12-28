@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Box, useMediaQuery } from '@mui/material';
 import { m3Tokens } from '../theme/m3';
 
@@ -39,6 +40,16 @@ export function Emblem({ size }: { size: number }) {
       <Box component="path" d={BADGE} sx={{ fill: m3Tokens.accent, transformOrigin: '50px 50px', animation: 'turn 40s linear infinite', '@keyframes turn': { to: { transform: 'rotate(360deg)' } } }} />
       <path d="M62.6 39.4A17 17 0 1 0 62.6 60.6" fill="none" stroke={m3Tokens.onAccent} strokeWidth="7.5" strokeLinecap="round" />
       <circle cx="67" cy="50" r="4.6" fill={m3Tokens.accentDot} />
+    </Box>
+  );
+}
+
+/** An icon on a still cookie, for empty and unavailable states. */
+export function ShapeIcon({ size, children }: { size: number; children: ReactNode }) {
+  return (
+    <Box aria-hidden sx={{ position: 'relative', width: size, height: size, flexShrink: 0, display: 'grid', placeItems: 'center', color: m3Tokens.onSecondaryContainer, '& .MuiSvgIcon-root': { position: 'relative', fontSize: size * 0.42 } }}>
+      <Box component="svg" viewBox="0 0 100 100" sx={{ position: 'absolute', inset: 0, fill: m3Tokens.secondaryContainer }}><path d={BADGE} /></Box>
+      {children}
     </Box>
   );
 }

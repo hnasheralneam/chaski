@@ -8,8 +8,11 @@ import (
 	"net/http"
 	"strings"
 
+	"chaski/internal/config"
 	"chaski/internal/plugins"
 	"chaski/internal/tools"
+
+	"github.com/google/uuid"
 )
 
 func (s *Server) handlePluginList(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +125,15 @@ func (s *Server) handlePluginCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, err := tools.RunAction(r.Context(), s.cfg.Workspace.Path, s.cfg.Workspace.ConfigDir, spec, raw, env)
+	var out string
+	if r.URL.Query().Has("session") {
+		out, err = s.callOnFile(w, r, spec, raw, env)
+	} else {
+		out, err = tools.RunAction(r.Context(), s.cfg.Workspace.Path, s.cfg.Workspace.ConfigDir, spec, raw, env)
+	}
+	if errors.Is(err, errAnswered) {
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, errors.New(s.cfg.Redact(err.Error())))
 		return
@@ -133,4 +144,31 @@ func (s *Server) handlePluginCall(w http.ResponseWriter, r *http.Request) {
 		resp["json"] = json.RawMessage(out)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// errAnswered says that the response has been written.
+var errAnswered = errors.New("answered")
+
+// callOnFile runs an action on the file a page shows, named by ?session= and ?path=. A document may have taken over the
+// page that draws it, so such a page gets only the plugin's page actions, and only on that one file.
+func (s *Server) callOnFile(w http.ResponseWriter, r *http.Request, spec config.ToolSpec, args []byte, env []string) (string, error) {
+	if !spec.UIOnly {
+		writeErr(w, http.StatusForbidden, errors.New("a page that shows a file can only use the plugin's page actions"))
+		return "", errAnswered
+	}
+	id, err := uuid.Parse(r.URL.Query().Get("session"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid session"))
+		return "", errAnswered
+	}
+	sess, path, ok := s.sessionFile(w, r, id)
+	if !ok {
+		return "", errAnswered
+	}
+	out, err := s.agent.FileAction(r.Context(), sess, spec, path, r.URL.Query().Get("version"), args, env)
+	if errors.Is(err, tools.ErrChangedSince) {
+		writeErr(w, http.StatusConflict, errors.New("the file has changed meanwhile, so nothing was saved"))
+		return "", errAnswered
+	}
+	return out, err
 }

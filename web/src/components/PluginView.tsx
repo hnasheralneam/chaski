@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { api, UnauthorizedError } from '../api';
-import { pluginDoc, themeVars } from '../lib/pluginDoc';
+import { api, fileURL, UnauthorizedError } from '../api';
+import { pluginDoc, themeVars, type PluginFile } from '../lib/pluginDoc';
 import { useColors } from '../theme/appearance';
 import { m3Tokens, useScheme } from '../theme/m3';
 import type { PluginSummary } from '../types';
@@ -22,23 +23,33 @@ interface Props {
   embedded?: boolean;
   /** Opens the plugin's full page when shown embedded. */
   onExpand?: () => void;
+  /** The file to show. The page can read it, and its actions work on it alone. Use the file in the key. */
+  file?: PluginFile & { sessionId: string };
+  /** Puts text from the page in the message being written. */
+  onAsk?: (text: string) => void;
   /** Closes the embedded panel. */
   onClose?: () => void;
 }
 
 interface Frame { id: string; doc: string }
 
+const pageFile = (f: PluginFile | undefined): PluginFile | null => (f ? { name: f.name, path: f.path, version: f.version } : null);
+
 /** Identifies one load of the page, and cannot be guessed by a page that takes its place in the frame. */
 const newFrameId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 
 /** Shows one plugin's page. Give it the plugin as its key, so that a page never talks to another plugin's actions. */
-export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, onError, embedded, onExpand, onClose }: Props) {
+export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, onError, embedded, onExpand, file, onAsk, onClose }: Props) {
   const scheme = useScheme();
   const colors = useColors()[scheme];
   const theme = useRef({ scheme, colors });
   theme.current = { scheme, colors };
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadRef = useRef(0);
+  const fileRef = useRef(file);
+  fileRef.current = file;
+  // What the page shows, which is what its changes start from.
+  const readVersion = useRef('');
 
   const [frame, setFrame] = useState<Frame | null>(null);
   const [title, setTitle] = useState('');
@@ -57,7 +68,7 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
       setTitle(ui.name);
       const wsOrigin = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
       const vncProxy = pluginId === 'desktop' ? `${wsOrigin}/api/plugins/desktop/vnc` : '';
-      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network, vncProxy) });
+      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network, vncProxy, pageFile(fileRef.current)) });
     } catch (e) {
       if (turn !== loadRef.current) return;
       if (e instanceof UnauthorizedError) onError(e);
@@ -76,6 +87,12 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
     if (frame) frameRef.current?.contentWindow?.postMessage({ type: 'chaski-plugin-theme', frameId: frame.id, scheme, vars: themeVars(colors) }, '*');
   }, [frame, scheme, colors]);
   useEffect(sendTheme, [sendTheme]);
+
+  const version = file?.version;
+  useEffect(() => {
+    if (!frame || !version || version === readVersion.current) return;
+    frameRef.current?.contentWindow?.postMessage({ type: 'chaski-plugin-file', frameId: frame.id, file: pageFile(fileRef.current) }, '*');
+  }, [frame, version]);
 
   // A layout effect listens before the new frame can run, so a call made while the page loads is not missed.
   useLayoutEffect(() => {
@@ -101,10 +118,22 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
           // The browser's popup blocker requires that the user clicked.
           if (/^https?:/i.test(String(d.url))) window.open(String(d.url), '_blank', 'noopener,noreferrer');
           return;
+        case 'chaski-plugin-ask':
+          onAsk?.(String(d.text).slice(0, 4000));
+          return;
+        case 'chaski-plugin-read':
         case 'chaski-plugin-call': {
-          const reply = (result: object) => source.postMessage({ type: 'chaski-plugin-result', frameId: frame.id, reqId: d.reqId, ...result }, '*');
+          const shown = fileRef.current;
+          const reply = (result: object, transfer: Transferable[] = []) => source.postMessage({ type: 'chaski-plugin-result', frameId: frame.id, reqId: d.reqId, ...result }, '*', transfer);
           try {
-            const r = await api.callPlugin(pluginId, String(d.action), d.args);
+            if (d.type === 'chaski-plugin-read') {
+              if (!shown) throw new Error('No file is open');
+              const got = await api.readFile(shown.sessionId, shown.path);
+              readVersion.current = got.version;
+              reply({ result: got.data }, [got.data]);
+              return;
+            }
+            const r = await api.callPlugin(pluginId, String(d.action), d.args, shown && { session: shown.sessionId, path: shown.path, version: readVersion.current });
             reply({ result: r.json !== undefined ? r.json : r.text });
           } catch (err) {
             if (err instanceof UnauthorizedError) onError(err);
@@ -115,14 +144,14 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [frame, pluginId, load, onStartChat, onToast, onPalette, onError]);
+  }, [frame, pluginId, load, onStartChat, onToast, onPalette, onAsk, onError]);
 
   const missing = plugin?.missing_env ?? [];
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
       <Stack direction="row" alignItems="center" spacing={embedded ? 0.75 : 1.5} sx={{ px: embedded ? 1.5 : 2.5, py: embedded ? 0.75 : 1.25, borderBottom: `1px solid ${m3Tokens.outlineVariant}`, flexShrink: 0 }}>
-        <Typography component={embedded ? 'h2' : 'h1'} variant={embedded ? 'subtitle2' : 'subtitle1'} fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap>{plugin?.name || title || pluginId}</Typography>
+        <Typography component={embedded ? 'h2' : 'h1'} variant={embedded ? 'subtitle2' : 'subtitle1'} fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap title={file?.path}>{file?.name || plugin?.name || title || pluginId}</Typography>
         {missing.length > 0 && (
           <Tooltip title={`Set ${missing.join(', ')} in .env`}>
             <Chip size="small" color="warning" variant="outlined" label={`Missing env: ${missing.join(', ')}`} sx={{ maxWidth: '55%' }} />
@@ -140,8 +169,15 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Reload plugin">
-          <IconButton size="small" aria-label="Reload plugin" onClick={() => void load()}>
+        {file && (
+          <Tooltip title="Download">
+            <IconButton size="small" component="a" href={fileURL(file.sessionId, file.path)} download aria-label={`Download ${file.name}`}>
+              <DownloadIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+        <Tooltip title={file ? 'Reload document' : 'Reload plugin'}>
+          <IconButton size="small" aria-label={file ? 'Reload document' : 'Reload plugin'} onClick={() => void load()}>
             <RefreshIcon fontSize="small" />
           </IconButton>
         </Tooltip>

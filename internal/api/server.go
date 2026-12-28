@@ -301,9 +301,9 @@ func (s *Server) routes(mux *routeMux) {
 	})
 }
 
-// pagePolicy keeps sandboxed graphics and plugin pages, which are inline documents, from sending their frame to
-// another site.
-const pagePolicy = "frame-src 'none'"
+// pagePolicy lets the app embed same-origin site previews (/s/{id}/) while keeping inline
+// sandboxed graphics and plugin pages from navigating their frame to another origin.
+const pagePolicy = "frame-src 'self'"
 
 func spaHandler(staticFS fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(staticFS))

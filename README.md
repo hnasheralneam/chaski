@@ -25,8 +25,18 @@ Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` 
 - **Approvals & Credentials**: Configurable approval rules in the browser or Discord, plus secret forms (`request_credential`) the model never sees.
 - **Subagents, Background Jobs & Tasks**: Parallel subagents, background commands, scheduled reminders/tasks, and browser push notifications.
 - **Files, Wiki & Usage**: Edit diffs with undo, present-tense Git-tracked wiki, and per-model token/cache/speed stats.
+- **Office documents (plugin)**: Open PDF, Excel, Word, and PowerPoint files beside the chat, watch the agent change them, edit cells yourself, and undo any change. Run `chaski plugin install office`.
 - **Tools, MCP & Plugins**: Edit `system_prompt.md` and JSON tools in **Tools**, connect MCP servers, and install plugins (`chaski plugin install <id>` or drop into `data/plugins/`).
 - **Groups Relay & Discord (Optional)**: Connect **Groups** (`#/groups`) to a self-hosted [chaski-relay](https://github.com/hnasheralneam/chaski-relay) server, or bridge a Discord channel with 1-to-1 threads.
+
+## Office documents
+
+Install **Office** from Tools > Official plugins, or with `chaski plugin install office`. Then click an attached document, or a link to one in an answer, to open it beside the chat. Select cells or text and choose **Ask Chaski** to ask about them.
+
+- The plugin needs Node.js 22.13 or newer on the server. The container image has it.
+- With LibreOffice on the server, slides and older formats show as pages, documents convert to PDF, and formulas are recalculated after a change. Without it, slides show as text, and Excel recalculates when it opens the file.
+- The container image with LibreOffice has `-office` after its version. Install it with `CHASKI_IMAGE=ghcr.io/hnasheralneam/chaski:<version>-office`. An installation with its own `CHASKI_IMAGE` gets no automatic patches, so name the new version when you upgrade.
+- Attachments can be up to 100 MB. Documents over 64 MB can be downloaded, but the agent cannot change them.
 
 ## Desktop client preview
 

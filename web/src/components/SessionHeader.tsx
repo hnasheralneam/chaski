@@ -5,6 +5,7 @@ import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import FilesIcon from '@mui/icons-material/DifferenceOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import WebAssetIcon from '@mui/icons-material/WebAssetOutlined';
 import { useExperience } from '../lib/experience';
 import { compactNumber } from '../lib/format';
 import { m3Tokens } from '../theme/m3';
@@ -25,9 +26,12 @@ interface Props {
   onToggleDesktop?: () => void;
   desktopOpen?: boolean;
   desktopActive?: boolean;
+  /** Toggle for the side site preview panel, shown when the session published a site. */
+  onToggleSite?: () => void;
+  siteOpen?: boolean;
 }
 
-export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive }: Props) {
+export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive, onToggleSite, siteOpen }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { isDeveloper } = useExperience();
   const session = detail?.session ?? null;
@@ -59,6 +63,18 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
               {isMobile ? `${pct.toFixed(0)}%` : `${compactNumber(used)} / ${compactNumber(limit)}`}
             </Typography>
           </Stack>
+        </Tooltip>
+      )}
+      {session && onToggleSite && !isMobile && (
+        <Tooltip title={siteOpen ? 'Hide site preview' : 'Show site preview'}>
+          <IconButton
+            aria-label={siteOpen ? 'Hide site preview' : 'Show site preview'}
+            aria-pressed={Boolean(siteOpen)}
+            color={siteOpen ? 'primary' : 'default'}
+            onClick={onToggleSite}
+          >
+            <WebAssetIcon sx={{ fontSize: 21 }} />
+          </IconButton>
         </Tooltip>
       )}
       {session && onToggleDesktop && !isMobile && (
@@ -105,6 +121,12 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
             <ListItemIcon><FilesIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Changed files</ListItemText>
           </MenuItem>,
+          ...(onToggleSite ? [
+            <MenuItem key="site" onClick={() => { setAnchor(null); onToggleSite(); }}>
+              <ListItemIcon><WebAssetIcon fontSize="small" /></ListItemIcon>
+              <ListItemText>Site preview</ListItemText>
+            </MenuItem>,
+          ] : []),
           ...(onToggleDesktop ? [
             <MenuItem key="desktop" onClick={() => { setAnchor(null); onToggleDesktop(); }}>
               <ListItemIcon><DesktopIcon fontSize="small" /></ListItemIcon>

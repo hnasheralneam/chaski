@@ -1,0 +1,52 @@
+{
+  "name": "pdf_edit",
+  "description": "Merge, extract, delete, or rotate PDF pages, or fill in a form.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "pdf"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The PDF to write."
+      },
+      "operation": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "extract",
+          "delete_pages",
+          "rotate",
+          "fill_form"
+        ]
+      },
+      "inputs": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "PDFs to read. Default: path itself."
+      },
+      "pages": {
+        "type": "string",
+        "description": "Such as 1-3,7."
+      },
+      "degrees": {
+        "type": "integer"
+      },
+      "fields": {
+        "type": "object",
+        "description": "Form values by field name."
+      }
+    },
+    "required": [
+      "path",
+      "operation"
+    ]
+  }
+}

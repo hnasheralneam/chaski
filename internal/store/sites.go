@@ -64,7 +64,9 @@ func (s *Store) UpsertSite(ctx context.Context, site Site) (Site, error) {
 		return Site{}, errors.New("site kind must be static or server")
 	}
 	site.Visibility = strings.TrimSpace(strings.ToLower(site.Visibility))
-	if site.Visibility == "" {
+	// Publishing again without a visibility keeps the stored one, so an update cannot take a public site offline.
+	keepVisibility := site.Visibility == ""
+	if keepVisibility {
 		site.Visibility = "private"
 	}
 	if site.Visibility != "private" && site.Visibility != "public" {
@@ -81,10 +83,10 @@ func (s *Store) UpsertSite(ctx context.Context, site Site) (Site, error) {
 			root_dir     = EXCLUDED.root_dir,
 			port         = EXCLUDED.port,
 			spa_fallback = EXCLUDED.spa_fallback,
-			visibility   = EXCLUDED.visibility,
+			visibility   = CASE WHEN $10 THEN sites.visibility ELSE EXCLUDED.visibility END,
 			updated_at   = NOW()
 		RETURNING id, session_id, title, description, kind, root_dir, port, spa_fallback, visibility, created_at, updated_at`,
-		site.ID, site.SessionID, site.Title, site.Description, site.Kind, site.RootDir, site.Port, site.SPAFallback, site.Visibility,
+		site.ID, site.SessionID, site.Title, site.Description, site.Kind, site.RootDir, site.Port, site.SPAFallback, site.Visibility, keepVisibility,
 	).Scan(
 		&site.ID, &site.SessionID, &site.Title, &site.Description, &site.Kind,
 		&site.RootDir, &site.Port, &site.SPAFallback, &site.Visibility,
@@ -132,6 +134,7 @@ func (s *Store) ListSites(ctx context.Context) ([]Site, error) {
 	return out, rows.Err()
 }
 
+// UpdateSiteMeta changes how a site is presented. It leaves updated_at alone, which tells when it was last published.
 func (s *Store) UpdateSiteMeta(ctx context.Context, id string, title, description, visibility *string, spaFallback *bool) (Site, error) {
 	site, err := s.GetSite(ctx, id)
 	if err != nil {
@@ -153,7 +156,16 @@ func (s *Store) UpdateSiteMeta(ctx context.Context, id string, title, descriptio
 	if spaFallback != nil {
 		site.SPAFallback = *spaFallback
 	}
-	return s.UpsertSite(ctx, site)
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE sites SET title = $2, description = $3, visibility = $4, spa_fallback = $5 WHERE id = $1`,
+		id, site.Title, site.Description, site.Visibility, site.SPAFallback)
+	if err != nil {
+		return Site{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Site{}, ErrSiteNotFound
+	}
+	return site, nil
 }
 
 func (s *Store) DeleteSite(ctx context.Context, id string) error {

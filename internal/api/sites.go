@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"chaski/internal/agent"
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
@@ -171,6 +172,11 @@ func validateSiteConfig(kind, rootDir string, port int) (string, error) {
 	}
 }
 
+// sitesChanged tells every open page to load the sites again.
+func (s *Server) sitesChanged() {
+	s.agent.Broadcast(agent.StreamEvent{Type: "sites_updated"})
+}
+
 func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
 	sites, err := s.store.ListSites(r.Context())
 	if err != nil {
@@ -251,6 +257,7 @@ func (s *Server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.sitesChanged()
 	cc := s.getSiteCloudConfig(r.Context())
 	writeJSON(w, http.StatusCreated, s.buildSiteResponse(r.Context(), site, cc, true))
 }
@@ -276,6 +283,7 @@ func (s *Server) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.sitesChanged()
 	cc := s.getSiteCloudConfig(r.Context())
 	writeJSON(w, http.StatusOK, s.buildSiteResponse(r.Context(), site, cc, true))
 }
@@ -289,6 +297,7 @@ func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.sitesChanged()
 	writeOK(w)
 }
 
@@ -330,12 +339,21 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	// Make site public automatically when sharing to a Relay group so members can view it.
-	if site.Visibility != "public" {
+	cc := s.getSiteCloudConfig(r.Context())
+	hosted := cc.Enabled && cc.BaseURL != ""
+	if !hosted && mode == "view" {
+		writeErr(w, http.StatusBadRequest, errors.New("view-only sharing needs public hosting, because group members cannot reach this server's preview"))
+		return
+	}
+	// Members view the site at its public address, so sharing publishes it. Without hosting there is no such address.
+	if hosted && site.Visibility != "public" {
 		pub := "public"
-		if updated, err := s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &pub, nil); err == nil {
-			site = updated
+		updated, err := s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &pub, nil)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
 		}
+		site = updated
 	}
 	scopeType, scopeID := "channel", ch.RemoteID
 	if ch.Kind == "dm" && ch.PeerMemberID != "" {
@@ -352,9 +370,9 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	cc := s.getSiteCloudConfig(r.Context())
-	shareURL := "/s/" + site.ID + "/"
-	if cc.Enabled && cc.BaseURL != "" {
+	s.sitesChanged()
+	shareURL := ""
+	if hosted {
 		shareURL = cc.BaseURL + "/" + site.ID + "/"
 	}
 	modeLabel := "view-only"
@@ -362,7 +380,10 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		modeLabel = "edit mode"
 	}
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "Shared app: **%s** (%s)\n%s", site.Title, modeLabel, shareURL)
+	fmt.Fprintf(&msg, "Shared app: **%s** (%s)", site.Title, modeLabel)
+	if shareURL != "" {
+		msg.WriteString("\n" + shareURL)
+	}
 	if note := strings.TrimSpace(req.Note); note != "" {
 		fmt.Fprintf(&msg, "\n\n%s", note)
 	}
@@ -389,6 +410,7 @@ func (s *Server) handleDeleteSiteGrant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	s.sitesChanged()
 	writeOK(w)
 }
 
@@ -410,12 +432,25 @@ func (s *Server) handleSitePreview(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	ticket, path := cutSiteTicket(rest)
+	if !validSiteTicket(id, ticket, time.Now()) {
+		if !s.isAuthorized(r) {
+			writeErr(w, http.StatusUnauthorized, errors.New("unauthorized"))
+			return
+		}
+		target := url.URL{Path: "/s/" + id + "/~" + newSiteTicket(id, time.Now()) + "/" + path, RawQuery: r.URL.RawQuery}
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
+		return
+	}
+	// Only holders of the ticket get here, and the sandboxed page itself counts as another origin.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	// Sandbox local preview so user JS cannot touch Chaski's own origin/session.
 	w.Header().Set("Content-Security-Policy", sitePreviewCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	baseHref := "/s/" + id + "/"
-	s.serveSiteRuntime(w, r, site, rest, baseHref)
+	baseHref := "/s/" + id + "/~" + ticket + "/"
+	s.serveSiteRuntime(w, r, site, path, baseHref)
 }
 
 // handlePublicSite serves a published site to chaski-cloud (sites.mychaski.dev) via Bearer AppToken.
@@ -489,13 +524,15 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 		return
 	}
 
+	// Builds reuse file names, so browsers must check for a newer file after each publish.
+	w.Header().Set("Cache-Control", "no-cache")
+
 	// Inject <base href="..."> into HTML files without an existing <base> tag so
 	// relative assets resolve cleanly under both /s/{id}/ and sites.mychaski.dev/{uid}/{id}/.
 	if baseHref != "" && strings.HasSuffix(strings.ToLower(clean), ".html") && fi.Size() <= maxHTMLInject {
 		raw, err := io.ReadAll(io.LimitReader(f, maxHTMLInject+1))
 		if err == nil && int64(len(raw)) <= maxHTMLInject {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-cache")
 			_, _ = w.Write(injectBaseTag(raw, baseHref))
 			return
 		}
@@ -540,6 +577,9 @@ func (s *Server) serveProxySite(w http.ResponseWriter, r *http.Request, site sto
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del("Set-Cookie")
+			if w.Header().Get("Access-Control-Allow-Origin") != "" {
+				resp.Header.Del("Access-Control-Allow-Origin") // browsers refuse the header twice
+			}
 			return nil
 		},
 		FlushInterval: -1,

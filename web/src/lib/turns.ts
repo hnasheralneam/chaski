@@ -152,6 +152,7 @@ function toTurn({ user, events }: Draft): Turn {
         items.push({ type: 'compaction', event: ev });
         break;
       case 'file/undo':
+      case 'file/edit':
       case 'system/notice':
         items.push({ type: 'notice', event: ev });
         break;

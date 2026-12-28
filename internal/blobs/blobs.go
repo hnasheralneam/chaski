@@ -13,6 +13,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ const (
 	maxImagePixels = 50_000_000
 	maxImageSide   = 1568
 	maxImageBytes  = 1 << 20
+	maxImageUpload = 16 << 20
 )
 
 // ErrNotImage is returned for data in no supported image format.
@@ -164,9 +166,14 @@ func (s *Store) DataURL(a store.Attachment) (string, error) {
 	return url, nil
 }
 
-// Receive stores a file the user sent. Images become part of the conversation; anything else is saved under its
-// own name in the uploads folder, where the agent can open it.
+// Receive stores a file the user sent; see ReceiveFrom.
 func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.Attachment, error) {
+	return s.ReceiveFrom(ctx, bytes.NewReader(data), name)
+}
+
+// ReceiveFrom stores a file the user sent. Images become part of the conversation; anything else is saved under its
+// own name in the uploads folder, where the agent can open it. Large files never have to fit in memory.
+func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (store.Attachment, error) {
 	name = filepath.Base(filepath.Clean("/" + name))
 	if name == "/" || name == "." {
 		name = "file"
@@ -174,21 +181,44 @@ func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.At
 	if len(name) > 255 {
 		return store.Attachment{}, errors.New("filename is too long (maximum 255 bytes)")
 	}
-	img, err := s.PutImage(ctx, data, name)
-	if !errors.Is(err, ErrNotImage) {
-		return img, err
+	head, err := io.ReadAll(io.LimitReader(r, maxImageUpload+1))
+	if err != nil {
+		return store.Attachment{}, err
+	}
+	if len(head) == 0 {
+		return store.Attachment{}, errors.New("the file is empty")
+	}
+	if len(head) <= maxImageUpload {
+		img, err := s.PutImage(ctx, head, name)
+		if !errors.Is(err, ErrNotImage) {
+			return img, err
+		}
 	}
 	s.files.RLock()
 	defer s.files.RUnlock()
-	sha, kind := Hash(data), http.DetectContentType(data)
+	uploads := filepath.Dir(s.uploadDir(Hash(nil)))
+	if err := os.MkdirAll(uploads, 0o700); err != nil {
+		return store.Attachment{}, err
+	}
+	tmp, err := os.CreateTemp(uploads, ".receiving-*")
+	if err != nil {
+		return store.Attachment{}, err
+	}
+	defer os.Remove(tmp.Name())
+	sum := sha256.New()
+	size, err := io.Copy(io.MultiWriter(tmp, sum), io.MultiReader(bytes.NewReader(head), r))
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return store.Attachment{}, err
+	}
+	sha, kind := hex.EncodeToString(sum.Sum(nil)), http.DetectContentType(head)
 	path := filepath.Join(s.uploadDir(sha), name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return store.Attachment{}, err
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return store.Attachment{}, err
 	}
-	if err := s.db.PutBlob(ctx, sha, kind, int64(len(data)), path); err != nil {
+	if err := s.db.PutBlob(ctx, sha, kind, size, path); err != nil {
 		return store.Attachment{}, err
 	}
 	return store.Attachment{SHA256: sha, Mime: kind, Name: name, Path: path}, nil

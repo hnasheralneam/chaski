@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { Box, ButtonBase, Collapse, Typography } from '@mui/material';
+import { Box, ButtonBase, Typography } from '@mui/material';
 import ThinkIcon from '@mui/icons-material/PsychologyOutlined';
 import { m3Tokens } from '../theme/m3';
 import { Markdown } from './Markdown';
@@ -25,6 +25,7 @@ export const ThinkingRow = memo(function ThinkingRow({ text, live = false }: { t
   return (
     <Box sx={{ my: 0.5 }}>
       <ButtonBase
+        disableRipple
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         sx={{ maxWidth: '100%', height: 32, gap: 0.75, pr: 1, borderRadius: '16px', justifyContent: 'flex-start', color: 'text.secondary', '&:hover, &.Mui-focusVisible': { color: 'text.primary' } }}
@@ -33,12 +34,19 @@ export const ThinkingRow = memo(function ThinkingRow({ text, live = false }: { t
         <Typography variant="body2" sx={{ flexShrink: 0 }}>{live ? 'Thinking' : 'Thought'}</Typography>
         {!open && <Typography variant="body2" noWrap sx={{ minWidth: 0, opacity: 0.8, ...(live && shimmer) }}>{summary(text, live)}</Typography>}
       </ButtonBase>
-      {live ? (
-        open && <Box sx={{ pl: 2.75, py: 0.5, color: 'text.secondary', '& > *': { fontSize: 13.5 } }}><Markdown text={text} streaming /></Box>
-      ) : (
-        <Collapse in={open} timeout={150} unmountOnExit>
-          <Box sx={{ pl: 2.75, py: 0.5, color: 'text.secondary', '& > *': { fontSize: 13.5 } }}><Markdown text={text} /></Box>
-        </Collapse>
+      {open && (
+        <Box
+          sx={{
+            pl: 2.75,
+            py: 0.5,
+            color: 'text.secondary',
+            '& > *': { fontSize: 13.5 },
+            animation: 'thinkingFadeIn 150ms ease-out',
+            '@keyframes thinkingFadeIn': { from: { opacity: 0 }, to: { opacity: 1 } },
+          }}
+        >
+          <Markdown text={text} streaming={live} />
+        </Box>
       )}
     </Box>
   );

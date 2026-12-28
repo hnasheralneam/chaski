@@ -5,11 +5,13 @@ interface Props {
   title: string;
   body: string;
   confirmLabel: string;
+  /** False for a choice that deserves a second look but destroys nothing. */
+  destructive?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDialog({ open, title, body, confirmLabel, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ open, title, body, confirmLabel, destructive = true, onConfirm, onClose }: Props) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>{title}</DialogTitle>
@@ -18,7 +20,7 @@ export function ConfirmDialog({ open, title, body, confirmLabel, onConfirm, onCl
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose}>Cancel</Button>
-        <Button color="error" variant="contained" onClick={onConfirm}>{confirmLabel}</Button>
+        <Button color={destructive ? 'error' : 'primary'} variant="contained" onClick={onConfirm}>{confirmLabel}</Button>
       </DialogActions>
     </Dialog>
   );

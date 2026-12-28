@@ -49,6 +49,14 @@ func (p *loaded) load(dotEnv map[string]string) error {
 	if p.uiPath, err = resolveUI(p.dir, p.manifest.UI); err != nil {
 		return err
 	}
+	for _, ext := range p.manifest.Opens {
+		if !extPattern.MatchString(ext) {
+			return fmt.Errorf("opens: %q is not a file extension such as .pdf", ext)
+		}
+	}
+	if len(p.manifest.Opens) > 0 && p.uiPath == "" {
+		return errors.New("opens needs a page (ui/index.html) to show the files")
+	}
 	if info, err := os.Stat(filepath.Join(p.dir, "skill.md")); err == nil && !info.IsDir() {
 		p.skillPath = filepath.Join(p.dir, "skill.md")
 	}

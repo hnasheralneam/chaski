@@ -44,8 +44,11 @@ input,textarea,select{font:inherit;color:var(--fg);background:var(--surface);bor
 a{color:var(--primary);}`;
 }
 
-const bridge = (frameId: string, network: string[], vncProxy = '') => `<script>(function(){
-var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null);
+/** The file that a page shows, as the page gets to know it. */
+export interface PluginFile { name: string; path: string; version: string }
+
+const bridge = (frameId: string, network: string[], vncProxy = '', file: PluginFile | null = null) => `<script>(function(){
+var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null),watchers=[];
 function send(type,data){parent.postMessage(Object.assign({type:'chaski-plugin-'+type,frameId:frameId},data),'*');}
 window.addEventListener('message',function(e){
   var d=e.data;if(e.source!==parent||!d||d.frameId!==frameId)return;
@@ -53,6 +56,8 @@ window.addEventListener('message',function(e){
     var r=document.documentElement;
     r.style.colorScheme=d.scheme;
     Object.keys(d.vars).forEach(function(k){r.style.setProperty(k,d.vars[k]);});
+  }else if(d.type==='chaski-plugin-file'){
+    window.chaski.file=d.file;watchers.forEach(function(w){w(d.file);});
   }else if(d.type==='chaski-plugin-result'&&pending[d.reqId]){
     var p=pending[d.reqId];delete pending[d.reqId];
     if(d.error!==undefined)p.reject(new Error(d.error));else p.resolve(d.result);
@@ -65,14 +70,21 @@ document.addEventListener('click',function(e){
 window.addEventListener('keydown',function(e){
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();send('palette');}
 });
+function request(type,data){
+  return new Promise(function(resolve,reject){
+    var reqId=++seq;pending[reqId]={resolve:resolve,reject:reject};
+    send(type,Object.assign({reqId:reqId},data));
+  });
+}
 window.chaski={
+  file:${JSON.stringify(file).replace(/</g, '\\u003c')},
+  onFile:function(fn){watchers.push(fn);},
+  readFile:function(){return request('read',{});},
+  ask:function(text){send('ask',{text:String(text||'')});},
   network:${JSON.stringify(network.filter((n) => ORIGIN.test(n)))},
   vncProxy:${JSON.stringify(vncProxy)},
   call:function(action,args){
-    return new Promise(function(resolve,reject){
-      var reqId=++seq;pending[reqId]={resolve:resolve,reject:reject};
-      send('call',{reqId:reqId,action:String(action),args:args===undefined?{}:args});
-    });
+    return request('call',{action:String(action),args:args===undefined?{}:args});
   },
   openChat:function(prompt,title){send('chat',{prompt:String(prompt||''),title:title?String(title):''});},
   toast:function(message){send('toast',{message:String(message||'')});},
@@ -84,7 +96,7 @@ window.chaski={
  * The document of a plugin's frame. The policy, theme, and bridge come before everything the plugin wrote, so nothing
  * in it can run ahead of them. The parser merges a later <html>, <head>, or <body> tag into the document.
  */
-export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = ''): string {
+export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = '', file: PluginFile | null = null): string {
   let extraOrigins: string[] = [];
   if (vncProxy) {
     try {
@@ -98,5 +110,5 @@ export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors:
       vncProxy = '';
     }
   }
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy)}${html}`;
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy, file)}${html}`;
 }

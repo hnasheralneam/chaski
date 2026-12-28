@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,8 +30,11 @@ func (a *SessionActor) userPayload(sess *store.Session, msg QueuedMessage, event
 	}
 	files := a.instructions(sess)
 	blocks = append(blocks, instructionNews(files, surface)...)
-	if undone := undoneSinceLastMessage(events); len(undone) > 0 {
+	if undone := pathsSinceLastMessage(events, store.KindFileUndo); len(undone) > 0 {
 		blocks = append(blocks, "[The user undid your changes to: "+strings.Join(undone, ", ")+"]")
+	}
+	if edited := pathsSinceLastMessage(events, store.KindFileEdit); len(edited) > 0 {
+		blocks = append(blocks, "[The user edited: "+strings.Join(edited, ", ")+"]")
 	}
 	for _, at := range msg.Attachments {
 		if !at.IsImage() {
@@ -110,17 +114,18 @@ func (a *SessionActor) volatileContext(sess *store.Session) string {
 	return line
 }
 
-func undoneSinceLastMessage(events []store.Event) []string {
+// pathsSinceLastMessage lists the files that events of a kind name since the agent was last told, each once.
+func pathsSinceLastMessage(events []store.Event, kind string) []string {
 	var paths []string
 	for _, ev := range events {
 		switch ev.Kind {
 		case store.KindUserMessage, store.KindRunResumed:
 			paths = nil
-		case store.KindFileUndo:
+		case kind:
 			var p struct {
 				Path string `json:"path"`
 			}
-			if json.Unmarshal(ev.Payload, &p) == nil {
+			if json.Unmarshal(ev.Payload, &p) == nil && !slices.Contains(paths, p.Path) {
 				paths = append(paths, p.Path)
 			}
 		}

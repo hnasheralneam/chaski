@@ -67,6 +67,12 @@ export function writeDraft(id: string, draft: MessageDraft) {
 
 export const clearDraft = (id: string) => writeDraft(id, EMPTY);
 
+/** Adds a suggested prompt after anything already typed, for the user to review and send. */
+export function appendDraft(id: string, prompt: string) {
+  const draft = readDraft(id);
+  writeDraft(id, { ...draft, text: draft.text.trim() ? `${draft.text}\n${prompt}` : prompt });
+}
+
 /** The draft of a session, kept current wherever it is changed. */
 export function useDraft(id: string): MessageDraft {
   return useSyncExternalStore((onChange) => { listeners.add(onChange); return () => { listeners.delete(onChange); }; }, () => readDraft(id));

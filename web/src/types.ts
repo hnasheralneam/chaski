@@ -346,6 +346,8 @@ export interface PluginSummary {
   nav: string;
   has_ui: boolean;
   has_skill: boolean;
+  /** Extensions, such as ".pdf", of the files its page shows beside a chat. */
+  opens?: string[];
   enabled: boolean;
   tools: string[];
   actions: string[];

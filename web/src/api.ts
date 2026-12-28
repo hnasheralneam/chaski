@@ -239,6 +239,18 @@ export const api = {
     req<DiscordStatus>('/api/config/discord', { method: 'PUT', body: JSON.stringify(body) }),
   removeDiscord: () => req<DiscordStatus>('/api/config/discord', { method: 'DELETE' }),
 
+  /** The state a file is in now; it differs after every change. */
+  fileVersion: async (sessionId: string, path: string): Promise<string> => {
+    const res = await reach(fileURL(sessionId, path), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, 'The file cannot be read');
+    return versionOf(res);
+  },
+  readFile: async (sessionId: string, path: string): Promise<{ data: ArrayBuffer; version: string }> => {
+    const res = await reach(fileURL(sessionId, path), { credentials: 'same-origin', cache: 'no-cache' });
+    if (res.status === 401) throw new UnauthorizedError('unauthorized');
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.error || 'The file cannot be read');
+    return { data: await res.arrayBuffer(), version: versionOf(res) };
+  },
   upload: (file: File) =>
     req<Attachment>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
   decide: (id: string, decision: Decision, note = '', answers?: QuestionAnswer[]) =>
@@ -287,8 +299,9 @@ export const api = {
   updatePlugin: (id: string, change: { enabled?: boolean; approve?: PluginGrant }) =>
     req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(change) }),
   pluginUI: (id: string) => req<PluginUI>(`/api/plugins/${encodeURIComponent(id)}/ui`),
-  callPlugin: (id: string, action: string, args: unknown = {}) =>
-    req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
+  /** Runs a page action. With a file it works on that file only, and fails if the file is not in the given version. */
+  callPlugin: (id: string, action: string, args: unknown = {}, file?: { session: string; path: string; version: string }) =>
+    req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}${file ? `?${new URLSearchParams(file)}` : ''}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
 
   notices: () => req<{ notices: Notice[] }>('/api/notices'),
   readNotices: (ids: number[]) => req('/api/notices/read', { method: 'POST', body: JSON.stringify({ ids }) }),
@@ -358,6 +371,7 @@ export const api = {
 export type Decision = 'allow' | 'session' | 'deny' | 'answer';
 
 export const blobURL = (a: Attachment) => `/api/blobs/${a.sha256}`;
+const versionOf = (res: Response) => (res.headers.get('ETag') ?? '').replace(/^W\/|"/g, '');
 export const fileURL = (sessionId: string, path: string) => `/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
 export const backupURL = '/api/backup/export';
 export const exportURL = (sessionId: string, format: 'md' | 'json') => `/api/sessions/${sessionId}/export?format=${format}`;

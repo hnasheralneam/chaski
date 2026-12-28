@@ -22,7 +22,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.isAuthorized(r) {
+		if s.isAuthorized(r) || hasSiteTicket(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

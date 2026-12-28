@@ -1,0 +1,27 @@
+{
+  "name": "office_export",
+  "description": "Convert a document to the format of path: pdf, docx, xlsx, pptx, or csv.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "export"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string",
+        "description": "The file to write."
+      }
+    },
+    "required": [
+      "input",
+      "path"
+    ]
+  }
+}

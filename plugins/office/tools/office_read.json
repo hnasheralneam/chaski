@@ -1,0 +1,33 @@
+{
+  "name": "office_read",
+  "description": "Read a PDF, Excel, CSV, Word, or PowerPoint file: text by page or slide, cells with their formulas, and form fields.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "read"
+  ],
+  "timeout_sec": 120,
+  "read_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "pages": {
+        "type": "string",
+        "description": "PDF pages, such as 1-3,7."
+      },
+      "sheet": {
+        "type": "string"
+      },
+      "range": {
+        "type": "string",
+        "description": "Cells, such as A1:F40."
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

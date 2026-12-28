@@ -5,8 +5,9 @@ import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
 import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
+import { baseName, lastDocument, openerFor, type OpenDocument } from '../lib/documents';
 import { siteUsage } from '../lib/sites';
-import { NEW_SESSION, readDraft, restoreDraft, writeDraft } from '../lib/drafts';
+import { NEW_SESSION, appendDraft, restoreDraft } from '../lib/drafts';
 import type { Tip } from '../lib/tips';
 import type { Unsent } from '../lib/recovery';
 import { parseCommand } from '../lib/commands';
@@ -17,6 +18,7 @@ import { ApprovalCard } from './ApprovalCard';
 import type { AsideQuestion } from './AsideCard';
 import { CredentialCard } from './CredentialCard';
 import { DesktopPanel, DesktopPill } from './DesktopPanel';
+import { DocumentContext, DocumentPanel } from './DocumentPanel';
 import { SitePanel } from './SitePanel';
 import { QuestionCard } from './QuestionCard';
 import { Composer, type SendMode } from './Composer';
@@ -49,6 +51,8 @@ interface Props {
   /** Runs already pass the step limit by themselves. */
   autoContinue: boolean;
   focusSeq?: number;
+  /** A site to show beside its session, as chosen on the Sites page. */
+  siteFocus?: { sessionId: string; siteId: string } | null;
   isMobile: boolean;
   actions: SessionActions;
   onOpen: (id: string) => void;
@@ -60,6 +64,8 @@ interface Props {
   onError: (e: unknown) => void;
   /** The enabled desktop plugin, when available to show in the side panel or bottom sheet. */
   desktopPlugin?: PluginSummary;
+  /** Some of these open kinds of files beside the chat. */
+  plugins: PluginSummary[];
   onOpenPlugin: (id: string) => void;
   onStartPluginChat: (prompt: string, title?: string) => void;
   onToast: (msg: string) => void;
@@ -119,7 +125,7 @@ const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
+export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, siteFocus, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, plugins, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
   const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
   const wideDesktop = useMediaQuery('(min-width:1200px)');
   const [chosen, setChosen] = useState<Partial<Options>>({});
@@ -127,6 +133,10 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const [filesOpen, setFilesOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [siteOpen, setSiteOpen] = useState(false);
+  const [shownDocument, setShownDocument] = useState<OpenDocument | null>(null);
+  const seenDocument = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
+  const [chosenSite, setChosenSite] = useState<string | null>(null);
+  const siteFocusRef = useRef<typeof siteFocus>(null);
   const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const lastSeenSiteRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const [aside, setAside] = useState<AsideQuestion | null>(null);
@@ -137,6 +147,8 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const events = useMemo(() => (all ? activeEvents(all) : NO_EVENTS), [all]);
   const desktop = useMemo(() => desktopUsage(events), [events]);
   const activeSite = useMemo(() => siteUsage(events), [events]);
+  const activeDocument = useMemo(() => lastDocument(events, plugins), [events, plugins]);
+  const shownSite = chosenSite ?? activeSite.siteId;
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
   const id = session?.id;
@@ -146,10 +158,21 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   useEffect(() => {
     setDesktopOpen(false);
     setSiteOpen(false);
+    setChosenSite(null);
+    setShownDocument(null);
     setFilesOpen(false);
     lastSeenDesktopRef.current = { sessionId, seq: 0 };
     lastSeenSiteRef.current = { sessionId, seq: 0 };
   }, [sessionId]);
+
+  // Runs after the reset above, and once per choice, so that a panel closed since stays closed.
+  useEffect(() => {
+    if (!siteFocus || siteFocus.sessionId !== sessionId || siteFocusRef.current === siteFocus) return;
+    siteFocusRef.current = siteFocus;
+    setDesktopOpen(false);
+    setChosenSite(siteFocus.siteId);
+    setSiteOpen(true);
+  }, [siteFocus, sessionId]);
 
   useEffect(() => {
     if (!detail || detail.session.id !== sessionId || !activeSite.siteId || activeSite.lastSeq === 0) return;
@@ -160,10 +183,13 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     }
     if (activeSite.lastSeq > seen.seq) {
       lastSeenSiteRef.current = { sessionId, seq: activeSite.lastSeq };
-      setDesktopOpen(false);
-      setSiteOpen(true);
+      setChosenSite(null);
+      if (!desktopPlugin || activeSite.lastSeq >= desktop.lastSeq) {
+        setDesktopOpen(false);
+        setSiteOpen(true);
+      }
     }
-  }, [detail, sessionId, activeSite.siteId, activeSite.lastSeq]);
+  }, [detail, sessionId, activeSite.siteId, activeSite.lastSeq, desktopPlugin, desktop.lastSeq]);
 
   useEffect(() => {
     if (!desktopPlugin || !detail || detail.session.id !== sessionId) return;
@@ -171,14 +197,40 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     const seen = lastSeenDesktopRef.current;
     if (seen.sessionId !== sessionId) {
       lastSeenDesktopRef.current = { sessionId, seq: desktop.lastSeq };
-      if (!isMobile && desktop.active) setDesktopOpen(true);
+      if (!isMobile && desktop.active && desktop.lastSeq >= activeSite.lastSeq) {
+        setSiteOpen(false);
+        setDesktopOpen(true);
+      }
       return;
     }
     if (desktop.lastSeq > seen.seq) {
       lastSeenDesktopRef.current = { sessionId, seq: desktop.lastSeq };
-      if (!isMobile) setDesktopOpen(true);
+      if (!isMobile && desktop.lastSeq >= activeSite.lastSeq) {
+        setSiteOpen(false);
+        setDesktopOpen(true);
+      }
     }
-  }, [desktopPlugin, detail, sessionId, desktop.lastSeq, desktop.active, isMobile]);
+  }, [desktopPlugin, detail, sessionId, desktop.lastSeq, desktop.active, isMobile, activeSite.lastSeq]);
+
+  const openDocument = useCallback((path: string, name = baseName(path)) => {
+    setDesktopOpen(false);
+    setSiteOpen(false);
+    setFilesOpen(false);
+    setShownDocument({ path, name });
+  }, []);
+  const documents = useMemo(() => ({ canOpen: (name: string) => Boolean(openerFor(plugins, name)), open: openDocument }), [plugins, openDocument]);
+  const documentPlugin = shownDocument ? openerFor(plugins, shownDocument.name) : undefined;
+
+  // What the agent just made or changed comes into view, but nothing opens by itself on returning to a session.
+  useEffect(() => {
+    if (!detail || detail.session.id !== sessionId) return;
+    const seen = seenDocument.current, seq = activeDocument?.seq ?? 0;
+    seenDocument.current = { sessionId, seq };
+    if (seen.sessionId === sessionId && activeDocument && seq > seen.seq && !isMobile) openDocument(activeDocument.path);
+  }, [detail, sessionId, activeDocument, isMobile, openDocument]);
+
+  // One panel at a time: another that opens takes the place of the document.
+  useEffect(() => { if (desktopOpen || siteOpen) setShownDocument(null); }, [desktopOpen, siteOpen]);
 
   // Warm the chat view chunk after first paint (or right away when opening a session).
   useEffect(() => {
@@ -284,8 +336,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const stop = (target: string) => attempt(() => api.stopSession(target));
   // A tip puts its prompt in the draft, after anything already typed; the user reviews and sends.
   const pickTip = (tip: Tip) => {
-    const draft = readDraft(NEW_SESSION);
-    writeDraft(NEW_SESSION, { ...draft, text: draft.text.trim() ? `${draft.text}\n${tip.prompt}` : tip.prompt });
+    appendDraft(NEW_SESSION, tip.prompt);
     setFocusTick((t) => t + 1);
   };
   const recent = [...new Set([defaults.workspace_path, ...sessions.map((s) => s.workspace_path)])];
@@ -433,6 +484,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   ) : null;
 
   return (
+    <DocumentContext.Provider value={documents}>
     <Stack direction="row" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
       <Stack sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
         <SessionHeader
@@ -443,9 +495,11 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           onOpenDrawer={onOpenDrawer}
           onOpenFiles={() => setFilesOpen(true)}
           onOpenParent={onOpen}
-          onToggleDesktop={canShowDesktop ? () => setDesktopOpen((v) => !v) : undefined}
+          onToggleDesktop={canShowDesktop ? () => { setSiteOpen(false); setDesktopOpen((v) => !v); } : undefined}
           desktopOpen={desktopOpen}
           desktopActive={desktop.active}
+          onToggleSite={shownSite ? () => { setDesktopOpen(false); setSiteOpen((v) => !v); } : undefined}
+          siteOpen={siteOpen}
         />
         {!showingChat && !loadError && opening ? opening : null}
         {!sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : null}
@@ -511,17 +565,45 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         )}
       </Stack>
       {desktopPanel}
-      {activeSite.siteId && (
+      {sessionId && shownDocument && documentPlugin && (
+        <DocumentPanel
+          open
+          isMobile={isMobile}
+          docked={wideDesktop}
+          sessionId={sessionId}
+          document={shownDocument}
+          plugin={documentPlugin}
+          tick={all?.[all.length - 1]?.seq ?? 0}
+          onAsk={readOnly ? undefined : (text) => {
+            appendDraft(sessionId, text);
+            setFocusTick((t) => t + 1);
+            if (!wideDesktop) setShownDocument(null);
+          }}
+          onClose={() => setShownDocument(null)}
+          onStartChat={onStartPluginChat}
+          onToast={onToast}
+          onPalette={onPalette}
+          onError={onError}
+        />
+      )}
+      {shownSite && (
         <SitePanel
           open={siteOpen}
           isMobile={isMobile}
           docked={wideDesktop}
-          siteId={activeSite.siteId}
+          siteId={shownSite}
+          version={live.sitesVersion}
+          onAsk={readOnly ? undefined : (prompt) => {
+            appendDraft(sessionId ?? NEW_SESSION, prompt);
+            setFocusTick((t) => t + 1);
+            if (!wideDesktop) setSiteOpen(false);
+          }}
           onClose={() => setSiteOpen(false)}
           onToast={onToast}
           onError={onError}
         />
       )}
     </Stack>
+    </DocumentContext.Provider>
   );
 }

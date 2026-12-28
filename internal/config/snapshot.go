@@ -64,10 +64,12 @@ type ToolSpec struct {
 	Command     []string        `json:"command,omitempty"`
 	URL         string          `json:"url,omitempty"`
 	TimeoutSec  int             `json:"timeout_sec,omitempty"`
-	// ReadOnly is set for MCP tools whose server says they change nothing.
+	// ReadOnly is set for MCP and plugin tools whose server or author says they change nothing.
 	ReadOnly bool `json:"read_only,omitempty"`
 	// UIOnly marks a plugin action callable from its UI but hidden from the model.
 	UIOnly bool `json:"ui_only,omitempty"`
+	// Writes names the argument that holds the path of the file an exec tool writes, so the change can be undone.
+	Writes string `json:"writes,omitempty"`
 	// PluginID and BaseDir are set for tools loaded from a plugin directory.
 	PluginID string `json:"plugin_id,omitempty"`
 	BaseDir  string `json:"base_dir,omitempty"`

@@ -84,6 +84,7 @@ export function useSessions(
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const [live] = useState(() => new Feed<Live>({ streaming: NOTHING, output: {} }));
   const [schedulesVersion, setSchedulesVersion] = useState(0);
+  const [sitesVersion, setSitesVersion] = useState(0);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [pluginsVersion, setPluginsVersion] = useState(0);
   const [noticesVersion, setNoticesVersion] = useState(0);
@@ -395,6 +396,9 @@ export function useSessions(
         case 'schedules_updated':
           setSchedulesVersion((v) => v + 1);
           return;
+        case 'sites_updated':
+          setSitesVersion((v) => v + 1);
+          return;
         case 'settings_updated':
           checkRef.current = true;
           setSettingsVersion((v) => v + 1);
@@ -513,6 +517,7 @@ export function useSessions(
         // Anything may have changed while the socket was down.
         checkRef.current = true;
         childrenRef.current = true;
+        setSitesVersion((v) => v + 1);
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
         setNoticesVersion((v) => v + 1);
@@ -532,5 +537,5 @@ export function useSessions(
     };
   }, [ready, refreshDetail, refreshSessions, nextPeerEventAt]);
 
-  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, sitesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
 }

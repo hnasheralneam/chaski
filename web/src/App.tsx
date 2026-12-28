@@ -7,7 +7,7 @@ import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, Di
 import { api, type BootstrapResponse, type UpdateStatus, UnauthorizedError } from './api';
 import { modelChoices } from './lib/models';
 import type { SettingsResponse, SettingsSectionTitle } from './lib/settings';
-import { clearDraft } from './lib/drafts';
+import { NEW_SESSION, appendDraft, clearDraft } from './lib/drafts';
 import { applyServerAppearance, setAppearanceSaver, toServerAppearance, useColors } from './theme/appearance';
 import { m3Tokens, useScheme } from './theme/m3';
 import type { Notice, PluginSummary, Session, SessionEvent } from './types';
@@ -295,6 +295,18 @@ export function App() {
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const openChat = useCallback((id: string) => openSession(id), [openSession]);
 
+  const [siteFocus, setSiteFocus] = useState<{ sessionId: string; siteId: string } | null>(null);
+  const openSiteChat = useCallback((sid: string, siteId: string) => {
+    setSiteFocus({ sessionId: sid, siteId });
+    openSession(sid);
+  }, [openSession]);
+  /** Opens a chat with a prompt waiting in its composer. */
+  const draftChat = useCallback((prompt: string, sid?: string) => {
+    appendDraft(sid ?? NEW_SESSION, prompt);
+    if (sid) openSession(sid);
+    else navigate('chat', null);
+  }, [navigate, openSession]);
+
   useEffect(() => setInspect(null), [view]);
 
   // The browser's own bars take the color behind the panes.
@@ -526,6 +538,7 @@ export function App() {
                   showThinking={config?.settings.show_thinking ?? false}
                   autoContinue={config?.settings.auto_continue ?? true}
                   focusSeq={focusSeq}
+                  siteFocus={siteFocus}
                   isMobile={isMobile}
                   actions={actions}
                   onOpen={openChat}
@@ -535,6 +548,7 @@ export function App() {
                   attempt={attempt}
                   onError={onError}
                   desktopPlugin={findDesktopPlugin(plugins)}
+                  plugins={plugins}
                   onOpenPlugin={(id) => navigate('plugin', id)}
                   onStartPluginChat={startPluginChat}
                   onToast={setToast}
@@ -568,7 +582,10 @@ export function App() {
                     <ViewSlot active={view === 'sites'} freezeOnHide>
                       <Suspense fallback={<ViewFallback />}>
                         <SitesView
-                          onOpenChat={(sid) => openChat(sid)}
+                          isMobile={isMobile}
+                          version={live.sitesVersion}
+                          onOpenChat={openSiteChat}
+                          onDraft={draftChat}
                           onToast={setToast}
                           onError={onError}
                         />

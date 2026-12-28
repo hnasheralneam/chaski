@@ -1,12 +1,15 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"chaski/internal/store"
 )
@@ -71,5 +74,121 @@ func TestServeStaticSiteAndSPA(t *testing.T) {
 	srv.serveStaticSite(rec3, req3, site, "../../etc/passwd", "/s/demo/")
 	if rec3.Code != http.StatusNotFound {
 		t.Fatalf("traversal = %d, want 404", rec3.Code)
+	}
+}
+
+func TestSiteLifecycle(t *testing.T) {
+	s := newSite(t, "")
+	dir := t.TempDir()
+	events, stop := s.mgr.Subscribe()
+	defer stop()
+	changed := func(what string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == "sites_updated" {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("%s sent no sites_updated event", what)
+			}
+		}
+	}
+	get := func() (site SiteResponse) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(s.do("GET", "/api/sites/demo", "", 200)), &site); err != nil {
+			t.Fatal(err)
+		}
+		return site
+	}
+	publish := func(extra string) {
+		t.Helper()
+		s.do("POST", "/api/sites", fmt.Sprintf(`{"id":"demo","title":"Demo","kind":"static","root_dir":%q%s}`, dir, extra), 201)
+		changed("publishing")
+	}
+
+	publish("")
+	first := get()
+	if first.Visibility != "private" {
+		t.Fatalf("a new site is %s, want private", first.Visibility)
+	}
+
+	s.do("PATCH", "/api/sites/demo", `{"visibility":"public","title":"Renamed"}`, 200)
+	changed("editing")
+	edited := get()
+	if edited.Visibility != "public" || edited.Title != "Renamed" || !edited.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatalf("after editing: %+v", edited.Site)
+	}
+
+	publish("")
+	again := get()
+	if again.Visibility != "public" || !again.UpdatedAt.After(first.UpdatedAt) {
+		t.Fatalf("publishing again must keep the visibility and renew updated_at: %+v", again.Site)
+	}
+	publish(`,"visibility":"private"`)
+	if v := get().Visibility; v != "private" {
+		t.Fatalf("an explicit visibility was ignored: %s", v)
+	}
+
+	s.do("DELETE", "/api/sites/demo", "", 200)
+	changed("deleting")
+	s.do("GET", "/api/sites/demo", "", 404)
+}
+
+func TestSitePreviewTicket(t *testing.T) {
+	s := newSite(t, "secret")
+	dir := t.TempDir()
+	for name, text := range map[string]string{"index.html": "<head></head>APP", "app.js": "1"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.do("POST", "/api/auth/login", `{"token":"secret"}`, 200)
+	for _, id := range []string{"demo", "other"} {
+		s.do("POST", "/api/sites", fmt.Sprintf(`{"id":%q,"title":"Demo","kind":"static","root_dir":%q}`, id, dir), 201)
+	}
+
+	resp, err := s.cl.Get(s.url + "/s/demo/?q=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	page := resp.Request.URL
+	if !strings.HasPrefix(page.Path, "/s/demo/~") || page.RawQuery != "q=1" || resp.StatusCode != 200 {
+		t.Fatalf("the preview ended at %s with %d", page, resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Security-Policy"), "sandbox ") {
+		t.Fatal("the preview is not sandboxed")
+	}
+
+	// What a sandboxed page sends: no cookie, and an opaque origin.
+	get := func(path string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", s.url+path, nil)
+		req.Header.Set("Origin", "null")
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+	if r := get(page.Path + "app.js"); r.StatusCode != 200 || r.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("an asset got %d, allowed origin %q", r.StatusCode, r.Header.Get("Access-Control-Allow-Origin"))
+	}
+	ticket, _ := cutSiteTicket(strings.TrimPrefix(page.Path, "/s/demo/"))
+	for _, path := range []string{
+		"/s/demo/", "/s/demo/app.js", "/s/demo/~/app.js", "/s/demo/~" + ticket + "0/app.js",
+		"/s/other/~" + ticket + "/app.js", "/s/demo%2F~" + ticket + "/app.js",
+		"/s/demo/~" + newSiteTicket("demo", time.Now().Add(-siteTicketLife-time.Minute)) + "/app.js",
+		"/api/sites", "/api/sites/~" + ticket,
+	} {
+		if r := get(path); r.StatusCode != 401 && r.StatusCode != 404 {
+			t.Errorf("%s without a valid ticket got %d", path, r.StatusCode)
+		} else if r.Header.Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s without a valid ticket can be read by other origins", path)
+		}
 	}
 }

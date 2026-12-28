@@ -56,7 +56,7 @@ func (m *Manager) Resume(ctx context.Context, sessionID uuid.UUID, source string
 	if m.IsBusy(sessionID) {
 		return ErrBusy
 	}
-	// A subagent's parent has already been told how it ended.
+	// A subagent is not auto-resumed; Recover notifies its parent when a restart interrupts it.
 	if sess.ParentID != nil || !resumable(store.ActiveEvents(events)) {
 		return ErrNothingToResume
 	}
@@ -133,7 +133,10 @@ func resumable(events []store.Event) bool {
 // again, so there is none; the model needs one when it was cut off or its own words come last.
 func resumeNote(events []store.Event, surface *store.Surface) string {
 	var notes []string
-	if undone := undoneSinceLastMessage(events); len(undone) > 0 {
+	if edited := pathsSinceLastMessage(events, store.KindFileEdit); len(edited) > 0 {
+		notes = append(notes, "[The user edited: "+strings.Join(edited, ", ")+"]")
+	}
+	if undone := pathsSinceLastMessage(events, store.KindFileUndo); len(undone) > 0 {
 		notes = append(notes, "[The user undid your changes to: "+strings.Join(undone, ", ")+"]")
 	}
 	kind, p := lastStep(events)

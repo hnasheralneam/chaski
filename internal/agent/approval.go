@@ -43,10 +43,7 @@ func isPlanAllowed(spec config.ToolSpec) bool {
 	if spec.Handler == "builtin" {
 		return planAllowedBuiltins[spec.Name]
 	}
-	if spec.Handler == "mcp" {
-		return spec.ReadOnly
-	}
-	return false
+	return spec.ReadOnly && spec.Writes == "" && (spec.Handler == "mcp" || spec.PluginID != "")
 }
 
 // Approval is a tool call waiting for a person.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -59,6 +60,7 @@ class Stack:
         *,
         scenario: str | None = None,
         relay: bool = False,
+        plugins: tuple[str, ...] = (),
     ) -> None:
         self.binaries = binaries
         self._tmp = tempfile.TemporaryDirectory(prefix="chaski-browser-")
@@ -69,6 +71,8 @@ class Stack:
         self.logs.mkdir()
         self.home = self.root / "home"
         self.home.mkdir()
+        for plugin in plugins:
+            shutil.copytree(ROOT / "plugins" / plugin, self.home / "plugins" / plugin)
         self.processes: list[subprocess.Popen] = []
         self.auth_token = secrets.token_urlsafe(24)
         self.gateway_url: str | None = None

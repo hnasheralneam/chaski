@@ -1,0 +1,8 @@
+{
+  "name": "Office",
+  "description": "Open PDF, Excel, Word, and PowerPoint files beside the chat, and let Chaski read, edit, and create them.",
+  "icon": "description",
+  "nav": "Office",
+  "ui": "ui/index.html",
+  "opens": [".pdf", ".xlsx", ".xlsm", ".xlsb", ".xls", ".ods", ".csv", ".tsv", ".docx", ".doc", ".odt", ".rtf", ".pptx", ".ppt", ".odp"]
+}

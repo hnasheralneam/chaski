@@ -46,6 +46,22 @@ A plugin can ask for an MCP server, whose tools the agent then gets, and for its
 - `network` takes up to 10 addresses of the form `scheme://host` or `scheme://host:port`, with `http`, `https`, `ws`, or `wss`. Wildcards, paths, and IPv6 addresses are refused. The page finds the approved ones in `window.chaski.network`. It has no origin of its own, so a server sees `Origin: null` and gets no cookies; sign in with a token from one of the plugin's own actions. A page served over HTTPS can only use `https` and `wss`, except on the same machine.
 - `network` is about the page. `exec` and `http` tools run on the server and are not limited by it.
 
+## Showing files beside a chat
+
+A plugin whose `plugin.json` has `"opens": [".pdf", ".xlsx"]` shows such files with its page. They open from attachments, from links in answers, from **Changed files**, and when the agent changes one. The page then finds:
+
+- `chaski.file`: `{ name, path, version }`, or `null` when the page is open by itself.
+- `chaski.readFile()`: a promise of an `ArrayBuffer` with the content.
+- `chaski.onFile(fn)`: calls `fn` after the file has changed. Read it again then.
+- `chaski.ask(text)`: puts text in the message the user is writing. It is never sent by itself.
+- `chaski.call(action, args)`: as always, but only for `ui_only` actions, and `path` is always the open file, whatever the page says. A document that takes over the page can reach nothing else.
+
+A tool that writes a file names the argument with its path: `"writes": "path"`. Chaski then keeps the earlier version, lists the change under **Changed files** with undo, and lets nobody else write to the file meanwhile. For files that are not text, what the tool prints stands in for the diff; begin lines with `-` and `+`. For a page's action it has to be `path`, and the call fails if the file has changed since the page read it.
+
+A tool that changes nothing can say `"read_only": true`. It then also works in plan mode, where all other plugin tools are refused.
+
+The `office` plugin is an example. Its sources are in `office/`; run `npm ci && npm run build` there after a change.
+
 ## Overriding the source
 
 By default, Chaski fetches `plugins/` from `hnasheralneam/chaski` on `main`. For testing or forks, override with:

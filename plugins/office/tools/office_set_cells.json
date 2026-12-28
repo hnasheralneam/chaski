@@ -1,0 +1,57 @@
+{
+  "name": "office_set_cells",
+  "description": "Saves cells that the user changed in the viewer.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "cells"
+  ],
+  "timeout_sec": 120,
+  "ui_only": true,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "edits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "cell"
+          ],
+          "properties": {
+            "sheet": {
+              "type": "string",
+              "description": "Default: the first sheet."
+            },
+            "cell": {
+              "type": "string",
+              "description": "Such as B2."
+            },
+            "value": {
+              "description": "Text, number, true, false, a date as YYYY-MM-DD, or null to empty the cell."
+            },
+            "formula": {
+              "type": "string",
+              "description": "Such as =SUM(B2:B9)."
+            },
+            "format": {
+              "type": "string",
+              "description": "Number format, such as #,##0.00."
+            },
+            "bold": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "required": [
+      "path",
+      "edits"
+    ]
+  }
+}

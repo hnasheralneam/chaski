@@ -24,16 +24,12 @@ import (
 
 // handleUpload stores the request body as an attachment named by ?name=.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	data, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("files can be up to 16 MB"))
+	at, err := s.blobs.ReceiveFrom(r.Context(), r.Body, r.URL.Query().Get("name"))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("files can be up to 100 MB"))
 		return
 	}
-	if len(data) == 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("the file is empty"))
-		return
-	}
-	at, err := s.blobs.Receive(r.Context(), data, r.URL.Query().Get("name"))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -86,7 +82,7 @@ func (s *Server) changes(r *http.Request, id uuid.UUID) ([]changeEntry, error) {
 				Change *tools.FileChange `json:"change"`
 				Seq    int64             `json:"seq"`
 			}
-			if ev.Kind != store.KindToolResult && ev.Kind != store.KindFileUndo {
+			if ev.Kind != store.KindToolResult && ev.Kind != store.KindFileUndo && ev.Kind != store.KindFileEdit {
 				continue
 			}
 			if json.Unmarshal(ev.Payload, &p) != nil {
@@ -145,16 +141,13 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleDownload sends a file from the session's workspace, or one the session edited, as a download.
-func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
+// sessionFile finds the file that ?path= names: one in the session's folder, one the session changed, or one that was
+// attached to it. It answers the request itself when there is none.
+func (s *Server) sessionFile(w http.ResponseWriter, r *http.Request, id uuid.UUID) (*store.Session, string, bool) {
 	sess, err := s.store.GetSession(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
-		return
+		return nil, "", false
 	}
 	path := expandHome(r.URL.Query().Get("path"))
 	if !filepath.IsAbs(path) {
@@ -168,25 +161,63 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 				path = near
 			} else {
 				writeErr(w, http.StatusNotFound, fmt.Errorf("there is no file %s in the session's folder", r.URL.Query().Get("path")))
-				return
+				return nil, "", false
 			}
 		}
 	}
 	if !inside(sess.WorkspacePath, path) {
-		list, err := s.changes(r, id)
+		known, err := s.attached(r, id, path)
+		if err == nil && !known {
+			var list []changeEntry
+			list, err = s.changes(r, id)
+			known = slices.ContainsFunc(list, func(c changeEntry) bool { return c.Path == path })
+		}
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
-			return
+			return nil, "", false
 		}
-		if !slices.ContainsFunc(list, func(c changeEntry) bool { return c.Path == path }) {
+		if !known {
 			writeErr(w, http.StatusForbidden, errors.New("only files in the session's folder can be downloaded"))
-			return
+			return nil, "", false
 		}
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		writeErr(w, http.StatusNotFound, errors.New("file not found"))
+		return nil, "", false
+	}
+	return sess, path, true
+}
+
+// attached reports whether a message of the session came with the upload at path.
+func (s *Server) attached(r *http.Request, id uuid.UUID, path string) (bool, error) {
+	events, err := s.store.ListEvents(r.Context(), id)
+	if err != nil {
+		return false, err
+	}
+	for _, ev := range events {
+		var p struct {
+			Attachments []store.Attachment `json:"attachments"`
+		}
+		if ev.Kind == store.KindUserMessage && json.Unmarshal(ev.Payload, &p) == nil &&
+			slices.ContainsFunc(p.Attachments, func(a store.Attachment) bool { return a.Path != "" && a.Path == path }) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// handleDownload sends a file of the session as a download. Its ETag is the version that changes to it can name.
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
 		return
+	}
+	_, path, ok := s.sessionFile(w, r, id)
+	if !ok {
+		return
+	}
+	if info, err := os.Stat(path); err == nil {
+		w.Header().Set("ETag", `"`+tools.FileVersion(info)+`"`)
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
 	w.Header().Set("Content-Type", imageType(path))

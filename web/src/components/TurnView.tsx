@@ -65,7 +65,7 @@ function Compaction({ event }: { event: SessionEvent }) {
 }
 
 function Notice({ event, workspace }: { event: SessionEvent; workspace: string }) {
-  const msg = event.kind === 'file/undo' ? `You undid a change to ${shortPath(event.payload.path, workspace)}` : noticeText(event.payload?.message || '');
+  const msg = event.kind === 'file/edit' ? `You edited ${shortPath(event.payload.path, workspace)}` : event.kind === 'file/undo' ? `You undid a change to ${shortPath(event.payload.path, workspace)}` : noticeText(event.payload?.message || '');
   return <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', my: 1, overflowWrap: 'anywhere' }}>{msg}</Typography>;
 }
 
