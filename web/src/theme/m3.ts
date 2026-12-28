@@ -10,7 +10,7 @@ const light = {
   surfaceContainerHighest: '#CFDEDA',
   onSurface: '#181D1C',
   onSurfaceVariant: '#3F4947',
-  primary: '#7A5900',
+  primary: '#6A4D00',
   onPrimary: '#FFFFFF',
   primaryContainer: '#FFDEA3',
   onPrimaryContainer: '#4E3800',
