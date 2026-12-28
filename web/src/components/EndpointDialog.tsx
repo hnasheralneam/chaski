@@ -45,13 +45,13 @@ function ProviderList({ onPick, onClose }: { onPick: (p: Provider) => void; onCl
 
   return (
     <>
-      <DialogTitle>Add a model endpoint</DialogTitle>
+      <DialogTitle>Add a model service</DialogTitle>
       <DialogContent sx={{ pb: 0 }}>
         <Box sx={{ pt: 0.5 }}><SearchField label="Search providers" value={query} onChange={setQuery} /></Box>
         {problem && <Typography role="alert" variant="caption" color="error" component="p" sx={{ mt: 1 }}>Only a few providers are shown. {problem}</Typography>}
         <List dense sx={{ height: 'min(420px, 50dvh)', overflow: 'auto', my: 1 }}>
           <ListItemButton onClick={() => onPick(CUSTOM)}>
-            <ListItemText primary="Other address" secondary="Ollama, vLLM, LiteLLM, or anything else that speaks the OpenAI API" />
+            <ListItemText primary="Other address" secondary="A local or custom server (for example Ollama, vLLM, or LiteLLM)" />
           </ListItemButton>
           {!shown && <Box sx={{ display: 'grid', placeItems: 'center', py: 6 }}><Loader label="Loading providers" /></Box>}
           {shown?.map((p) => (
@@ -102,10 +102,10 @@ function EndpointForm({ provider, endpoint, names, onSaved, onClose, onBack }: P
       <DialogTitle>{endpoint ? `Edit ${endpoint.name}` : known ? `Connect ${provider.name}` : 'Connect another address'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
-          <TextField fullWidth size="small" label="Name" autoFocus={!known} value={name} onChange={(e) => setName(e.target.value)} helperText="Tells this endpoint apart from others, such as a second key for the same service." />
+          <TextField fullWidth size="small" label="Name" autoFocus={!known} value={name} onChange={(e) => setName(e.target.value)} helperText="Helps tell this service apart if you add more than one." />
           <TextField
             fullWidth size="small" label="Address" value={url} placeholder="http://localhost:11434/v1" onChange={(e) => setUrl(e.target.value)}
-            helperText={blanks.length ? `Replace ${blanks.map((b) => `\${${b}}`).join(' and ')} with your own.` : 'The part before /chat/completions, with its version.'}
+            helperText={blanks.length ? `Replace ${blanks.map((b) => `\${${b}}`).join(' and ')} with your own.` : 'Your provider’s API base address (usually ends with /v1).'}
           />
           <TextField
             fullWidth size="small" type="password" label="API key" autoFocus={known} autoComplete="new-password" value={key} onChange={(e) => setKey(e.target.value)}

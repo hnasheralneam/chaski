@@ -1,12 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { generate, STYLES, type StyleId } from './palettes';
 import { chaski, type Scheme, type Tokens } from './m3';
+import type { ServerAppearance, ThemeMode } from '../lib/settings';
 
 export type BackdropSource = 'off' | 'bing' | 'nasa' | 'any';
 
 export interface Picture { id: string; title: string; credit: string; link: string }
 
 export interface Appearance {
+  /** 'system', 'light', or 'dark'; undefined until chosen or received from the server. */
+  mode?: ThemeMode;
   /** 'chaski' for the built-in colors, 'system' to follow the system's accent color, 'picture' to follow the start page picture, or a hex color. */
   color: string;
   style: StyleId;
@@ -25,24 +28,79 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export const BASE_COLOR = '#F0BF5A';
 const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR, hidden: [] };
 
+function normalize(raw: Partial<Appearance & { picture_color?: string }>): Appearance {
+  const a: Appearance = {
+    ...DEFAULTS,
+    ...raw,
+    ...(raw.picture_color && !raw.pictureColor ? { pictureColor: raw.picture_color } : {}),
+  };
+  if (a.mode !== undefined && !['system', 'light', 'dark'].includes(a.mode)) delete a.mode;
+  if (!['chaski', 'system', 'picture'].includes(a.color) && !HEX.test(a.color)) a.color = DEFAULTS.color;
+  if (!STYLES.some((s) => s.id === a.style)) a.style = DEFAULTS.style;
+  if (!['off', 'bing', 'nasa', 'any'].includes(a.backdrop)) a.backdrop = DEFAULTS.backdrop;
+  a.daily = Boolean(a.daily);
+  if (!HEX.test(a.pictureColor)) a.pictureColor = DEFAULTS.pictureColor;
+  a.hidden = Array.isArray(a.hidden) ? a.hidden.filter((h) => typeof h === 'string') : DEFAULTS.hidden;
+  return a;
+}
+
 function read(): Appearance {
   try {
-    const a: Appearance = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
-    if (!['chaski', 'system', 'picture'].includes(a.color) && !HEX.test(a.color)) a.color = DEFAULTS.color;
-    if (!STYLES.some((s) => s.id === a.style)) a.style = DEFAULTS.style;
-    if (!['off', 'bing', 'nasa', 'any'].includes(a.backdrop)) a.backdrop = DEFAULTS.backdrop;
-    if (!HEX.test(a.pictureColor)) a.pictureColor = DEFAULTS.pictureColor;
-    a.hidden = Array.isArray(a.hidden) ? a.hidden.filter((h) => typeof h === 'string') : DEFAULTS.hidden;
-    return a;
+    return normalize(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
   } catch {
     return DEFAULTS;
   }
 }
 
+export function toServerAppearance(a: Appearance): ServerAppearance {
+  return {
+    ...(a.mode && { mode: a.mode }),
+    color: a.color,
+    style: a.style,
+    backdrop: a.backdrop,
+    daily: a.daily,
+    picture_color: a.pictureColor,
+    hidden: a.hidden,
+  };
+}
+
+function appearanceEqual(a: Appearance, b: Appearance): boolean {
+  return a.mode === b.mode &&
+    a.color === b.color &&
+    a.style === b.style &&
+    a.backdrop === b.backdrop &&
+    a.daily === b.daily &&
+    a.pictureColor === b.pictureColor &&
+    a.hidden.length === b.hidden.length &&
+    a.hidden.every((v, i) => v === b.hidden[i]);
+}
+
 let current = read();
+let saver: ((next: Appearance) => void) | null = null;
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const publish = (next: Appearance) => { current = next; listeners.forEach((l) => l()); };
+
+export function setAppearanceSaver(fn: ((next: Appearance) => void) | null) {
+  saver = fn;
+}
+
+/** Applies appearance synced from the server without writing it back. */
+export function applyServerAppearance(server: ServerAppearance | undefined) {
+  if (!server) return;
+  const next = normalize({
+    mode: server.mode,
+    color: server.color,
+    style: server.style as StyleId | undefined,
+    backdrop: server.backdrop,
+    daily: server.daily,
+    picture_color: server.picture_color,
+    hidden: server.hidden,
+  });
+  if (appearanceEqual(current, next)) return;
+  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* applies until the page closes */ }
+  publish(next);
+}
 
 /** The accent color the browser reports, or null when it does not support that. */
 function readSystemColor(): string | null {
@@ -70,10 +128,11 @@ window.addEventListener('focus', () => {
 // Other open tabs follow along.
 window.addEventListener('storage', (e) => { if (e.key === KEY) publish(read()); });
 
-export function setAppearance(change: Partial<Appearance>) {
-  const next = { ...current, ...change };
+export function setAppearance(change: Partial<Appearance>, persist = true) {
+  const next = normalize({ ...current, ...change });
   try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* applies until the page closes */ }
   publish(next);
+  if (persist && saver) saver(next);
 }
 
 export const useAppearance = () => useSyncExternalStore(subscribe, () => current);

@@ -595,6 +595,25 @@ func (b *Bridge) clearPendingReaction(sessionID string) {
 	}
 }
 
+// Notify posts text to the session's Discord thread when it has one, or else to the bridge's configured channel.
+func (b *Bridge) Notify(ctx context.Context, sessionID *uuid.UUID, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	target := b.channelID
+	if sessionID != nil && b.lookup != nil {
+		if sess, err := b.lookup(ctx, *sessionID); err == nil && sess != nil && sess.DiscordThreadID != nil && *sess.DiscordThreadID != "" {
+			target = *sess.DiscordThreadID
+		}
+	}
+	if target == "" {
+		return nil
+	}
+	_, err := b.msg.Send(target, store.Truncate(text, rolloverLimit))
+	return err
+}
+
 func trimThreadName(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	if s == "" {

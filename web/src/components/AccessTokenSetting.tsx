@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Button, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOffOutlined';
 import CasinoIcon from '@mui/icons-material/CasinoOutlined';
 import { api } from '../api';
 import type { SettingsResponse } from '../lib/settings';
+import { m3Tokens, mono } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CopyButton } from './CopyButton';
 
@@ -25,10 +26,37 @@ function generateToken(): string {
 export function AccessTokenSetting({ authRequired, onChange, onError, compact }: Props) {
   const [token, setToken] = useState('');
   const [show, setShow] = useState(false);
+  const [currentToken, setCurrentToken] = useState<string | null>(null);
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [loadingCurrent, setLoadingCurrent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState('');
   const [savedNote, setSavedNote] = useState('');
+
+  const toggleCurrent = async () => {
+    if (showCurrent) {
+      setShowCurrent(false);
+      return;
+    }
+    if (currentToken !== null) {
+      setShowCurrent(true);
+      return;
+    }
+    setLoadingCurrent(true);
+    setError('');
+    try {
+      const res = await api.getAuthToken();
+      setCurrentToken(res.token);
+      setShowCurrent(true);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not load access token';
+      setError(msg);
+      onError?.(e);
+    } finally {
+      setLoadingCurrent(false);
+    }
+  };
 
   const save = async (next: string) => {
     setSaving(true);
@@ -38,6 +66,8 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
       const res = await api.setAuthToken(next);
       setToken('');
       setShow(false);
+      setCurrentToken(null);
+      setShowCurrent(false);
       setSavedNote(next ? 'Access token saved. Keep it somewhere safe.' : 'Access token removed.');
       onChange(res);
     } catch (e) {
@@ -64,6 +94,50 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
             ? 'An access token is required to open Chaski. Changing it signs out other browsers and keeps this one signed in.'
             : 'No access token is set — anyone who can reach this address has access. Set one to protect your sessions and API.'}
         </Typography>
+      )}
+      {authRequired && (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              px: 1.5,
+              py: 0.75,
+              minHeight: 36,
+              borderRadius: 2,
+              bgcolor: m3Tokens.surfaceContainerHigh,
+            }}
+          >
+            <Box
+              component="span"
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                fontFamily: mono,
+                fontSize: 13,
+                color: showCurrent && currentToken ? 'text.primary' : 'text.secondary',
+                overflowWrap: 'anywhere',
+                userSelect: showCurrent && currentToken ? 'all' : 'none',
+              }}
+            >
+              {showCurrent && currentToken ? currentToken : '••••••••••••••••'}
+            </Box>
+            {showCurrent && currentToken && <CopyButton text={() => currentToken} label="Copy current access token" />}
+          </Stack>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={showCurrent ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+            disabled={loadingCurrent || saving}
+            onClick={() => void toggleCurrent()}
+            sx={{ height: 36, whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            {showCurrent ? 'Hide token' : 'View token'}
+          </Button>
+        </Stack>
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
         <TextField

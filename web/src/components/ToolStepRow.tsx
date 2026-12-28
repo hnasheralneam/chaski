@@ -3,6 +3,7 @@ import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } fro
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import InspectIcon from '@mui/icons-material/DataObject';
 import OpenIcon from '@mui/icons-material/OpenInFull';
+import { useExperience } from '../lib/experience';
 import { duration, summarizeArgs } from '../lib/format';
 import { toolIcon } from '../lib/toolIcons';
 import type { ToolStep } from '../lib/turns';
@@ -48,7 +49,32 @@ function StepInput({ step }: { step: ToolStep }) {
   return <Box component="pre" sx={{ ...blockSx, maxHeight: 200, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>{body}</Box>;
 }
 
+const FRIENDLY_TOOL_NAMES: Record<string, string> = {
+  read: 'Read file',
+  read_file: 'Read file',
+  write: 'Wrote file',
+  write_file: 'Wrote file',
+  edit: 'Edited file',
+  edit_file: 'Edited file',
+  execute: 'Ran a command',
+  search: 'Searched files',
+  grep: 'Searched text',
+  glob: 'Found files',
+  list: 'Listed folder',
+  list_dir: 'Listed folder',
+  web_search: 'Searched the web',
+  web_read: 'Read a web page',
+  question: 'Asked a question',
+  todo: 'Updated plan',
+  subagent: 'Delegated task',
+  coding_agent: 'Used coding helper',
+  wiki_read: 'Read notes',
+  wiki_write: 'Saved notes',
+  request_credential: 'Requested login',
+};
+
 export const ToolStepRow = memo(function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
+  const { isDeveloper } = useExperience();
   const [toggled, setToggled] = useState<boolean | null>(null);
   const pending = !step.result && running;
   const lost = !step.result && !running;
@@ -78,7 +104,9 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
           aria-expanded={open}
           sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1, px: 1.25, height: 38, borderRadius: '19px', transition: `border-radius ${motion.fast}`, '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerLow }, '&:active': { borderRadius: '10px' } }}
         >
-          <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0 }}>{step.name}</Typography>
+          <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0 }}>
+            {isDeveloper ? step.name : (FRIENDLY_TOOL_NAMES[step.name] ?? step.name.replace(/_/g, ' '))}
+          </Typography>
           <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 12.5, color: 'text.secondary' }}>
             {summarizeArgs(step.args, workspace)}
           </Typography>
@@ -95,11 +123,13 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Inspect raw event">
-          <IconButton size="small" aria-label={`Inspect ${step.name}`} onClick={() => onInspect(step.result ?? step.call)} sx={{ color: 'text.secondary' }}>
-            <InspectIcon sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Tooltip>
+        {isDeveloper && (
+          <Tooltip title="Inspect raw event">
+            <IconButton size="small" aria-label={`Inspect ${step.name}`} onClick={() => onInspect(step.result ?? step.call)} sx={{ color: 'text.secondary' }}>
+              <InspectIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
       <Collapse in={open} unmountOnExit>
         <Box sx={{ my: 0.75, borderRadius: 5, bgcolor: m3Tokens.surfaceContainerLow, overflow: 'hidden' }}>

@@ -35,7 +35,9 @@ type Settings struct {
 	FirecrawlURL          string                  `json:"firecrawl_url"`
 	Approvals             []ApprovalRule          `json:"approvals"`
 	AutoMemory            bool                    `json:"auto_memory"`
+	AutoResume            bool                    `json:"auto_resume"`
 	ShowThinking          bool                    `json:"show_thinking"`
+	Appearance            *AppearanceConfig       `json:"appearance,omitempty"`
 }
 
 // ModelSetting is ModelConfig with the field names the API uses.
@@ -191,7 +193,9 @@ func (c *Config) settingsLocked() Settings {
 		FirecrawlURL:          c.Search.FirecrawlURL,
 		Approvals:             append([]ApprovalRule{}, c.approvalsLocked()...),
 		AutoMemory:            !c.Memory.Off,
+		AutoResume:            !c.Sessions.ResumeOff,
 		ShowThinking:          c.UI.ShowThinking,
+		Appearance:            cloneAppearance(c.UI.Appearance),
 	}
 }
 
@@ -272,7 +276,9 @@ func (c *Config) applyLocked(old, next Settings) error {
 		c.Approvals = &next.Approvals
 	}
 	c.Memory.Off = !next.AutoMemory
+	c.Sessions.ResumeOff = !next.AutoResume
 	c.UI.ShowThinking = next.ShowThinking
+	c.UI.Appearance = cloneAppearance(next.Appearance)
 	return nil
 }
 
@@ -351,7 +357,74 @@ func (s Settings) validate() error {
 	if err := checkURL("SearXNG", s.SearXNGURL); err != nil {
 		return err
 	}
-	return checkURL("Firecrawl", s.FirecrawlURL)
+	if err := checkURL("Firecrawl", s.FirecrawlURL); err != nil {
+		return err
+	}
+	return s.Appearance.validate()
+}
+
+var (
+	hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	stylePattern    = regexp.MustCompile(`^[a-z]{1,20}$`)
+)
+
+func (a *AppearanceConfig) validate() error {
+	if a == nil {
+		return nil
+	}
+	switch a.Mode {
+	case "", "system", "light", "dark":
+	default:
+		return fmt.Errorf("appearance mode %q must be system, light, or dark", a.Mode)
+	}
+	switch a.Color {
+	case "", "chaski", "system", "picture":
+	default:
+		if !hexColorPattern.MatchString(a.Color) {
+			return fmt.Errorf("appearance color %q must be chaski, system, picture, or a hex color", a.Color)
+		}
+	}
+	if a.Style != "" && !stylePattern.MatchString(a.Style) {
+		return fmt.Errorf("appearance style %q is invalid", a.Style)
+	}
+	switch a.Backdrop {
+	case "", "off", "bing", "nasa", "any":
+	default:
+		return fmt.Errorf("appearance backdrop %q must be off, bing, nasa, or any", a.Backdrop)
+	}
+	if a.PictureColor != "" && !hexColorPattern.MatchString(a.PictureColor) {
+		return fmt.Errorf("appearance picture_color %q must be a hex color", a.PictureColor)
+	}
+	for _, h := range a.Hidden {
+		if strings.Contains(h, "$") {
+			return errors.New("appearance hidden items cannot contain $")
+		}
+	}
+	return nil
+}
+
+func cloneAppearance(a *AppearanceConfig) *AppearanceConfig {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	if a.Hidden != nil {
+		cp.Hidden = append([]string{}, a.Hidden...)
+	}
+	return &cp
+}
+
+func appearanceEqual(a, b *AppearanceConfig) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Mode == b.Mode &&
+		a.Color == b.Color &&
+		a.Style == b.Style &&
+		a.Backdrop == b.Backdrop &&
+		a.Daily == b.Daily &&
+		a.PictureColor == b.PictureColor &&
+		slices.Equal(a.Hidden, b.Hidden)
 }
 
 func checkURL(name, raw string) error {
@@ -388,7 +461,9 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.SearXNGURL != next.SearXNGURL, "search", "searxng_url", next.SearXNGURL},
 		{old.FirecrawlURL != next.FirecrawlURL, "search", "firecrawl_url", next.FirecrawlURL},
 		{old.AutoMemory != next.AutoMemory, "memory", "off", !next.AutoMemory},
+		{old.AutoResume != next.AutoResume, "sessions", "resume_off", !next.AutoResume},
 		{old.ShowThinking != next.ShowThinking, "ui", "show_thinking", next.ShowThinking},
+		{!appearanceEqual(old.Appearance, next.Appearance), "ui", "appearance", next.Appearance},
 		{!slices.Equal(old.Approvals, next.Approvals), "", "approvals", next.Approvals},
 	}
 	if c.path == "" {

@@ -1,7 +1,16 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
-import { CssBaseline, ThemeProvider } from '@mui/material';
-import { useColors } from './appearance';
+import { CssBaseline, ThemeProvider, useColorScheme } from '@mui/material';
+import { useAppearance, useColors } from './appearance';
 import { createM3Theme } from './m3';
+
+function ModeSync() {
+  const { mode, setMode } = useColorScheme();
+  const desired = useAppearance().mode;
+  useEffect(() => {
+    if (desired && mode !== desired) setMode(desired);
+  }, [desired, mode, setMode]);
+  return null;
+}
 
 export function AppTheme({ children }: { children: ReactNode }) {
   const colors = useColors();
@@ -11,5 +20,5 @@ export function AppTheme({ children }: { children: ReactNode }) {
     document.documentElement.style.background = 'var(--m3-canvas)';
     try { localStorage.setItem('chaski-canvas', `${colors.light.canvas},${colors.dark.canvas}`); } catch { /* the default shows for a moment */ }
   }, [colors]);
-  return <ThemeProvider theme={theme}><CssBaseline />{children}</ThemeProvider>;
+  return <ThemeProvider theme={theme}><CssBaseline /><ModeSync />{children}</ThemeProvider>;
 }

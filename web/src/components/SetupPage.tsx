@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Link, List, ListItemButton, ListItemText, Stack, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Collapse, Link, List, ListItemButton, ListItemText, Stack, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DoneIcon from '@mui/icons-material/CheckCircleOutline';
 import ShieldIcon from '@mui/icons-material/ShieldOutlined';
+import ExpandIcon from '@mui/icons-material/ExpandMore';
 import { api } from '../api';
+import { useExperience, type ExperienceProfile } from '../lib/experience';
 import { aliasFor, contextLabel, listedContext, matchesQuery, type DiscoveredModel } from '../lib/models';
 import type { Endpoint, SettingsResponse } from '../lib/settings';
 import { m3Tokens } from '../theme/m3';
@@ -14,6 +16,36 @@ import { Emblem, Loader } from './Shapes';
 
 /** More rows than this are slow to draw, and nobody reads them. */
 const SHOWN = 100;
+const SETUP_STATE_KEY = 'chaski.setupState';
+
+interface SavedSetup {
+  endpointId?: string;
+  model?: DiscoveredModel | null;
+}
+
+function readSetupState(): SavedSetup {
+  try {
+    return JSON.parse(sessionStorage.getItem(SETUP_STATE_KEY) || '{}') as SavedSetup;
+  } catch {
+    return {};
+  }
+}
+
+function writeSetupState(next: SavedSetup) {
+  try {
+    sessionStorage.setItem(SETUP_STATE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function clearSetupState() {
+  try {
+    sessionStorage.removeItem(SETUP_STATE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 interface Props {
   config: SettingsResponse;
@@ -27,13 +59,29 @@ const message = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 
 /** Takes the place of the start page until there is a model that works: a service, one of its models, and a test. */
 export function SetupPage({ config, onDone, onAuthChange }: Props) {
-  const [endpoint, setEndpoint] = useState<Endpoint | null>(null);
+  const [endpoint, setEndpoint] = useState<Endpoint | null>(() => {
+    const saved = readSetupState();
+    if (!saved.endpointId) return null;
+    return config.endpoints.find((e) => e.id === saved.endpointId) ?? null;
+  });
   const [offered, setOffered] = useState<DiscoveredModel[]>();
-  const [model, setModel] = useState<DiscoveredModel | null>(null);
+  const [model, setModel] = useState<DiscoveredModel | null>(() => {
+    const saved = readSetupState();
+    return saved.endpointId && config.endpoints.some((e) => e.id === saved.endpointId) ? (saved.model ?? null) : null;
+  });
   const [adding, setAdding] = useState(false);
   const [showTokenForm, setShowTokenForm] = useState(false);
-  const [harness, setHarness] = useState(false);
-  const step = harness ? 4 : !endpoint ? 1 : !model ? 2 : 3;
+  const [showHarness, setShowHarness] = useState(false);
+  const step = !endpoint ? 1 : !model ? 2 : 3;
+
+  useEffect(() => {
+    writeSetupState({ endpointId: endpoint?.id, model });
+  }, [endpoint, model]);
+
+  const finish = (response: SettingsResponse) => {
+    clearSetupState();
+    onDone(response);
+  };
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'auto', '&::before, &::after': { content: '""', flex: '1 0 24px' }, '& > *': { flexShrink: 0 } }}>
@@ -43,15 +91,15 @@ export function SetupPage({ config, onDone, onAuthChange }: Props) {
         <Typography color="text.secondary">Choose the model that does the thinking. You can change it or add more later in <Link href="#/settings">Settings</Link>.</Typography>
       </Stack>
       <Box component="section" aria-labelledby="setup-step" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', p: { xs: 2, md: 3 }, borderRadius: 7, bgcolor: m3Tokens.surfaceContainer }}>
-        <Typography variant="caption" color="text.secondary">Step {step} of 4</Typography>
+        <Typography variant="caption" color="text.secondary">Step {step} of 3</Typography>
         <Typography id="setup-step" component="h2" variant="h6" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>
-          {harness ? 'Connect your own coding harness (optional)' : !endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : `Test ${model.id}`}
+          {!endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : `Test ${model.id}`}
         </Typography>
         {!endpoint
           ? <Services config={config} onPick={(e) => { setOffered(undefined); setEndpoint(e); }} onAdd={() => setAdding(true)} />
           : !model
             ? <Models key={endpoint.id} endpoint={endpoint} initial={offered} onPick={setModel} onBack={() => setEndpoint(null)} />
-            : <Test endpoint={endpoint} model={model} onDone={onDone} onBack={() => setModel(null)} harness={harness} setHarness={setHarness} config={config} />}
+            : <Test endpoint={endpoint} model={model} onDone={finish} onBack={() => setModel(null)} showHarness={showHarness} setShowHarness={setShowHarness} config={config} />}
       </Box>
       {!config.system.managed && (
         <Box component="section" aria-label="Protect access" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', mt: 2, p: { xs: 2, md: 2.5 }, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>
@@ -169,12 +217,18 @@ interface TestProps {
   model: DiscoveredModel;
   onDone: Props['onDone'];
   onBack: () => void;
-  harness: boolean;
-  setHarness: (show: boolean) => void;
+  showHarness: boolean;
+  setShowHarness: (show: boolean) => void;
   config: SettingsResponse;
 }
 
-function Test({ endpoint, model, onDone, onBack, harness, setHarness, config }: TestProps) {
+const PROFILE_OPTIONS: { value: ExperienceProfile; title: string; desc: string }[] = [
+  { value: 'general', title: 'General', desc: 'Simpler chat layout without technical stats. Coding tools still work when you ask.' },
+  { value: 'developer', title: 'Developer', desc: 'Shows token stats, raw tool details, and maintenance controls up front.' },
+];
+
+function Test({ endpoint, model, onDone, onBack, showHarness, setShowHarness, config }: TestProps) {
+  const { profile, setProfile } = useExperience();
   const [attempt, setAttempt] = useState(0);
   const [reply, setReply] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -206,33 +260,8 @@ function Test({ endpoint, model, onDone, onBack, harness, setHarness, config }: 
     }
   };
 
-  if (harness) {
-    return (
-      <Stack spacing={2}>
-        <Typography>Install a coding CLI on the machine running Chaski and sign in as the account that runs Chaski. Make sure the command is on its PATH.</Typography>
-        <List>
-          {[
-            ['pi', 'Pi', 'https://pi.dev'],
-            ['claude_code', 'Claude Code', 'https://code.claude.com/docs/en/overview'],
-            ['codex', 'Codex', 'https://developers.openai.com/codex/cli/'],
-            ['vibe', 'Mistral Vibe', 'https://docs.mistral.ai/vibe/code/cli/work-with-cli'],
-            ['opencode', 'OpenCode', 'https://opencode.ai/docs/'],
-          ].map(([id, name, url]) => (
-            <ListItemButton key={id} component="a" href={url} target="_blank" rel="noreferrer">
-              <ListItemText primary={name} secondary={config.system.installed_harnesses?.includes(id) ? 'Detected' : 'Installation guide'} />
-            </ListItemButton>
-          ))}
-        </List>
-        <Typography>Try asking “Use OpenCode to fix the failing tests.” Pi is the default. You can connect a harness later.</Typography>
-        {error && <Typography role="alert" color="error">{error}</Typography>}
-        <Button onClick={() => setHarness(false)} disabled={saving}>Back</Button>
-        <Button variant="contained" loading={saving} onClick={save}>Finish setup</Button>
-      </Stack>
-    );
-  }
-
   return (
-    <>
+    <Stack spacing={2}>
       <Box role="status" sx={{ minHeight: error ? 0 : 72, display: 'flex', alignItems: 'center', gap: 2 }}>
         {reply === null && !error && <><Loader label="Testing the model" /><Typography variant="body2" color="text.secondary">Saying hello. A model on your own hardware may take a minute to load.</Typography></>}
         {reply !== null && (
@@ -245,14 +274,80 @@ function Test({ endpoint, model, onDone, onBack, harness, setHarness, config }: 
           </>
         )}
       </Box>
-      {error && <Typography role="alert" variant="body2" color="error" sx={{ mb: 2, overflowWrap: 'anywhere' }}>{error}</Typography>}
+      {reply !== null && (
+        <Box>
+          <Typography variant="body2" fontWeight={600} sx={{ mb: 1 }}>How will you mostly use Chaski?</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            {PROFILE_OPTIONS.map((opt) => {
+              const active = profile === opt.value;
+              return (
+                <ButtonBase
+                  key={opt.value}
+                  onClick={() => setProfile(opt.value)}
+                  aria-pressed={active}
+                  sx={{
+                    flex: 1,
+                    display: 'block',
+                    textAlign: 'left',
+                    p: 1.5,
+                    borderRadius: 4,
+                    border: `2px solid ${active ? m3Tokens.primary : m3Tokens.outlineVariant}`,
+                    bgcolor: active ? m3Tokens.primaryContainer : m3Tokens.surfaceContainerLow,
+                  }}
+                >
+                  <Typography variant="body2" fontWeight={600}>{opt.title}</Typography>
+                  <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25 }}>{opt.desc}</Typography>
+                </ButtonBase>
+              );
+            })}
+          </Stack>
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.75 }}>
+            You can switch this anytime in Settings.
+          </Typography>
+        </Box>
+      )}
+      {error && <Typography role="alert" variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>{error}</Typography>}
       <Stack direction="row" spacing={1}>
         <Button onClick={onBack} disabled={saving}>Back</Button>
         <Box sx={{ flex: 1 }} />
         {reply !== null
-          ? <Button variant="contained" onClick={() => setHarness(true)}>Continue</Button>
+          ? <Button variant="contained" loading={saving} onClick={save}>Start using Chaski</Button>
           : error && <Button variant="contained" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
       </Stack>
-    </>
+      {reply !== null && (
+        <Box sx={{ pt: 1, borderTop: `1px solid ${m3Tokens.outlineVariant}` }}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setShowHarness(!showHarness)}
+            aria-expanded={showHarness}
+            endIcon={<ExpandIcon fontSize="small" sx={{ transform: showHarness ? 'rotate(180deg)' : 'none', transition: 'transform 150ms' }} />}
+            sx={{ color: 'text.secondary', px: 0 }}
+          >
+            Optional: Connect a coding harness
+          </Button>
+          <Collapse in={showHarness} unmountOnExit>
+            <Stack spacing={1} sx={{ pt: 1 }}>
+              <Typography variant="caption" color="text.secondary">
+                Not required. If you install a coding CLI on the machine running Chaski (and make sure it is on PATH), Chaski can use it when building larger software or artifacts.
+              </Typography>
+              <List dense>
+                {[
+                  ['pi', 'Pi', 'https://pi.dev'],
+                  ['claude_code', 'Claude Code', 'https://code.claude.com/docs/en/overview'],
+                  ['codex', 'Codex', 'https://developers.openai.com/codex/cli/'],
+                  ['vibe', 'Mistral Vibe', 'https://docs.mistral.ai/vibe/code/cli/work-with-cli'],
+                  ['opencode', 'OpenCode', 'https://opencode.ai/docs/'],
+                ].map(([id, name, url]) => (
+                  <ListItemButton key={id} component="a" href={url} target="_blank" rel="noreferrer" sx={{ borderRadius: 3 }}>
+                    <ListItemText primary={name} secondary={config.system.installed_harnesses?.includes(id) ? 'Detected' : 'Installation guide'} />
+                  </ListItemButton>
+                ))}
+              </List>
+            </Stack>
+          </Collapse>
+        </Box>
+      )}
+    </Stack>
   );
 }

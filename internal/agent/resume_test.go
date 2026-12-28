@@ -99,3 +99,85 @@ func TestShutdownCanBeResumed(t *testing.T) {
 		t.Fatal("both the run and the unsent message must be recoverable")
 	}
 }
+
+func TestResumeRestartedContinuesAndRespectsSetting(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("resumes when enabled", func(t *testing.T) {
+		h := newHarness(t, &config.Config{}, func(int, wireReq) string { return text("resumed answer") })
+		if _, err := h.st.AppendEvent(ctx, h.sess.ID, store.EventInput{
+			Kind:    store.KindUserMessage,
+			Source:  "web",
+			Payload: map[string]any{"content": "start"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.st.AppendEvent(ctx, h.sess.ID, store.EventInput{
+			Kind:    store.KindRunInterrupted,
+			Source:  "system",
+			Payload: map[string]any{"partial_content": "", "reason": "restart"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// User-stopped session must not be resumed.
+		stopped, err := h.st.CreateSession(ctx, store.NewSession{Title: "stopped", ModelAlias: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = h.st.AppendEvent(ctx, stopped.ID, store.EventInput{
+			Kind:    store.KindUserMessage,
+			Source:  "web",
+			Payload: map[string]any{"content": "hi"},
+		})
+		_, _ = h.st.AppendEvent(ctx, stopped.ID, store.EventInput{
+			Kind:    store.KindRunInterrupted,
+			Source:  "system",
+			Payload: map[string]any{"partial_content": "", "reason": "stopped"},
+		})
+
+		h.mgr.ResumeRestarted(ctx)
+		h.waitFor(store.KindAssistantMessage, "resumed answer")
+		h.idle()
+
+		stoppedEvs, err := h.st.ListEvents(ctx, stopped.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count(stoppedEvs, store.KindRunResumed, "") != 0 {
+			t.Fatal("user-stopped session must not be auto-resumed")
+		}
+	})
+
+	t.Run("skips when disabled", func(t *testing.T) {
+		h := newHarness(t, &config.Config{Sessions: config.SessionsConfig{ResumeOff: true}}, func(int, wireReq) string { return text("should not run") })
+		if _, err := h.st.AppendEvent(ctx, h.sess.ID, store.EventInput{
+			Kind:    store.KindUserMessage,
+			Source:  "web",
+			Payload: map[string]any{"content": "start"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.st.AppendEvent(ctx, h.sess.ID, store.EventInput{
+			Kind:    store.KindRunInterrupted,
+			Source:  "system",
+			Payload: map[string]any{"partial_content": "", "reason": "restart"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h.mgr.ResumeRestarted(ctx)
+		ids, err := h.st.RestartedSessionIDs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) != 1 || ids[0] != h.sess.ID {
+			t.Fatalf("expected session to remain pending, got %v", ids)
+		}
+		evs, err := h.st.ListEvents(ctx, h.sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count(evs, store.KindRunResumed, "") != 0 {
+			t.Fatal("session must not resume when auto_resume is disabled")
+		}
+	})
+}

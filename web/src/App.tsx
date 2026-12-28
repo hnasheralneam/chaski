@@ -8,7 +8,7 @@ import { api, type BootstrapResponse, type UpdateStatus, UnauthorizedError } fro
 import { modelChoices } from './lib/models';
 import type { SettingsResponse, SettingsSectionTitle } from './lib/settings';
 import { clearDraft } from './lib/drafts';
-import { useColors } from './theme/appearance';
+import { applyServerAppearance, setAppearanceSaver, toServerAppearance, useColors } from './theme/appearance';
 import { m3Tokens, useScheme } from './theme/m3';
 import type { Notice, PluginSummary, Session, SessionEvent } from './types';
 import { useSessions } from './hooks/useSessions';
@@ -191,6 +191,25 @@ export function App() {
     check();
     return () => { closed = true; clearTimeout(timer); };
   }, []);
+
+  useEffect(() => {
+    if (auth !== 'ready') return;
+    let timer: number | undefined;
+    setAppearanceSaver((next) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void api.patchSettings({ appearance: toServerAppearance(next) }).catch(() => { /* local copy stays applied */ });
+      }, 150);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      setAppearanceSaver(null);
+    };
+  }, [auth]);
+
+  useEffect(() => {
+    applyServerAppearance(config?.settings.appearance);
+  }, [config?.settings.appearance]);
 
   const loadConfig = useCallback(() => api.getSettings().then(setConfig).catch(onError), [onError]);
   const loadPlugins = useCallback(() => api.plugins().then((r) => setPlugins(r.plugins)).catch(onError), [onError]);
@@ -574,7 +593,7 @@ export function App() {
                   {visitedViews.has('settings') && (
                     <ViewSlot active={view === 'settings'} freezeOnHide>
                       <Suspense fallback={<ViewFallback />}>
-                        <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} />
+                        <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} onStartChat={startPluginChat} />
                       </Suspense>
                     </ViewSlot>
                   )}
@@ -612,7 +631,7 @@ export function App() {
       )}
       <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={handleOpenNotice} onDismiss={handleDismissNotice} onReadAll={handleReadAllNotices} onClose={handleCloseNotices} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
-      <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
+      <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search. Facts Chaski already remembered stay in your wiki.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Rename session</DialogTitle>
         <DialogContent>

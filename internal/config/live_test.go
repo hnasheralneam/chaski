@@ -44,12 +44,16 @@ func TestUpdateSettingsPersists(t *testing.T) {
 	next.MaxSteps = 42
 	next.Threshold = 0.6
 	next.AutoTitleMode = "off"
+	if !next.AutoResume {
+		t.Fatal("AutoResume must default to true")
+	}
+	next.AutoResume = false
 	if err := cfg.UpdateSettings(next); err != nil {
 		t.Fatal(err)
 	}
 
 	raw, _ := os.ReadFile(path)
-	for _, want := range []string{"# top comment", "# used by new sessions", "${LIVE_TEST_TOKEN}", "${LIVE_TEST_SEARX}"} {
+	for _, want := range []string{"# top comment", "# used by new sessions", "${LIVE_TEST_TOKEN}", "${LIVE_TEST_SEARX}", "resume_off: true"} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("saved file lost %q:\n%s", want, raw)
 		}
@@ -67,7 +71,7 @@ func TestUpdateSettingsPersists(t *testing.T) {
 	}
 	for name, c := range map[string]*Config{"live": cfg, "reloaded": reloaded} {
 		got := c.Settings()
-		if got.DefaultAlias != "code" || got.MaxSteps != 42 || got.Threshold != 0.6 || got.AutoTitleMode != "off" || len(got.Models) != 3 || got.SearXNGURL != "http://searx.local" {
+		if got.DefaultAlias != "code" || got.MaxSteps != 42 || got.Threshold != 0.6 || got.AutoTitleMode != "off" || got.AutoResume || len(got.Models) != 3 || got.SearXNGURL != "http://searx.local" {
 			t.Errorf("%s settings: %+v", name, got)
 		}
 	}

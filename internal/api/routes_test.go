@@ -36,6 +36,7 @@ type site struct {
 	url string
 	st  *store.Store
 	mgr *agent.Manager
+	cfg *config.Config
 	cl  *http.Client
 }
 
@@ -84,7 +85,7 @@ func newSite(t *testing.T, token string) *site {
 	}).Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)
-	return &site{t: t, url: ts.URL, st: st, mgr: mgr, cl: &http.Client{Jar: jar}}
+	return &site{t: t, url: ts.URL, st: st, mgr: mgr, cfg: cfg, cl: &http.Client{Jar: jar}}
 }
 
 func (s *site) do(method, path, body string, want int) string {
@@ -145,6 +146,11 @@ func TestSetAuthToken(t *testing.T) {
 	s := newSite(t, "")
 	s.do("GET", "/api/sessions", "", 200)
 
+	// Unset token returns empty string.
+	if raw := s.do("GET", "/api/auth/token", "", 200); !strings.Contains(raw, `"token":""`) {
+		t.Fatalf("expected empty token, got %s", raw)
+	}
+
 	// Setting a token rejects $ because config.yaml expands env refs on load.
 	s.do("PUT", "/api/auth/token", `{"token":"bad$tok"}`, 400)
 
@@ -154,12 +160,21 @@ func TestSetAuthToken(t *testing.T) {
 		t.Fatalf("expected auth_required:true, got %s", raw)
 	}
 	s.do("GET", "/api/sessions", "", 200)
+	if raw := s.do("GET", "/api/auth/token", "", 200); !strings.Contains(raw, `"token":"new-secret-123"`) {
+		t.Fatalf("expected configured token, got %s", raw)
+	}
 
 	// Logging out now blocks access until signed in again.
 	s.do("POST", "/api/auth/logout", "", 200)
 	s.do("GET", "/api/sessions", "", 401)
+	s.do("GET", "/api/auth/token", "", 401)
 	s.do("POST", "/api/auth/login", `{"token":"new-secret-123"}`, 200)
 	s.do("GET", "/api/sessions", "", 200)
+
+	// Managed mode forbids reading the platform-owned token.
+	s.cfg.Server.Managed = true
+	s.do("GET", "/api/auth/token", "", 403)
+	s.cfg.Server.Managed = false
 
 	// Clearing the token disables auth again.
 	raw = s.do("PUT", "/api/auth/token", `{"token":""}`, 200)
@@ -167,6 +182,9 @@ func TestSetAuthToken(t *testing.T) {
 		t.Fatalf("expected auth_required:false, got %s", raw)
 	}
 	s.do("GET", "/api/sessions", "", 200)
+	if raw := s.do("GET", "/api/auth/token", "", 200); !strings.Contains(raw, `"token":""`) {
+		t.Fatalf("expected empty token after clearing, got %s", raw)
+	}
 }
 
 func TestUnknownAddresses(t *testing.T) {

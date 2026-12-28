@@ -3,6 +3,7 @@ import { Box, Button, CircularProgress, Collapse, FormControlLabel, Link, MenuIt
 import LogoutIcon from '@mui/icons-material/Logout';
 import InstallIcon from '@mui/icons-material/InstallMobileOutlined';
 import { api, type UpdateStatus, UnauthorizedError } from '../api';
+import { useExperience, type ExperienceProfile } from '../lib/experience';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { m3Tokens, mono } from '../theme/m3';
 import { filterSettingsSections, rebase, SETTINGS_SECTION_KEYWORDS, SETTINGS_SECTIONS, toDraft, toSettings, type Draft, type Endpoint, type Limits, type SettingsResponse, type SettingsSectionTitle, type SystemInfo } from '../lib/settings';
@@ -19,6 +20,7 @@ import { ModelSettings } from './ModelSettings';
 import { NotificationSetting } from './NotificationSetting';
 import { SearchField } from './SearchField';
 import { ServerLog } from './ServerLog';
+import { ServerStats } from './ServerStats';
 import { SectionedPage, sectionProps } from './SectionedPage';
 import { Loader } from './Shapes';
 
@@ -34,6 +36,7 @@ interface Props {
   onLogout?: () => void;
   onConfig?: (r: SettingsResponse) => void;
   onUpdates?: (status: UpdateStatus) => void;
+  onStartChat?: (prompt: string, title?: string) => void;
 }
 
 function Section({ title, hint, children }: { title: SettingsSectionTitle; hint?: string; children: ReactNode }) {
@@ -73,7 +76,7 @@ function SystemRows({ system }: { system: SystemInfo }) {
   );
 }
 
-export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig, onUpdates }: Props) {
+export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig, onUpdates, onStartChat }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -124,6 +127,7 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
   };
 
   const savedRef = useRef<Draft | null>(null);
+  const { profile, setProfile } = useExperience();
 
   const accept = useCallback((r: SettingsResponse, keepEdits = false) => {
     const d = toDraft(r.settings);
@@ -181,7 +185,7 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
     <TextField fullWidth size="small" type={type} label={label} value={draft[key]} helperText={helperText} onChange={(e) => set({ [key]: e.target.value })} />
   );
 
-  const toggle = (label: string, key: 'showThinking' | 'autoMemory' | 'autoContinue', hint: string) => (
+  const toggle = (label: string, key: 'showThinking' | 'autoMemory' | 'autoContinue' | 'autoResume', hint: string) => (
     <Box>
       <FormControlLabel control={<Switch checked={draft[key]} onChange={(e) => set({ [key]: e.target.checked })} />} label={label} />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{hint}</Typography>
@@ -359,7 +363,25 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
             </Section>
           );
         })()}
-        {show('Appearance') && <Section title="Appearance"><AppearanceSetting plugins={plugins} /></Section>}
+        {show('Appearance') && (
+          <Section title="Appearance">
+            <Box sx={{ mb: 2.5, pb: 2, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>
+              <TextField
+                select
+                size="small"
+                label="Interface style"
+                value={profile}
+                onChange={(e) => setProfile(e.target.value as ExperienceProfile)}
+                helperText="General hides technical stats and groups maintenance items under Advanced. Coding tools still work when you ask."
+                sx={{ minWidth: 220, maxWidth: 420 }}
+              >
+                <MenuItem value="general">General</MenuItem>
+                <MenuItem value="developer">Developer</MenuItem>
+              </TextField>
+            </Box>
+            <AppearanceSetting plugins={plugins} />
+          </Section>
+        )}
 
         {show('Models') && <Section title="Models" hint={`${system.managed ? 'Choose which models to offer.' : 'Connect any number of services, each with its own key, and choose which of their models to offer. Endpoints are saved as you add them; models with the Save button.'} Leave context empty to use the limit the endpoint reports.`}>
           <ModelSettings
@@ -387,8 +409,12 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
           </Stack>
           <Stack spacing={1.5} sx={{ mt: 2 }}>
             {toggle('Keep going while the plan is unfinished', 'autoContinue', 'At the step limit, Chaski goes on by itself if its plan moved and has items left, at most five times per message.')}
+            {toggle('Continue sessions stopped by restart', 'autoResume', 'When Chaski starts back up, sessions interrupted by a restart pick up where they left off.')}
             {toggle('Show the model’s thinking', 'showThinking', 'Adds a folded “Thought” row before answers.')}
             {toggle('Remember lasting facts about me', 'autoMemory', 'After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing.')}
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 6, mt: -1 }}>
+              <Link href="#/wiki/user">What Chaski remembers</Link>
+            </Typography>
           </Stack>
         </Section>}
 
@@ -473,7 +499,9 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
           )}
         </Section>}
 
-        {show('Server problems') && <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} /></Section>}
+        {show('Server stats') && <Section title="Server stats" hint="Live CPU, memory, disk, and process usage for this Chaski server."><ServerStats onError={onError} /></Section>}
+
+        {show('Server problems') && <Section title="Server problems" hint="What went wrong on the server recently, newest first. Kept across restarts."><ServerLog onError={onError} onInvestigate={onStartChat} /></Section>}
       </Box>
     </SectionedPage>
   );

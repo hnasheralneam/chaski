@@ -5,6 +5,7 @@ import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import FilesIcon from '@mui/icons-material/DifferenceOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import { useExperience } from '../lib/experience';
 import { compactNumber } from '../lib/format';
 import { m3Tokens } from '../theme/m3';
 import type { SessionDetail } from '../types';
@@ -28,6 +29,7 @@ interface Props {
 
 export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const { isDeveloper } = useExperience();
   const session = detail?.session ?? null;
   const used = detail?.token_stats.total_tokens ?? 0;
   const limit = detail?.context_limit ?? 0;
@@ -44,7 +46,7 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
         {session && <Typography variant="caption" color="text.secondary" noWrap title={session.workspace_path} sx={{ display: 'block', lineHeight: 1.2 }}>{session.parent_id ? 'Subagent in ' : ''}{session.workspace_path.split('/').slice(-2).join('/')}</Typography>}
       </Box>
       {session?.archived_at && <Chip size="small" label="Archived" variant="outlined" />}
-      {detail && used > 0 && (!isMobile || pct > 70) && (
+      {detail && used > 0 && isDeveloper && (!isMobile || pct > 70) && (
         <Tooltip title={`${used.toLocaleString()} of ${limit.toLocaleString()} context tokens (${pct.toFixed(1)}%). ${cache.toFixed(0)}% of all prompt tokens in this session came from cache.`}>
           <Stack direction="row" alignItems="center" spacing={1} sx={{ flexShrink: 0 }}>
             {!isMobile && (
@@ -93,10 +95,12 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
       <SessionMenu
         anchor={anchor} session={session} actions={actions} onClose={() => setAnchor(null)}
         extra={isMobile && [
-          <MenuItem key="context" disabled sx={{ '&.Mui-disabled': { opacity: 1 } }}>
-            <ListItemText primary={`${compactNumber(used)} of ${compactNumber(limit)} tokens used`} secondary={`${cache.toFixed(0)}% from cache`} slotProps={{ primary: { variant: 'body2' } }} />
-          </MenuItem>,
-          <Divider key="line" />,
+          ...(isDeveloper ? [
+            <MenuItem key="context" disabled sx={{ '&.Mui-disabled': { opacity: 1 } }}>
+              <ListItemText primary={`${compactNumber(used)} of ${compactNumber(limit)} tokens used`} secondary={`${cache.toFixed(0)}% from cache`} slotProps={{ primary: { variant: 'body2' } }} />
+            </MenuItem>,
+            <Divider key="line" />,
+          ] : []),
           <MenuItem key="files" onClick={() => { setAnchor(null); onOpenFiles(); }}>
             <ListItemIcon><FilesIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Changed files</ListItemText>

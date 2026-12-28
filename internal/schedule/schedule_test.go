@@ -18,6 +18,8 @@ import (
 	"chaski/internal/store/storetest"
 	"chaski/internal/tools"
 	"chaski/internal/wiki"
+
+	"github.com/google/uuid"
 )
 
 func newService(t *testing.T) (*Service, *store.Store) {
@@ -163,5 +165,43 @@ func TestStartSettlesOldRuns(t *testing.T) {
 	}
 	if runs, _ := st.ListScheduleRuns(ctx, sc.ID, 5); len(runs) != 1 || runs[0].Status != "stopped" {
 		t.Fatalf("%+v", runs)
+	}
+}
+
+func TestScheduleNotifierAndFormat(t *testing.T) {
+	if got := FormatRunNotice("Backup", "ok", "All good"); got != "**Scheduled task: Backup** (ok)\nAll good" {
+		t.Fatalf("unexpected formatted notice: %q", got)
+	}
+	if got := FormatRunNotice("Backup", "failed", "  "); got != "**Scheduled task: Backup** (failed)" {
+		t.Fatalf("unexpected empty-summary notice: %q", got)
+	}
+
+	s, st := newService(t)
+	ctx := context.Background()
+	type notice struct {
+		title   string
+		status  string
+		summary string
+		sessID  *uuid.UUID
+	}
+	gotCh := make(chan notice, 1)
+	s.SetNotifier(func(sc store.Schedule, sessionID *uuid.UUID, status, summary string) {
+		gotCh <- notice{title: sc.Title, status: status, summary: summary, sessID: sessionID}
+	})
+	sc := &store.Schedule{Title: "Ping", Prompt: "Say hi", Cron: "0 9 * * *", WorkspacePath: "/w", Enabled: true}
+	if err := s.Save(ctx, sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunNow(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-gotCh:
+		if n.title != "Ping" || n.status != agent.TurnOK || n.summary != "Stand up!" || n.sessID == nil {
+			t.Fatalf("unexpected notice: %+v", n)
+		}
+	case <-time.After(10 * time.Second):
+		runs, _ := st.ListScheduleRuns(ctx, sc.ID, 5)
+		t.Fatalf("notifier was not called; runs=%+v", runs)
 	}
 }

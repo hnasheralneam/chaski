@@ -108,6 +108,14 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) handleGetAuthToken(w http.ResponseWriter, _ *http.Request) {
+	if s.cfg.Server.Managed {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access token is managed externally"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": s.cfg.AuthToken()})
+}
+
 func (s *Server) handleSetAuthToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token string `json:"token"`

@@ -64,7 +64,7 @@ export function TasksView({ models, modelLabels, version, onOpen, attempt, onErr
   return (
     <Page title="Tasks" actions={<Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing('new')}>New task</Button>}>
       {tasks?.length === 0 && (
-        <Typography variant="body2" color="text.secondary">Nothing is scheduled. Create a task here, or tell Chaski in a chat: “every weekday at 9, summarize my open pull requests.”</Typography>
+        <Typography variant="body2" color="text.secondary">Nothing is scheduled. Create a task here, or tell Chaski in a chat: “every weekday at 9, summarize what I need to focus on today.”</Typography>
       )}
       <Box sx={segmented}>
         {tasks?.map((t) => (

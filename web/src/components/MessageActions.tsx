@@ -47,7 +47,7 @@ export const MessageActions = memo(function MessageActions({ text, quiet, models
       {onEdit && <Action label="Edit and send again" icon={<EditIcon />} onClick={onEdit} />}
       <Action label={copied ? 'Copied' : 'Copy'} icon={copied ? <CheckIcon /> : <CopyIcon />} onClick={copy} />
       {onRetry && <Action label="Try again" icon={<RetryIcon />} onClick={(e) => (models.length > 1 ? setAnchor(e.currentTarget) : onRetry())} />}
-      {onBranch && <Action label="Branch from here" icon={<BranchIcon />} onClick={onBranch} />}
+      {onBranch && <Action label="Branch from here — start a separate copy of this conversation" icon={<BranchIcon />} onClick={onBranch} />}
       {children}
       {onRetry && (
         <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>

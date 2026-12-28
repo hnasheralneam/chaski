@@ -43,6 +43,8 @@ import (
 	"chaski/internal/updates"
 	"chaski/internal/wiki"
 	"chaski/web"
+
+	"github.com/google/uuid"
 )
 
 // version is set by release builds.
@@ -230,6 +232,7 @@ func main() {
 	if err := mgr.Recover(ctx); err != nil {
 		log.Fatalf("recover sessions: %v", err)
 	}
+	mgr.ResumeRestarted(ctx)
 	if err := schedules.Start(); err != nil {
 		log.Fatalf("start schedules: %v", err)
 	}
@@ -263,6 +266,12 @@ func main() {
 	}
 
 	discordMgr := discord.NewManager(ctx, cfg, st, mgr, bl)
+	schedules.SetNotifier(func(sc store.Schedule, sessionID *uuid.UUID, status, summary string) {
+		msg := schedule.FormatRunNotice(sc.Title, status, summary)
+		if _, err := discordMgr.Notify(ctx, sessionID, msg); err != nil {
+			log.Printf("schedule %s: discord notify: %v", sc.ID, err)
+		}
+	})
 	go func() {
 		if err := discordMgr.Start(); err != nil {
 			log.Printf("start discord: %v", err)

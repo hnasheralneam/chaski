@@ -2,11 +2,13 @@ import { Fragment, memo, useCallback, useEffect, useState } from 'react';
 import type { Streaming } from '../hooks/useSessions';
 import { Box, Button, ButtonBase, Collapse, Paper, Stack, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
+import { useExperience } from '../lib/experience';
 import { duration, shortPath, telemetryParts } from '../lib/format';
 import { noticeText, type Unsent } from '../lib/recovery';
 import type { Turn, TurnItem } from '../lib/turns';
 import { m3Tokens, motion } from '../theme/m3';
 import type { SessionEvent } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Markdown } from './Markdown';
 import { MessageActions } from './MessageActions';
 import { RecoveryCard } from './RecoveryCard';
@@ -112,9 +114,11 @@ function Items({ items: all, running, liveOutput, workspace, showThinking, actio
 }
 
 export const TurnView = memo(function TurnView({ turn, last, running, streaming, liveOutput, workspace, showThinking, models, modelLabels, focusSeq, actions }: Props) {
+  const { isDeveloper } = useExperience();
   const { answer, user } = turn;
   const foldable = Boolean(answer) && turn.work.some((w) => w.type === 'tool');
   const [open, setOpen] = useState(false);
+  const [retryConfirm, setRetryConfirm] = useState<{ model?: string } | null>(null);
 
   useEffect(() => {
     if (focusSeq && turn.work.some((w) => (w.type === 'tool' ? w.call.seq === focusSeq || w.result?.seq === focusSeq : w.event.seq === focusSeq))) setOpen(true);
@@ -125,7 +129,8 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
   const typed = Boolean(user && (user.source === 'web' || user.source === 'discord'));
   const canRetry = Boolean(replace) && typed;
   const retry = useCallback((model?: string) => (user && replace ? replace(user, user.payload.content || '', model) : undefined), [user, replace]);
-  const onRetry = canRetry ? retry : undefined;
+  const requestRetry = useCallback((model?: string) => setRetryConfirm({ model }), []);
+  const onRetry = canRetry ? requestRetry : undefined;
   const startOver = useCallback(() => retry() ?? Promise.resolve(), [retry]);
   const replaceUser = useCallback((text: string) => (user && replace ? replace(user, text) : Promise.resolve()), [user, replace]);
   const onBranch = useCallback(() => { if (answer) branch?.(answer.seq); }, [answer, branch]);
@@ -133,7 +138,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
   const offerUnsent = last && !running && Boolean(actions.sendUnsent) && turn.unsent.length > 0;
   const shared = { running, liveOutput, workspace, showThinking, actions, endingSeq: ending?.seq, offerUnsent };
   const answerText = [...turn.lead.map((it) => (it.type === 'tool' ? '' : it.type === 'interrupted' ? it.event.payload.partial_content : it.type === 'text' ? it.event.payload.content : '')), answer?.payload.content].filter(Boolean).join('\n');
-  const stats = telemetryParts(answer?.telemetry);
+  const stats = isDeveloper ? telemetryParts(answer?.telemetry) : [];
 
   return (
     <Box component="article" data-turn={turn.key} sx={{ scrollMarginTop: 16 }}>
@@ -199,6 +204,18 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
       )}
       {showThinking && streaming?.thinking && <ThinkingRow text={streaming.thinking} live={!streaming.text} />}
       {streaming?.text && <Box sx={{ my: 1.5 }}><Markdown text={streaming.text} streaming /></Box>}
+      <ConfirmDialog
+        open={Boolean(retryConfirm)}
+        title="Try this again?"
+        body="Replaces everything after this message. File changes stay."
+        confirmLabel="Try again"
+        onClose={() => setRetryConfirm(null)}
+        onConfirm={() => {
+          const target = retryConfirm;
+          setRetryConfirm(null);
+          if (target) void retry(target.model);
+        }}
+      />
     </Box>
   );
 });

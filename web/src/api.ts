@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, ServerStats, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
 
 export interface BootstrapResponse {
   auth: { required: boolean; authorized: boolean };
@@ -128,6 +128,7 @@ export const api = {
   authStatus: () => req<{ required: boolean; authorized: boolean }>('/api/auth/status'),
   login: (token: string) => req<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ token }) }),
   logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  getAuthToken: () => req<{ token: string }>('/api/auth/token'),
   setAuthToken: (token: string) => req<SettingsResponse>('/api/auth/token', { method: 'PUT', body: JSON.stringify({ token }) }),
   listSessions: (includeArchived = false) =>
     req<{ sessions: Session[]; approvals: PendingApproval[] }>(`/api/sessions${includeArchived ? '?include_archived=true' : ''}`),
@@ -231,6 +232,7 @@ export const api = {
     req<{ reply: string }>('/api/config/models/test', { method: 'POST', body: JSON.stringify({ endpoint, model }), signal }),
   removeEndpoint: (id: string) => req<SettingsResponse>(`/api/config/endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   putSettings: (settings: Settings) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  patchSettings: (patch: Partial<Settings>) => req<SettingsResponse>('/api/config/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   getDiscord: () => req<DiscordStatus>('/api/config/discord'),
   saveDiscord: (body: { bot_token?: string; channel_id: string }) =>
     req<DiscordStatus>('/api/config/discord', { method: 'PUT', body: JSON.stringify(body) }),
@@ -265,6 +267,7 @@ export const api = {
   /** Uploads a backup. Chaski restarts to put it in place. */
   importBackup: (file: File) => req('/api/backup/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   logs: () => req<{ problems: ServerProblem[]; path: string }>('/api/logs'),
+  serverStats: () => req<ServerStats>('/api/server/stats', { cache: 'no-store' }),
 
   mcpServers: () => req<{ servers: McpStatus[] }>('/api/mcp'),
   saveMcp: (name: string, server: McpServer) =>

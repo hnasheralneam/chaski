@@ -8,6 +8,8 @@ import (
 	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/store"
+
+	"github.com/google/uuid"
 )
 
 // Status describes the live Discord bridge state.
@@ -128,4 +130,16 @@ func (m *Manager) Status() Status {
 		st.BotUsername = m.bridge.BotUsername()
 	}
 	return st
+}
+
+// Notify posts text to the session's Discord thread if it has one, or else to the configured channel.
+// It reports false when Discord is not connected.
+func (m *Manager) Notify(ctx context.Context, sessionID *uuid.UUID, text string) (bool, error) {
+	m.mu.Lock()
+	b := m.bridge
+	m.mu.Unlock()
+	if b == nil {
+		return false, nil
+	}
+	return true, b.Notify(ctx, sessionID, text)
 }

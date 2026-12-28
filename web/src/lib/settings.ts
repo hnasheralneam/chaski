@@ -19,6 +19,18 @@ export interface Endpoint {
 /** Context sizes the endpoints report, by endpoint ID and model name. */
 export type Limits = Record<string, Record<string, number>>;
 
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export interface ServerAppearance {
+  mode?: ThemeMode;
+  color?: string;
+  style?: string;
+  backdrop?: 'off' | 'bing' | 'nasa' | 'any';
+  daily?: boolean;
+  picture_color?: string;
+  hidden?: string[];
+}
+
 export interface Settings {
   default_alias: string;
   models: Record<string, { /** Empty for the main gateway. */ endpoint: string; model: string; /** 0 uses the limit the endpoint reports. */ context_window: number; text_only: boolean }>;
@@ -40,7 +52,10 @@ export interface Settings {
   firecrawl_url: string;
   approvals: ApprovalRule[];
   auto_memory: boolean;
+  /** Continue sessions whose last turn was stopped by a restart. */
+  auto_resume: boolean;
   show_thinking: boolean;
+  appearance?: ServerAppearance;
 }
 
 export interface TeamUsageLimit {
@@ -131,6 +146,7 @@ export interface Draft {
   firecrawl: string;
   approvals: ApprovalRule[];
   autoMemory: boolean;
+  autoResume: boolean;
   showThinking: boolean;
 }
 
@@ -152,6 +168,7 @@ export const toDraft = (s: Settings): Draft => ({
   firecrawl: s.firecrawl_url,
   approvals: s.approvals,
   autoMemory: s.auto_memory,
+  autoResume: s.auto_resume,
   showThinking: s.show_thinking,
 });
 
@@ -196,6 +213,7 @@ export function toSettings(d: Draft): Settings {
     firecrawl_url: d.firecrawl.trim(),
     approvals: d.approvals.map((r) => ({ ...r, tool: r.tool.trim() })),
     auto_memory: d.autoMemory,
+    auto_resume: d.autoResume,
     show_thinking: d.showThinking,
   };
 }
@@ -214,6 +232,7 @@ export const SETTINGS_SECTIONS = [
   'Web access',
   'Backup',
   'System',
+  'Server stats',
   'Server problems',
 ] as const;
 
@@ -224,7 +243,7 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   Updates: 'installed version release git main automatic patches pin upgrade check for updates',
   Appearance: 'theme dark light system color shades accent chaski start page picture backdrop bing nasa daily sidebar hide plugins',
   Models: 'endpoints providers api key base url default model coding agent fallback chain context tokens alias text only vision claude code codex gateway retry',
-  Sessions: 'name sessions automatically title steps per turn max steps subagents keep going auto continue plan thinking thought memory remember lasting facts wiki user',
+  Sessions: 'name sessions automatically title steps per turn max steps subagents keep going auto continue restart resume plan thinking thought memory remember lasting facts wiki user',
   Notifications: 'play sound approval notify browser alert',
   Discord: 'bot token channel id thread slash commands approval buttons connect disconnect',
   Permissions: 'approval rules allow ask deny tool matches regular expression regex reason full access',
@@ -233,7 +252,8 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   'Web access': 'searxng web_search firecrawl web_read address url',
   Backup: 'export import zip download restore move transfer another machine computer',
   System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only',
-  'Server problems': 'errors log logs recent crash restart',
+  'Server stats': 'ram memory cpu load disk storage swap uptime process heap rss goroutines gc hostname os arch go version usage health monitor',
+  'Server problems': 'errors log logs recent crash restart investigate',
 };
 
 /** Filters settings section titles by matching every whitespace-separated term against the section title and its searchable text. */

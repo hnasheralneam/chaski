@@ -13,32 +13,32 @@ export interface Tip {
  */
 export const TIPS: Tip[] = [
   {
-    label: 'Clean up my system',
-    prompt: 'Check my startup programs, background tasks, and disk usage, and show me what is slowing my computer down. Explain everything in plain language, and do not change or delete anything without asking me first.',
+    label: 'Clean up my workspace',
+    prompt: 'Check disk usage, large files, and old downloads in my workspace, and show me what can be cleaned up. Explain everything in plain language, and do not change or delete anything without asking me first.',
   },
   {
     label: 'Free up disk space',
-    prompt: 'Find what is taking up the most space on my disk — large files, caches, old downloads — and give me a cleanup plan. Ask me before deleting anything.',
+    prompt: 'Find what is taking up the most space — large files, caches, old downloads — and give me a cleanup plan. Ask me before deleting anything.',
   },
   {
-    label: 'Make my computer faster',
-    prompt: 'Check what is using my computer’s processor and memory right now, and which programs start automatically when I turn it on. Suggest ways to speed it up, in plain language.',
+    label: 'Check what is running',
+    prompt: 'Check what is using processor and memory right now, and summarize what is running in plain language. Suggest ways to speed things up before making any changes.',
   },
   {
     label: 'Organize my files',
-    prompt: 'Look through my Downloads and Documents folders and propose a simple way to organize them into folders. Show me the plan and ask me before moving anything.',
+    prompt: 'Look through my files and propose a simple way to organize them into folders. Show me the plan and ask me before moving anything.',
   },
   {
     label: 'Find a file I lost',
-    prompt: 'Help me find a file I lost. Ask me its name or what was inside it, then search my files and show me where it is.',
+    prompt: 'Help me find a file I lost. Ask me its name or what was inside it, then search and show me where it is.',
   },
   {
     label: 'Back up my important files',
-    prompt: 'Help me back up my important files, like documents and photos. Show me what would be copied and where it would go before anything happens.',
+    prompt: 'Help me back up my important files and documents. Show me what would be copied and where it would go before anything happens.',
   },
   {
-    label: 'Connect my external drive',
-    prompt: 'Help me connect my external drive. Check whether my computer sees it, and walk me through the next steps one at a time.',
+    label: 'Draft a checklist or plan',
+    prompt: 'Help me turn a rough idea into a clear checklist with simple steps. Ask me a couple of quick questions first.',
   },
   {
     label: 'Set up a recurring task',

@@ -165,6 +165,46 @@ export interface ServerProblem {
   count: number;
 }
 
+export interface ServerStats {
+  collected_at: string;
+  hostname?: string;
+  os: string;
+  arch: string;
+  go_version: string;
+  uptime_seconds: number;
+  system_uptime_seconds?: number;
+  cpu: {
+    cores: number;
+    usage_pct?: number;
+    load_1?: number;
+    load_5?: number;
+    load_15?: number;
+  };
+  memory?: {
+    total_bytes: number;
+    used_bytes: number;
+    available_bytes: number;
+    used_pct: number;
+    swap_total_bytes?: number;
+    swap_used_bytes?: number;
+  };
+  disk?: {
+    path: string;
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    used_pct: number;
+  };
+  process: {
+    rss_bytes?: number;
+    heap_alloc_bytes: number;
+    heap_sys_bytes: number;
+    sys_bytes: number;
+    goroutines: number;
+    num_gc: number;
+  };
+}
+
 export interface Job {
   id: string;
   command: string;

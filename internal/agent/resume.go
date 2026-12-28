@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 
 	"chaski/internal/store"
@@ -15,6 +16,31 @@ import (
 var ErrNothingToResume = errors.New("there is nothing to continue: the last answer is complete")
 
 const resumePrompt = "[The user asked you to continue. Your last run ended early. Pick up exactly where it left off: do not repeat finished work or text you already wrote, and check what a call that was cut off had done before you run it again.]"
+
+// ResumeRestarted continues sessions whose last turn was stopped by a restart when auto_resume is enabled.
+func (m *Manager) ResumeRestarted(ctx context.Context) {
+	if !m.cfg.Settings().AutoResume {
+		return
+	}
+	ids, err := m.store.RestartedSessionIDs(ctx)
+	if err != nil {
+		log.Printf("list sessions stopped by restart: %v", err)
+		return
+	}
+	resumed := 0
+	for _, id := range ids {
+		if err := m.Resume(ctx, id, "system"); err != nil {
+			if !errors.Is(err, ErrNothingToResume) && !errors.Is(err, ErrBusy) {
+				log.Printf("auto-resume session %s: %v", id, err)
+			}
+			continue
+		}
+		resumed++
+	}
+	if resumed > 0 {
+		log.Printf("continuing %d session(s) stopped by restart", resumed)
+	}
+}
 
 // Resume continues a session's last turn where it ended, keeping every step it finished. It runs ahead of
 // messages that are waiting.

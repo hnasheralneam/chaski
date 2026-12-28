@@ -63,7 +63,7 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-/** Applies at once and only to this browser, unlike the settings around it. */
+/** Applies at once and syncs across browsers and devices via the server. */
 export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
   const { mode, setMode } = useColorScheme();
   const scheme = useScheme();
@@ -106,7 +106,7 @@ export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
   return (
     <>
       <Stack direction="row" flexWrap="wrap" justifyContent="space-between" gap={1.5}>
-        <ToggleButtonGroup exclusive value={mode ?? 'system'} onChange={(_, v) => v && setMode(v)} aria-label="Theme">
+        <ToggleButtonGroup exclusive value={mode ?? 'system'} onChange={(_, v) => { if (v) { setMode(v); setAppearance({ mode: v }); } }} aria-label="Theme">
           {MODES.map(({ mode: m, label, Icon }) => <ToggleButton key={m} value={m}><Icon sx={{ fontSize: 19 }} />{label}</ToggleButton>)}
         </ToggleButtonGroup>
         <Button variant="contained" startIcon={<DiceIcon />} onClick={surprise}>Surprise me</Button>
@@ -150,7 +150,7 @@ export function AppearanceSetting({ plugins }: { plugins: PluginSummary[] }) {
           ))}
         </Stack>
       </Row>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2.5 }}>Applies right away, in this browser only.</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2.5 }}>Applies right away and syncs across browsers and devices.</Typography>
     </>
   );
 }

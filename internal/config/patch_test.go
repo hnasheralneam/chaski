@@ -44,6 +44,48 @@ func TestPatchSettings(t *testing.T) {
 	}
 }
 
+func TestAppearanceSettings(t *testing.T) {
+	cfg, path := loadLive(t)
+	notified := 0
+	cfg.OnSettings = func() { notified++ }
+
+	if _, _, err := cfg.PatchSettings(json.RawMessage(`{"appearance":{"mode":"dark","color":"#3A6BE8","style":"soft","backdrop":"nasa","daily":true,"picture_color":"#112233","hidden":["wiki"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if notified != 1 {
+		t.Errorf("expected 1 notification, got %d", notified)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reloaded.Settings().Appearance
+	want := &AppearanceConfig{
+		Mode:         "dark",
+		Color:        "#3A6BE8",
+		Style:        "soft",
+		Backdrop:     "nasa",
+		Daily:        true,
+		PictureColor: "#112233",
+		Hidden:       []string{"wiki"},
+	}
+	if !appearanceEqual(got, want) {
+		t.Fatalf("reloaded appearance = %+v, want %+v", got, want)
+	}
+
+	for _, bad := range []string{
+		`{"appearance":{"mode":"sepia"}}`,
+		`{"appearance":{"color":"not-a-color"}}`,
+		`{"appearance":{"backdrop":"flickr"}}`,
+		`{"appearance":{"picture_color":"blue"}}`,
+		`{"appearance":{"hidden":["bad$item"]}}`,
+	} {
+		if _, _, err := cfg.PatchSettings(json.RawMessage(bad)); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: expected ErrInvalidSettings, got %v", bad, err)
+		}
+	}
+}
+
 func TestSettingsApproval(t *testing.T) {
 	c := &Config{}
 	spec := ToolSpec{Name: SettingsTool, Handler: "builtin"}

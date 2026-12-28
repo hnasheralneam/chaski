@@ -243,6 +243,36 @@ func (s *Store) ActiveSessionIDs(ctx context.Context) ([]uuid.UUID, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
+// RestartedSessionIDs lists top-level, non-archived sessions whose last turn step was interrupted by a restart.
+func (s *Store) RestartedSessionIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id
+		FROM sessions s
+		WHERE s.parent_id IS NULL
+			AND s.archived_at IS NULL
+			AND EXISTS (
+				SELECT 1
+				FROM (
+					SELECT kind, payload
+					FROM session_events e
+					WHERE e.session_id = s.id
+						AND (
+							e.kind IN ('user/message', 'assistant/message', 'tool/call', 'tool/result', 'run/interrupted', 'run/resumed')
+							OR (e.kind = 'system/notice' AND COALESCE(e.payload->>'problem', '') <> '')
+						)
+					ORDER BY e.seq DESC
+					LIMIT 1
+				) last_step
+				WHERE last_step.kind = 'run/interrupted'
+					AND last_step.payload->>'reason' = 'restart'
+			)
+		ORDER BY s.updated_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
 // UpdateSessionOptions changes how the next turns run. Empty model and approval, and nil effort, stay as they are.
 func (s *Store) UpdateSessionOptions(ctx context.Context, id uuid.UUID, modelAlias, approval string, effort *string) error {
 	_, err := s.pool.Exec(ctx, `

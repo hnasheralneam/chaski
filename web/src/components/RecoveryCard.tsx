@@ -47,14 +47,14 @@ export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onA
         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ ml: 'auto' }}>
           {detail && <Button size="small" color="inherit" aria-expanded={details} onClick={() => setDetails(!details)}>Details</Button>}
           {onStartOver && (
-            <Tooltip describeChild title="Discard this run's steps and send the message again. File changes stay.">
-              <span><Button size="small" color="inherit" disabled={busy} onClick={() => act(onStartOver)}>Start over</Button></span>
-            </Tooltip>
+            <Button size="small" color="inherit" disabled={busy} onClick={() => act(onStartOver)}>
+              {failed ? 'Repeat request' : 'Start over'}
+            </Button>
           )}
           {onAlwaysContinue && ending.planLeft && (
-            <Tooltip describeChild title="Continue, and from now on do so automatically while a plan has unfinished items. You can turn this off in Settings.">
-              <span><Button size="small" color="inherit" disabled={busy} onClick={() => act(onAlwaysContinue)}>Always continue</Button></span>
-            </Tooltip>
+            <Button size="small" color="inherit" disabled={busy} onClick={() => act(onAlwaysContinue)}>
+              Always continue
+            </Button>
           )}
           {onContinue && <Button size="small" variant="contained" disabled={busy} onClick={() => act(() => onContinue())}>Continue</Button>}
           {onContinue && models.length > 1 && (
@@ -64,6 +64,14 @@ export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onA
           )}
         </Stack>
       </Stack>
+      {(onStartOver || (onAlwaysContinue && ending.planLeft)) && (
+        <Typography variant="caption" component="p" sx={{ mt: 0.75, opacity: 0.85 }}>
+          {[
+            onStartOver && `“${failed ? 'Repeat request' : 'Start over'}” discards this run’s steps (file changes stay).`,
+            onAlwaysContinue && ending.planLeft && '“Always continue” turns on automatic continuing in Settings.',
+          ].filter(Boolean).join(' ')}
+        </Typography>
+      )}
       {detail && (
         <Collapse in={details} unmountOnExit>
           <Typography component="pre" variant="caption" sx={{ m: 0, mt: 1.5, maxHeight: 200, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{detail}</Typography>

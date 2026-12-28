@@ -138,8 +138,8 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
         {options}
         <Box sx={{ flex: 1 }} />
         {busy && canSend && !command && (
-          <Tooltip title="Stop the current run and send this now (Shift+Alt+Enter)">
-            <Button size="small" color="error" onClick={() => submit('interrupt')}>Interrupt</Button>
+          <Tooltip title="Stop the current run and send this now">
+            <Button size="small" color="error" onClick={() => submit('interrupt')}>Stop &amp; send now</Button>
           </Tooltip>
         )}
         {busy && (
@@ -148,16 +148,29 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
           </Tooltip>
         )}
         {(!busy || canSend) && (
-          <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue (Enter)' : 'Send (Enter)'}>
+          <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue message for when Chaski finishes (Enter)' : 'Send (Enter)'}>
             <span>
-              <IconButton
-                aria-label={sendLabel ? sendLabel : busy ? 'Queue message' : 'Send message'}
-                disabled={!canSend}
-                onClick={() => submit('queue')}
-                sx={{ ml: 0.5, width: 56, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&:hover svg': { transform: 'translateY(-2px)' }, '& svg': { transition: `transform ${motion.fast}` }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
-              >
-                <SendIcon fontSize="small" />
-              </IconButton>
+              {busy && !command ? (
+                <Button
+                  variant="contained"
+                  aria-label="Queue message"
+                  disabled={!canSend}
+                  onClick={() => submit('queue')}
+                  endIcon={<SendIcon fontSize="small" />}
+                  sx={{ ml: 0.5, height: 40, px: 1.75, borderRadius: '20px', bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
+                >
+                  Queue
+                </Button>
+              ) : (
+                <IconButton
+                  aria-label={sendLabel ? sendLabel : 'Send message'}
+                  disabled={!canSend}
+                  onClick={() => submit('queue')}
+                  sx={{ ml: 0.5, width: 56, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&:hover svg': { transform: 'translateY(-2px)' }, '& svg': { transition: `transform ${motion.fast}` }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
+                >
+                  <SendIcon fontSize="small" />
+                </IconButton>
+              )}
             </span>
           </Tooltip>
         )}

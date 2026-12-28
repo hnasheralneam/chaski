@@ -16,7 +16,7 @@ export function StartTips({ onPick }: { onPick: (tip: Tip) => void }) {
   const [tips] = useState(() => pickTips(SHOWN));
   return (
     <Stack alignItems="center" spacing={1} sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1.5 }}>
-      <Typography variant="caption" color="text.secondary">Not sure what to ask? Try one of these:</Typography>
+      <Typography variant="caption" sx={{ color: 'inherit', opacity: 0.85 }}>Not sure what to ask? Try one of these:</Typography>
       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" justifyContent="center">
         {tips.map((tip) => (
           <ButtonBase
@@ -25,8 +25,9 @@ export function StartTips({ onPick }: { onPick: (tip: Tip) => void }) {
             onClick={() => onPick(tip)}
             sx={{
               gap: 0.75, px: 1.5, py: 0.75, borderRadius: '20px',
-              border: `1px solid ${m3Tokens.outlineVariant}`, color: 'text.secondary',
-              '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerHigh, color: 'text.primary' },
+              bgcolor: m3Tokens.surfaceContainerLow,
+              border: `1px solid ${m3Tokens.outlineVariant}`, color: m3Tokens.onSurfaceVariant,
+              '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerHigh, color: m3Tokens.onSurface },
             }}
           >
             <TipIcon sx={{ fontSize: 18 }} />

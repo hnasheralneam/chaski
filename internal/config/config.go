@@ -121,6 +121,8 @@ type AgentConfig struct {
 
 type SessionsConfig struct {
 	AutoTitleMode string `yaml:"auto_title_mode"`
+	// ResumeOff stops Chaski from continuing sessions stopped by a restart.
+	ResumeOff bool `yaml:"resume_off"`
 }
 
 type SearchConfig struct {
@@ -157,8 +159,19 @@ type MemoryConfig struct {
 	Off bool `yaml:"off"`
 }
 
+type AppearanceConfig struct {
+	Mode         string   `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Color        string   `yaml:"color,omitempty" json:"color,omitempty"`
+	Style        string   `yaml:"style,omitempty" json:"style,omitempty"`
+	Backdrop     string   `yaml:"backdrop,omitempty" json:"backdrop,omitempty"`
+	Daily        bool     `yaml:"daily,omitempty" json:"daily,omitempty"`
+	PictureColor string   `yaml:"picture_color,omitempty" json:"picture_color,omitempty"`
+	Hidden       []string `yaml:"hidden,omitempty" json:"hidden,omitempty"`
+}
+
 type UIConfig struct {
-	ShowThinking bool `yaml:"show_thinking"`
+	ShowThinking bool              `yaml:"show_thinking"`
+	Appearance   *AppearanceConfig `yaml:"appearance,omitempty"`
 }
 
 // DefaultMaxSubagents leaves room for people at a gateway that serves only a few requests at a time.

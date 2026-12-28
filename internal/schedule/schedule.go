@@ -31,10 +31,37 @@ type Service struct {
 	running map[uuid.UUID]bool
 	closed  bool
 	runs    sync.WaitGroup
+	notify  func(sc store.Schedule, sessionID *uuid.UUID, status, summary string)
 }
 
 func New(ctx context.Context, cfg *config.Config, st *store.Store, mgr *agent.Manager) *Service {
 	return &Service{cfg: cfg, store: st, agent: mgr, ctx: ctx, running: make(map[uuid.UUID]bool)}
+}
+
+// SetNotifier registers a callback invoked after a schedule run finishes.
+func (s *Service) SetNotifier(fn func(sc store.Schedule, sessionID *uuid.UUID, status, summary string)) {
+	s.mu.Lock()
+	s.notify = fn
+	s.mu.Unlock()
+}
+
+// FormatRunNotice formats a finished schedule run for chat delivery.
+func FormatRunNotice(title, status, summary string) string {
+	header := fmt.Sprintf("**Scheduled task: %s** (%s)", title, status)
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return header
+	}
+	return header + "\n" + summary
+}
+
+func (s *Service) sendNotice(sc store.Schedule, sessionID *uuid.UUID, status, summary string) {
+	s.mu.Lock()
+	fn := s.notify
+	s.mu.Unlock()
+	if fn != nil {
+		fn(sc, sessionID, status, summary)
+	}
 }
 
 // Start settles runs a stopped server left open, then runs due schedules until the context ends.
@@ -193,6 +220,7 @@ func (s *Service) start(sc store.Schedule, trigger string) error {
 		if run, rerr := s.store.StartScheduleRun(s.ctx, sc.ID, nil, trigger); rerr == nil {
 			_ = s.store.FinishScheduleRun(s.ctx, run, agent.TurnFailed, err.Error())
 		}
+		s.sendNotice(sc, nil, agent.TurnFailed, err.Error())
 		release()
 		return err
 	}
@@ -206,9 +234,11 @@ func (s *Service) start(sc store.Schedule, trigger string) error {
 		defer release()
 		// Shutdown stops the turn itself, so this waits for the turn rather than for the context.
 		res := s.agent.Run(context.Background(), sessionID, "[Scheduled task: "+sc.Title+"]\n"+sc.Prompt, agent.SourceSchedule)
-		if err := s.store.FinishScheduleRun(context.Background(), run, res.Status, cmp.Or(res.Problem, res.Answer)); err != nil {
+		summary := cmp.Or(res.Problem, res.Answer)
+		if err := s.store.FinishScheduleRun(context.Background(), run, res.Status, summary); err != nil {
 			log.Printf("schedule %s: save result: %v", sc.ID, err)
 		}
+		s.sendNotice(sc, &sessionID, res.Status, summary)
 	}()
 	return nil
 }

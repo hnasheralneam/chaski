@@ -66,6 +66,9 @@ export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
         <Button disabled={busy} onClick={() => decide('session')}>Allow for this session</Button>
         <Button variant="contained" disabled={busy} onClick={() => decide('allow')}>Allow once</Button>
       </Stack>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2.25, pb: 1.5, mt: -0.75 }}>
+        “Allow for this session” skips future prompts for this action in this chat.
+      </Typography>
     </Paper>
   );
 }

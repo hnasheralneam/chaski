@@ -1,18 +1,25 @@
 package discord
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+
+	"chaski/internal/store"
+
+	"github.com/google/uuid"
 )
 
 type fakeMessenger struct {
-	sends []string
-	edits []string
-	files []string
+	targets []string
+	sends   []string
+	edits   []string
+	files   []string
 }
 
-func (f *fakeMessenger) Send(_, content string) (string, error) {
+func (f *fakeMessenger) Send(target, content string) (string, error) {
+	f.targets = append(f.targets, target)
 	f.sends = append(f.sends, content)
 	return fmt.Sprintf("m%d", len(f.sends)), nil
 }
@@ -57,5 +64,38 @@ func TestStreamEditorRolloverAndAttachment(t *testing.T) {
 	ed2.Finish()
 	if len(fm2.files) != 1 {
 		t.Fatalf("expected markdown attachment spillover, got %+v", fm2.files)
+	}
+}
+
+func TestBridgeNotifyRouting(t *testing.T) {
+	fm := &fakeMessenger{}
+	threadID := "thread-42"
+	threadedSess := uuid.New()
+	plainSess := uuid.New()
+	b := &Bridge{
+		channelID: "chan-main",
+		msg:       fm,
+		lookup: func(_ context.Context, id uuid.UUID) (*store.SessionMeta, error) {
+			if id == threadedSess {
+				return &store.SessionMeta{ID: id, DiscordThreadID: &threadID}, nil
+			}
+			return &store.SessionMeta{ID: id}, nil
+		},
+	}
+
+	if err := b.Notify(context.Background(), &threadedSess, "hello thread"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Notify(context.Background(), &plainSess, "hello channel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Notify(context.Background(), nil, strings.Repeat("z", rolloverLimit+200)); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fm.targets, ","); got != "thread-42,chan-main,chan-main" {
+		t.Fatalf("targets = %q", got)
+	}
+	if len(fm.sends[2]) > rolloverLimit {
+		t.Fatalf("expected truncation to <= %d, got %d", rolloverLimit, len(fm.sends[2]))
 	}
 }

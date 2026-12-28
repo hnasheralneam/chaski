@@ -22,6 +22,7 @@ import { DESTINATIONS, type View } from '../components/NavRail';
 import type { SessionActions } from '../components/SessionMenu';
 import { pluginIcon } from '../lib/pluginIcons';
 import { SETTINGS_SECTION_KEYWORDS, SETTINGS_SECTIONS, type SettingsSectionTitle } from '../lib/settings';
+import { setAppearance } from '../theme/appearance';
 import type { PluginSummary, Session } from '../types';
 
 interface Options {
@@ -86,7 +87,7 @@ export function useCommands({ view, pluginId, plugins, session, actions, onNew, 
   }
 
   for (const t of THEMES) {
-    if (t.mode !== (mode ?? 'system')) commands.push({ id: `theme-${t.mode}`, group: 'Theme', label: t.label, keywords: 'appearance mode color', Icon: t.Icon, run: () => setMode(t.mode) });
+    if (t.mode !== (mode ?? 'system')) commands.push({ id: `theme-${t.mode}`, group: 'Theme', label: t.label, keywords: 'appearance mode color', Icon: t.Icon, run: () => { setMode(t.mode); setAppearance({ mode: t.mode }); } });
   }
   if (onOpenSetting) {
     const sections = SETTINGS_SECTIONS.filter((s) => (s !== 'Updates' || showUpdates) && (s !== 'Backup' || !enterpriseUrl)); // managed instances have no backups
