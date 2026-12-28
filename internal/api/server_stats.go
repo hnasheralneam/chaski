@@ -10,17 +10,17 @@ import (
 var serverStartedAt = time.Now()
 
 type ServerStats struct {
-	CollectedAt         time.Time        `json:"collected_at"`
-	Hostname            string           `json:"hostname,omitempty"`
-	OS                  string           `json:"os"`
-	Arch                string           `json:"arch"`
-	GoVersion           string           `json:"go_version"`
-	UptimeSeconds       int64            `json:"uptime_seconds"`
-	SystemUptimeSeconds int64            `json:"system_uptime_seconds,omitempty"`
-	CPU                 CPUStats         `json:"cpu"`
-	Memory              *MemoryStats     `json:"memory,omitempty"`
-	Disk                *DiskStats       `json:"disk,omitempty"`
-	Process             ProcessStats     `json:"process"`
+	CollectedAt         time.Time    `json:"collected_at"`
+	Hostname            string       `json:"hostname,omitempty"`
+	OS                  string       `json:"os"`
+	Arch                string       `json:"arch"`
+	GoVersion           string       `json:"go_version"`
+	UptimeSeconds       int64        `json:"uptime_seconds"`
+	SystemUptimeSeconds int64        `json:"system_uptime_seconds,omitempty"`
+	CPU                 CPUStats     `json:"cpu"`
+	Memory              *MemoryStats `json:"memory,omitempty"`
+	Disk                *DiskStats   `json:"disk,omitempty"`
+	Process             ProcessStats `json:"process"`
 }
 
 type CPUStats struct {

@@ -19,9 +19,9 @@ type cpuSample struct {
 }
 
 var (
-	cpuMu     sync.Mutex
-	lastCPU   cpuSample
-	hasCPU    bool
+	cpuMu   sync.Mutex
+	lastCPU cpuSample
+	hasCPU  bool
 )
 
 func fillPlatformStats(stats *ServerStats, diskPath string) {
