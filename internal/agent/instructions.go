@@ -21,8 +21,7 @@ const (
 type instructionFile struct{ path, version, text string }
 
 func (f instructionFile) String() string {
-	return fmt.Sprintf("[What you know about the user, from the wiki page %s, version %s. Follow the preferences that apply to the request, without mentioning them. "+
-		"What the user says in this conversation comes first.]\n%s\n[End of the page %s]", userPage, f.version, f.text, userPage)
+	return fmt.Sprintf("[Full user profile from wiki/%s.md (v%s) — already loaded]\n%s\n[End user profile]", userPage, f.version, f.text)
 }
 
 // aboutUser is the wiki page with the user's lasting preferences. Told only its name, models rarely open it.

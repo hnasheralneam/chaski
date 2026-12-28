@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"chaski/internal/device"
 	"context"
 	"log"
 	"sync"
@@ -73,6 +74,8 @@ type Manager struct {
 	subs  map[chan StreamEvent]struct{}
 }
 
+func (m *Manager) Computers() *device.Hub { return &m.tools.Computers }
+
 func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *tools.Registry, w *wiki.Manager) *Manager {
 	m := &Manager{
 		cfg:      cfg,
@@ -95,6 +98,7 @@ func NewManager(cfg *config.Config, st *store.Store, client *llm.Client, reg *to
 	reg.Register(questionTool, tools.Typed(m.runQuestionTool))
 	reg.Register(credentialTool, tools.Typed(m.runCredentialTool))
 	reg.Register(toolHelpTool, tools.Typed(m.runToolHelp))
+	reg.Register(tools.UseToolName, tools.Typed(m.runUseTool))
 	reg.Jobs.OnChange = m.jobChanged
 	cfg.OnSettings = func() { m.Broadcast(StreamEvent{Type: "settings_updated"}) }
 	go m.reapLoop()
@@ -368,6 +372,7 @@ func (m *Manager) Delete(sessionID uuid.UUID) {
 		m.Delete(c.ID)
 	}
 	m.tools.Jobs.KillSession(sessionID)
+	m.tools.Computers.RevokeSession(sessionID.String())
 	m.tools.CloseBrowser(sessionID)
 	m.tools.ForgetSession(sessionID)
 	m.revokeGrants(sessionID)
@@ -383,10 +388,27 @@ func (m *Manager) Compact(ctx context.Context, sessionID uuid.UUID) error {
 	return err
 }
 
+// anyBusy reports whether any session actor currently has a turn in flight.
+func (m *Manager) anyBusy() bool {
+	m.mu.Lock()
+	actors := make([]*SessionActor, 0, len(m.actors))
+	for _, a := range m.actors {
+		actors = append(actors, a)
+	}
+	m.mu.Unlock()
+	for _, a := range actors {
+		if a.IsBusy() {
+			return true
+		}
+	}
+	return false
+}
+
 // WarmSession asynchronously primes the session's model endpoint KV cache with its frozen request header
-// so the user's first message does not pay full prefill latency. Only runs for local/private endpoints.
+// so the user's first message does not pay full prefill latency. Only runs for self-hosted/custom endpoints
+// and skips if any turn is currently active to avoid evicting an in-use KV cache slot.
 func (m *Manager) WarmSession(sess *store.Session) {
-	if sess == nil || sess.RequestHeader == nil || m.llm == nil || m.IsBusy(sess.ID) {
+	if sess == nil || sess.RequestHeader == nil || m.llm == nil || m.anyBusy() {
 		return
 	}
 	_, model, err := m.cfg.SessionModel(sess.ModelAlias)

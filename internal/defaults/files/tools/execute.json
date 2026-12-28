@@ -4,6 +4,10 @@
   "parameters": {
     "type": "object",
     "properties": {
+      "machine": {
+        "type": "string",
+        "description": "Granted desktop ID. Omit for instance."
+      },
       "command": {
         "type": "string"
       },

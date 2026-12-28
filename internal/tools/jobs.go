@@ -205,27 +205,47 @@ func (jm *JobManager) Start(sessionID uuid.UUID, dir, command string, env []stri
 	jm.jobs[job.ID] = job
 	jm.mu.Unlock()
 
-	go func() {
-		job.err = cmd.Wait()
-		untrack()
-		job.finished = time.Now()
-		close(job.done)
-		jm.mu.Lock()
-		background, closed := job.background.Load(), jm.closed
-		if background {
-			jm.trimFinishedLocked(job.SessionID)
-		} else {
-			delete(jm.jobs, job.ID)
-		}
-		jm.mu.Unlock()
-		if background {
-			job.output.setLimit(maxJobOutput)
-			if !closed {
-				jm.changed(job.SessionID, job)
-			}
-		}
-	}()
+	go jm.waitCommand(job, func() error { defer untrack(); return cmd.Wait() })
 	return job, nil
+}
+
+func (jm *JobManager) startDesktop(session uuid.UUID, label string, onOutput func(string), run func(context.Context, io.Writer) error) (*Job, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &Job{ID: uuid.NewString()[:8], SessionID: session, Command: label, Started: time.Now(), done: make(chan struct{}), cancel: cancel}
+	job.output = &tailBuffer{limit: maxCommandOutput, onWrite: func(s string) {
+		if onOutput != nil && !job.background.Load() {
+			onOutput(s)
+		}
+	}}
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	if jm.closed {
+		cancel()
+		return nil, errors.New("the server is shutting down")
+	}
+	jm.jobs[job.ID] = job
+	go jm.waitCommand(job, func() error { defer cancel(); return run(ctx, job.output) })
+	return job, nil
+}
+
+func (jm *JobManager) waitCommand(job *Job, wait func() error) {
+	job.err = wait()
+	job.finished = time.Now()
+	close(job.done)
+	jm.mu.Lock()
+	background, closed := job.background.Load(), jm.closed
+	if background {
+		jm.trimFinishedLocked(job.SessionID)
+	} else {
+		delete(jm.jobs, job.ID)
+	}
+	jm.mu.Unlock()
+	if background {
+		job.output.setLimit(maxJobOutput)
+		if !closed {
+			jm.changed(job.SessionID, job)
+		}
+	}
 }
 
 // StartTask runs fn as a background job. Its context ends when the job is killed. What fn writes is the job's output,

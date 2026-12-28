@@ -211,6 +211,7 @@ func main() {
 		return append(pluginMgr.Secrets(), mcpServers.Secrets()...)
 	}
 	cfg.PluginContext = pluginMgr.ContextLine
+	cfg.PluginInfo = pluginMgr.Info
 	if err := mcpServers.Start(); err != nil {
 		log.Fatalf("mcp servers: %v", err)
 	}

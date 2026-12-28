@@ -347,6 +347,15 @@ func (m *Manager) Action(id, action string) (config.ToolSpec, []string, error) {
 	return p.tools[i], p.environ(), nil
 }
 
+// Info returns an enabled plugin's description and skill.md path for on-demand tool discovery.
+func (m *Manager) Info(id string) (description, skillPath string) {
+	p, err := m.find(id)
+	if err != nil {
+		return "", ""
+	}
+	return p.manifest.Description, p.skillPath
+}
+
 // EnvFor returns the variables for a plugin's tool calls. Sessions keep their tools, so one may call a plugin that
 // has since been turned off or removed.
 func (m *Manager) EnvFor(id string) ([]string, error) {

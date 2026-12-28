@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"chaski/internal/device"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -44,10 +45,20 @@ func Text(s string, err error) (Output, error) {
 
 type ExecContext struct {
 	SessionID uuid.UUID
+	// RootID is the visible parent session for a subagent. Device grants use it,
+	// just as approval grants do; SessionID still identifies the child's jobs.
+	RootID    uuid.UUID
 	CallID    string
 	Workspace string
 	Observer  *FileObserver
 	OnOutput  func(string)
+}
+
+func (ec ExecContext) deviceSession() string {
+	if ec.RootID != uuid.Nil {
+		return ec.RootID.String()
+	}
+	return ec.SessionID.String()
 }
 
 // Result is an Output after redaction and the size cap.
@@ -58,13 +69,14 @@ type Result struct {
 }
 
 type Registry struct {
-	files  pathLocks
-	cfg    *config.Config
-	store  *store.Store
-	wiki   *wiki.Manager
-	blobs  *blobs.Store
-	spills *SpillManager
-	Jobs   *JobManager
+	files     pathLocks
+	cfg       *config.Config
+	store     *store.Store
+	wiki      *wiki.Manager
+	blobs     *blobs.Store
+	spills    *SpillManager
+	Jobs      *JobManager
+	Computers device.Hub
 
 	browsers sync.Map // session IDs with an open browser
 	// Team holds the wiki pages shared with others. Nil outside Chaski Enterprise.
@@ -123,6 +135,7 @@ func (r *Registry) Close() {
 	var wg sync.WaitGroup
 	wg.Go(r.Jobs.KillAll)
 	wg.Go(r.closeBrowsers)
+	wg.Go(r.Computers.Close)
 	if r.CloseMCP != nil {
 		wg.Go(r.CloseMCP)
 	}
@@ -131,6 +144,9 @@ func (r *Registry) Close() {
 
 // Resolve returns the tool a call really runs and its arguments. Approve and execute that, not what the model named.
 func (r *Registry) Resolve(specs []config.ToolSpec, name string, args json.RawMessage) (config.ToolSpec, json.RawMessage, error) {
+	if resolved, unwrapped, handled, err := r.resolveGateway(specs, name, args); handled {
+		return resolved, unwrapped, err
+	}
 	i := slices.IndexFunc(specs, func(s config.ToolSpec) bool { return s.Name == name })
 	if i < 0 {
 		return config.ToolSpec{}, nil, fmt.Errorf("tool %q is not enabled in this session", name)

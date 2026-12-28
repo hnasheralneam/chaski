@@ -116,6 +116,7 @@ func (a *SessionActor) recordCall(tc store.WireToolCall) {
 func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc store.WireToolCall) store.EventInput {
 	ec := tools.ExecContext{
 		SessionID: a.sessionID,
+		RootID:    rootOf(sess),
 		CallID:    tc.ID,
 		Workspace: sess.WorkspacePath,
 		Observer:  a.observer,

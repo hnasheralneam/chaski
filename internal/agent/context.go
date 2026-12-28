@@ -87,6 +87,13 @@ func (a *SessionActor) volatileContext(sess *store.Session) string {
 	if sess.Approval == store.ApprovalPlan {
 		line += "\n[Mode: plan (read-only) — Explore with read, search, browser, and question tools. File writes, edits, and command execution are disabled. End your turn with a clear, actionable plan for the user to review before switching to execution mode.]"
 	}
+	if a.mgr.tools != nil {
+		for _, computer := range a.mgr.Computers().List(rootOf(sess).String()) {
+			if computer.Machine != "" {
+				line += fmt.Sprintf("\n[Desktop %q available via execute with machine=%q. Use PowerShell on Windows and bash on Linux/macOS. Relative paths start at home. Omit machine for the instance.]", computer.Name, computer.Machine)
+			}
+		}
+	}
 	if c := a.mgr.cfg.CredentialContext(); c != "" {
 		line += "\n" + c
 	}
@@ -95,7 +102,7 @@ func (a *SessionActor) volatileContext(sess *store.Session) string {
 			line += "\n" + t
 		}
 	}
-	if a.mgr.cfg.PluginContext != nil {
+	if a.mgr.cfg.PluginContext != nil && a.mgr.cfg.PluginInfo == nil {
 		if p := a.mgr.cfg.PluginContext(); p != "" {
 			line += "\n" + p
 		}

@@ -32,6 +32,7 @@ func withTimeout(ctx context.Context, seconds int) (context.Context, context.Can
 }
 
 type executeArgs struct {
+	Machine         string `json:"machine"`
 	Command         string `json:"command"`
 	Cwd             string `json:"cwd"`
 	TimeoutSec      int    `json:"timeout_sec"`
@@ -59,7 +60,20 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 	if err != nil {
 		return Output{}, err
 	}
-	job, err := r.Jobs.Start(ec.SessionID, dir, a.Command, env, ec.OnOutput)
+	var job *Job
+	if a.Machine != "" {
+		session := ec.deviceSession()
+		computer, e := r.Computers.Lookup(session, a.Machine)
+		if e != nil {
+			return Output{}, e
+		}
+		label := fmt.Sprintf("[%s] %s", computer.Name, a.Command)
+		job, err = r.Jobs.startDesktop(ec.SessionID, label, ec.OnOutput, func(ctx context.Context, w io.Writer) error {
+			return computer.Run(ctx, session, a.Machine, a.Command, a.Cwd, env, w)
+		})
+	} else {
+		job, err = r.Jobs.Start(ec.SessionID, dir, a.Command, env, ec.OnOutput)
+	}
 	if err != nil {
 		return Output{}, err
 	}
@@ -83,7 +97,11 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 				job.output.String(), a.TimeoutSec, job.ID)}, nil
 		}
 	}
-	return Output{Text: job.text()}, nil
+	result := job.text()
+	if a.Machine != "" {
+		result = "[machine=" + a.Machine + "]\n" + result
+	}
+	return Output{Text: result}, nil
 }
 
 func (r *Registry) checkJob(ec ExecContext, a executeArgs) (Output, error) {

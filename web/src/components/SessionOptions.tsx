@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import ComputerIcon from '@mui/icons-material/ComputerOutlined';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ListItemText, Menu, MenuItem } from '@mui/material';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import EffortIcon from '@mui/icons-material/PsychologyOutlined';
@@ -59,7 +60,71 @@ function Picker({ name, icon, prefix = '', value, choices, warn, onPick }: { nam
   );
 }
 
+interface Computer { id: string; name: string; machine: string }
+
+function ComputerAccess({ sessionId }: { sessionId: string }) {
+  const [computers, setComputers] = useState<Computer[]>([]);
+  const [pending, setPending] = useState('');
+  const [error, setError] = useState('');
+  const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/devices';
+  useEffect(() => {
+    const controller = new AbortController();
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        const next = response.ok ? await response.json() : [];
+        if (!disposed && !controller.signal.aborted) setComputers(next);
+      } catch {
+        if (!disposed && !controller.signal.aborted) setComputers([]);
+      } finally {
+        // Schedule only after completion so a slow response cannot overwrite
+        // a newer poll (or a just-completed access change).
+        if (!disposed && !controller.signal.aborted) {
+          timer = setTimeout(() => void refresh(), 10000);
+        }
+      }
+    }
+    void refresh();
+    return () => {
+      disposed = true;
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [url, pending]);
+
+  async function toggle(id: string) {
+    const computer = computers.find((c) => c.id === id);
+    if (!computer || pending) return;
+    setError('');
+    setPending(id);
+    try {
+      const response = await fetch(url + '/' + id + '?enable=' + !computer.machine, {
+        method: 'POST', headers: { 'X-Chaski-Device': '1' },
+      });
+      if (!response.ok) throw new Error(await response.text());
+      setComputers(await response.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Computer unavailable');
+    } finally {
+      setPending('');
+    }
+  }
+
+  if (!computers.length) return null;
+  const active = computers.filter((c) => c.machine);
+  const label = pending ? 'Check computer…' : active.map((c) => c.name).join(', ') || 'Computer access';
+  return <>
+    <Picker name="Computer access" icon={<ComputerIcon />} warn={!!active.length} value={label}
+      choices={computers.map((c) => ({ value: c.id, label: c.name, hint: c.machine ? 'Disconnect from this session' : 'Request shell access for this session' }))}
+      onPick={(id) => void toggle(id)} />
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
+
 interface Props {
+  sessionId?: string | null;
   options: Options;
   models: string[];
   modelLabels?: Record<string, string>;
@@ -72,7 +137,7 @@ interface Props {
   onChange: (change: Partial<Options>) => void;
 }
 
-export function SessionOptions({ options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
+export function SessionOptions({ sessionId, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
   const [browsing, setBrowsing] = useState(false);
   const known = [...new Set([options.workspace_path, ...(folders ?? [])])].filter(Boolean).slice(0, 8);
   const efforts = effortLevels ? EFFORTS.filter((e) => !e.value || effortLevels.includes(e.value)) : EFFORTS;
@@ -95,6 +160,7 @@ export function SessionOptions({ options, models, modelLabels = {}, modelHints =
       <ModelPicker value={selectedModel} choices={modelChoices} onPick={(model_alias) => onChange({ model_alias })} />
       <Picker name="Thinking" icon={<EffortIcon />} prefix="Thinking: " value={effort} choices={efforts} onPick={(v) => onChange({ effort: v })} />
       <Picker name="Permissions" icon={options.approval === 'full' ? <FullIcon /> : options.approval === 'plan' ? <PlanIcon /> : <AskIcon />} warn={options.approval === 'full'} value={options.approval} choices={APPROVALS} onPick={(v) => onChange({ approval: v as ApprovalMode })} />
+      {sessionId && <ComputerAccess key={sessionId} sessionId={sessionId} />}
       <FolderPicker open={browsing} initial={options.workspace_path} onClose={() => setBrowsing(false)} onPick={(workspace_path) => { setBrowsing(false); onChange({ workspace_path }); }} />
     </>
   );

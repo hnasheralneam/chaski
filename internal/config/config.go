@@ -44,6 +44,8 @@ type Config struct {
 	ExtraSecrets func() []string `yaml:"-"`
 	// PluginContext returns an optional context line listing enabled plugin skills.
 	PluginContext func() string `yaml:"-"`
+	// PluginInfo returns a plugin's description and skill.md path on demand for use_tool(describe).
+	PluginInfo func(pluginID string) (description, skillPath string) `yaml:"-"`
 	// TeamContext describes what is shared with the user, for the model.
 	TeamContext func() string `yaml:"-"`
 

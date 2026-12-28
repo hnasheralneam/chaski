@@ -345,7 +345,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           onStop={() => sessionId && stop(sessionId)}
           onAside={ask}
           onError={onError}
-          options={<SessionOptions options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
+          options={<SessionOptions sessionId={sessionId} options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
         />
       )}
     </Box>

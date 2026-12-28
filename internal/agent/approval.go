@@ -36,6 +36,7 @@ var planAllowedBuiltins = map[string]bool{
 	"question":   true,
 	"subagent":   true,
 	"tool_help":  true,
+	"use_tool":   true,
 }
 
 func isPlanAllowed(spec config.ToolSpec) bool {
@@ -87,11 +88,26 @@ func rootOf(sess *store.Session) uuid.UUID {
 // authorize applies the approval rules to a resolved call and waits for a person when they say so. A nil error means go ahead.
 func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callID string, spec config.ToolSpec, args json.RawMessage) error {
 	action, reason := a.mgr.cfg.CheckApproval(spec, args)
+	rootID := rootOf(sess)
+	target := ""
+	if spec.Name == "execute" {
+		var call struct{ Machine string }
+		if err := json.Unmarshal(args, &call); err != nil {
+			return err
+		}
+		if call.Machine != "" {
+			computer, err := a.mgr.Computers().Lookup(rootID.String(), call.Machine)
+			if err != nil {
+				return err
+			}
+			target = fmt.Sprintf("Computer %q [%s]", computer.Name, call.Machine)
+			reason = target + " · " + reason
+		}
+	}
 	if action == config.ActionDeny {
 		return fmt.Errorf("blocked by an approval rule (%s). Do not try to work around it", cmp.Or(reason, "not allowed"))
 	}
 
-	rootID := rootOf(sess)
 	root, err := a.mgr.store.GetSessionMeta(ctx, rootID)
 	if err != nil {
 		return err
@@ -107,6 +123,9 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	}
 
 	description, subject := reviewText(spec, args)
+	if target != "" {
+		subject = target + "\n" + subject
+	}
 	if spec.Name == "coding_agent" {
 		var task codingArgs
 		_ = json.Unmarshal(args, &task)

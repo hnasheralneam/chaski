@@ -159,6 +159,16 @@ func LoadSnapshot(configDir string) (*RequestHeader, error) {
 		}
 		seen[spec.Name] = struct{}{}
 
+		// Existing installations may have an execute schema from before desktop support.
+		if spec.Name == "execute" && spec.Handler == "builtin" {
+			var schema map[string]any
+			if json.Unmarshal(spec.Parameters, &schema) == nil {
+				if props, ok := schema["properties"].(map[string]any); ok && props["machine"] == nil {
+					props["machine"] = map[string]string{"type": "string", "description": "Granted desktop ID. Omit for instance."}
+					spec.Parameters, _ = json.Marshal(schema)
+				}
+			}
+		}
 		canonParams, err := CanonicalJSON(spec.Parameters)
 		if err != nil {
 			return nil, fmt.Errorf("canonicalize params for %s: %w", spec.Name, err)
@@ -247,29 +257,9 @@ func trimWireSchema(v any, maxChars int) bool {
 }
 
 func newHeader(systemPrompt string, specs []ToolSpec) (*RequestHeader, error) {
-	wireTools := make([]wireTool, len(specs))
-	for i, s := range specs {
-		var params any
-		if err := json.Unmarshal(s.Parameters, &params); err != nil {
-			return nil, err
-		}
-		paramCut := trimWireSchema(params, MaxWireParamDesc)
-		desc, descCut := trimWireText(s.Description, MaxWireToolDesc)
-		if descCut || paramCut {
-			const hint = " (tool_help)"
-			if len([]rune(desc))+len(hint) > MaxWireToolDesc {
-				desc, _ = trimWireText(s.Description, MaxWireToolDesc-len(hint))
-			}
-			desc += hint
-		}
-		wireTools[i] = wireTool{
-			Type: "function",
-			Function: wireFunction{
-				Name:        s.Name,
-				Description: desc,
-				Parameters:  params,
-			},
-		}
+	wireTools, err := buildWireTools(specs)
+	if err != nil {
+		return nil, err
 	}
 
 	toolsJSON, err := CanonicalJSON(wireTools)
