@@ -45,7 +45,7 @@ func main() {
 	}
 	u, err := endpoint(strings.TrimSpace(raw))
 	if err != nil {
-		dialog(ctx, "info", err.Error())
+		_, _ = dialog(ctx, "info", err.Error())
 		return
 	}
 	token, err := dialog(ctx, "password", "Sign-in token for "+u.Host)
@@ -63,7 +63,7 @@ func main() {
 	window := exec.CommandContext(browserCtx, browser, "--app="+origin, "--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
 	if err := window.Start(); err != nil {
 		cancelBrowser()
-		dialog(ctx, "info", err.Error())
+		_, _ = dialog(ctx, "info", err.Error())
 		return
 	}
 	defer func() {
@@ -81,7 +81,7 @@ func main() {
 		if response != nil && response.StatusCode == 404 {
 			msg = "Upgrade Chaski to enable computer access."
 		}
-		dialog(ctx, "info", msg)
+		_, _ = dialog(ctx, "info", msg)
 		return
 	}
 	link := device.New(conn)
@@ -90,7 +90,7 @@ func main() {
 	control, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { <-link.Done; cancel() }()
-	dialog(control, "info", "Connected to "+origin+" as "+name+". Close this dialog to disconnect computer access.")
+	_, _ = dialog(control, "info", "Connected to "+origin+" as "+name+". Close this dialog to disconnect computer access.")
 	conn.Close()
 	<-finished
 }
@@ -126,7 +126,7 @@ func serve(ctx context.Context, link *device.Link, origin, name string, prompt f
 				return
 			}
 			if m.Type == "run" && !grants[m.Session] {
-				link.Send(device.Message{Type: "done", ID: m.ID, Text: "access revoked"})
+				_ = link.Send(device.Message{Type: "done", ID: m.ID, Text: "access revoked"})
 				return
 			}
 			task, cancel := context.WithCancel(ctx)
@@ -153,7 +153,7 @@ func serve(ctx context.Context, link *device.Link, origin, name string, prompt f
 				if err != nil {
 					reply.Text = err.Error()
 				}
-				link.Send(reply)
+				_ = link.Send(reply)
 			})
 		}
 	})

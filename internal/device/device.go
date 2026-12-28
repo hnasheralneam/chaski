@@ -36,7 +36,7 @@ func New(conn *websocket.Conn) *Link {
 func (l *Link) Send(m Message) error {
 	l.write.Lock()
 	defer l.write.Unlock()
-	l.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = l.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	err := l.conn.WriteJSON(m)
 	if err != nil {
 		l.conn.Close()
@@ -63,7 +63,7 @@ func (l *Link) Read(handle func(Message)) {
 	}()
 	for {
 		var m Message
-		l.conn.SetReadDeadline(time.Now().Add(35 * time.Second))
+		_ = l.conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 		if l.conn.ReadJSON(&m) != nil {
 			return
 		}
@@ -294,14 +294,14 @@ func (c *Computer) call(ctx context.Context, m Message, out io.Writer) error {
 	for {
 		select {
 		case <-ctx.Done():
-			c.Send(Message{Type: "cancel", ID: m.ID})
+			_ = c.Send(Message{Type: "cancel", ID: m.ID})
 			return ctx.Err()
 		case <-c.Done:
 			return errUnavailable
 		case reply := <-ch:
 			switch reply.Type {
 			case "output":
-				io.WriteString(out, reply.Text)
+				_, _ = io.WriteString(out, reply.Text)
 			case "done":
 				if reply.Text != "" {
 					return fmt.Errorf("%s", reply.Text)
