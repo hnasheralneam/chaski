@@ -46,11 +46,12 @@ services:
     environment:
       DESKTOP_TOKEN: ${DESKTOP_TOKEN:-}
       DESKTOP_SIZE: ${DESKTOP_SIZE:-1280x800}
+      DESKTOP_UID: ${DESKTOP_UID:-1000}
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:6080:6080"
     volumes:
-      - chaski_projects:/projects
+      - ${CHASKI_PROJECTS_DIR:-chaski_projects}:/projects
       - chaski_desktop_home:/home/user
     networks: [desktop] # not the one of PostgreSQL
 
