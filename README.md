@@ -5,12 +5,12 @@ A lightweight, single-binary AI agent platform with a Material 3 web UI (PWA), P
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
+curl -fsSL https://mychaski.dev/install.sh | sh
 ```
 
 The installer shows a one-screen summary before making changes, installs missing prerequisites (including Podman on Linux; on a Mac, get Docker Desktop first), and prints the URL and sign-in token when done. Open the URL to connect a model provider (OpenAI, Anthropic, OpenRouter, or your own OpenAI-compatible server).
 
-- **Non-interactive**: `curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh -s -- --yes --port 8090`
+- **Non-interactive**: `curl -fsSL https://mychaski.dev/install.sh | sh -s -- --yes --port 8090`
 - **Upgrade**: run the install command again. Existing `.env`, data, and any edited or deleted prompt/tool files are preserved.
 - **Modes**: `container` (default; includes PostgreSQL, Pi, and a browser) or `direct` (for use inside a VM; runs as a systemd user service on Linux or via `~/chaski/start.sh`).
 - **Desktop**: add `--desktop` (or `CHASKI_DESKTOP=yes`) to give the agent a sandboxed XFCE/Firefox container on port `6080` (runs in Podman or Docker too). Approve the Desktop plugin on the **Tools** page.
@@ -27,6 +27,25 @@ Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` 
 - **Files, Wiki & Usage**: Edit diffs with undo, present-tense Git-tracked wiki, and per-model token/cache/speed stats.
 - **Tools, MCP & Plugins**: Edit `system_prompt.md` and JSON tools in **Tools**, connect MCP servers, and install plugins (`chaski plugin install <id>` or drop into `data/plugins/`).
 - **Groups Relay & Discord (Optional)**: Connect **Groups** (`#/groups`) to a self-hosted [chaski-relay](https://github.com/hnasheralneam/chaski-relay) server, or bridge a Discord channel with 1-to-1 threads.
+
+## Desktop client preview
+
+Build the updated server and web UI together, then run `go run ./cmd/chaski-client` on the computer you want to connect. Linux requires Zenity and Google Chrome or Chromium. macOS uses AppleScript and Google Chrome. Both use Bash. Windows 10 and 11 use Windows PowerShell 5.1, Windows Forms, and Microsoft Edge or Google Chrome.
+
+On Windows, run the following in PowerShell from the repository root with Go installed. Launch the resulting executable as your regular user.
+
+```powershell
+go build -ldflags="-H windowsgui" -o chaski-client.exe ./cmd/chaski-client
+.\chaski-client.exe
+```
+
+Windows commands run in a fresh PowerShell process without a profile. For example, ask Chaski to run `Get-Location` on your computer. Closing the connection stops the running PowerShell process and its child processes. Command output is sent as JSON UTF-8; invalid byte sequences are replaced with U+FFFD.
+
+Enter the instance URL and its sign-in token. Use HTTPS for remote connections or HTTP on loopback. The client opens the existing web UI in a temporary browser profile, where you also sign in. Keep the connection dialog open while using computer access.
+
+In an existing chat, choose **Computer access**, select the computer, and confirm the session in the local dialog. Ask Chaski to run a command such as `hostname` on that computer. The agent uses `execute` with the session's machine ID. Commands without a target run on the instance. Desktop commands start in your home directory and inherit your user environment. Saved credentials selected for a command travel to that computer.
+
+Grant access only to an instance you trust. The server enforces the session's approval rules and receives command output. Full access allows unattended commands as your desktop user. Use the same picker to revoke a session, or close the connection dialog to stop all desktop jobs and clear grants. The dialog controls access independently of the browser window. Relaunch after a disconnect to grant access again.
 
 ## Configuration (`.env`)
 

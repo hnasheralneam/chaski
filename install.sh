@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Installs or upgrades Chaski, in a container or directly on this machine:
-#   curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
+#   curl -fsSL https://mychaski.dev/install.sh | sh
 #
 # It shows what it is going to do, installs what is missing, and picks up where it stopped when it is run again.
 # Options go after "sh -s --", as in: curl ... | sh -s -- --yes --port 8090. See usage() below, or --help.
@@ -13,8 +13,8 @@ usage() {
   cat <<'USAGE'
 Installs or upgrades Chaski.
 
-  curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh
-  curl -fsSL https://raw.githubusercontent.com/hnasheralneam/chaski/main/install.sh | sh -s -- [options]
+  curl -fsSL https://mychaski.dev/install.sh | sh
+  curl -fsSL https://mychaski.dev/install.sh | sh -s -- [options]
 
 Option                 Variable               Meaning
   -y, --yes            CHASKI_YES=yes         ask nothing: take the defaults, and install missing programs

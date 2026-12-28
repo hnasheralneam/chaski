@@ -119,7 +119,7 @@ func TestRepoConfig(t *testing.T) {
 	if c.Status().Repo != defaultRepo || c.baseURL != "https://api.github.com/repos/"+defaultRepo {
 		t.Fatalf("expected default repo, got %+v (base=%s)", c.Status(), c.baseURL)
 	}
-	if !strings.Contains(c.Status().UpgradeCommand, defaultRepo) {
+	if !strings.Contains(c.Status().UpgradeCommand, "https://mychaski.dev/install.sh") {
 		t.Fatalf("unexpected upgrade command: %q", c.Status().UpgradeCommand)
 	}
 
@@ -128,7 +128,7 @@ func TestRepoConfig(t *testing.T) {
 	if c.Status().Repo != "acme/chaski-fork" || c.baseURL != "https://api.github.com/repos/acme/chaski-fork" {
 		t.Fatalf("expected custom repo, got %+v (base=%s)", c.Status(), c.baseURL)
 	}
-	if !strings.Contains(c.Status().UpgradeCommand, "acme/chaski-fork") {
+	if !strings.Contains(c.Status().UpgradeCommand, "https://raw.githubusercontent.com/acme/chaski-fork/main/install.sh") {
 		t.Fatalf("unexpected upgrade command: %q", c.Status().UpgradeCommand)
 	}
 

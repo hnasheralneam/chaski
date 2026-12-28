@@ -63,6 +63,10 @@ func upgradeCommand(repo, channel, mode string) string {
 	if channel == "git" && mode == "container" {
 		return "docker compose pull && docker compose up -d"
 	}
+	if repo == defaultRepo {
+		return "curl -fsSL https://mychaski.dev/install.sh | sh"
+	}
+	// mychaski.dev only serves the official installer, so forks use their own.
 	return "curl -fsSL https://raw.githubusercontent.com/" + repo + "/main/install.sh | sh"
 }
 
