@@ -3,7 +3,7 @@
 > Project instruction files (`AGENTS.md`/`CLAUDE.md`) were removed after these runs. The rules probes now exercise the wiki page `user`.
 
 First run at 351de1d (RESULTS-before.txt); after the fixes at 5d3aca7 plus those changes (RESULTS-after.txt). "Mock" means a scripted model with the real agent, store, tools, and
-compactor. "Live" means qwen4-35b-a3b with file, wiki, and search tools only.
+compactor. "Live" means a3b-small with file, wiki, and search tools only.
 
 ## Held up
 - Mock, 180 simulated days: 903 sessions, 3,780 turns, 46,172 events, with stops, interrupts, rewinds, compactions, and
@@ -71,7 +71,7 @@ once 8 of 32 changing ones), so it was dropped. Project rules after a mid-turn f
 Set TRIAL_PROMPT to compare another prompt (trial-prompt).
 
 ## Real server, real model
-Server containers without internet (shell, subagents, Pi, goals, memory) against qwen4-35b-a3b. "Old" is 5d3aca7. One coding
+Server containers without internet (shell, subagents, Pi, goals, memory) against a3b-small. "Old" is 5d3aca7. One coding
 session has 20 turns with requirements that flip back and forth; the code is checked after each, then come 6 questions.
 
 | Probe | Old | New |
@@ -105,7 +105,7 @@ Docker, Chaski leaves zombie git processes behind; `init: true` or tini would co
 
 ## Limits
 - Mock agents act at random; failure rates show what is possible, not how often it happens to you.
-- Live samples are small, on one model. nemochonk-nano timed out and was not tested.
+- Live samples are small, on one model. nano-tiny timed out and was not tested.
 - History was compressed, not lived: 5 new sessions a day. Goals ran only in the loop probe; schedules, Discord, and
   the web interface were not tested.
 - A "state list" summary prompt was tried and was worse (12 of 16 one-off facts kept), so the shipped one should stay.

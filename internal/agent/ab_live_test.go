@@ -191,7 +191,7 @@ func TestLiveAB(t *testing.T) {
 	compactCtx := "[Context: date=2026-12-28 (Monday) | workspace=/home/hna/dev/chaski/data/workspace | wiki_pages=chaski-self-dev,deskdive,dreaming-plugin,infra-plugin,self-hosted-search-endpoints,user,wayagent-project]\n\n[User profile (wiki/user.md, v346a645d2542dfda)]\n" + userBio + "\n[End user profile]"
 	planLine := "\n[Mode: plan (read-only) — Explore with read, search, browser, and question tools. File writes, edits, and command execution are disabled. End your turn with a clear, actionable plan for the user to review before switching to execution mode.]"
 
-	models := []string{"qwen4-35b-a3b", "nemochonk-nano"}
+	models := []string{"a3b-small", "nano-tiny"}
 	if envModels := strings.TrimSpace(os.Getenv("CHASKI_LIVE_MODELS")); envModels != "" {
 		models = strings.Split(envModels, ",")
 	}
@@ -329,7 +329,7 @@ func TestLiveAB(t *testing.T) {
 }
 
 // TestLiveMultiTurnUseTool tests end-to-end multi-turn tool discovery and resolution (describe -> call -> Registry.Resolve)
-// plus the exact weak spots from the 264-call A/B matrix across both qwen4-35b-a3b and nemochonk-nano.
+// plus the exact weak spots from the 264-call A/B matrix across both a3b-small and nano-tiny.
 func TestLiveMultiTurnUseTool(t *testing.T) {
 	if os.Getenv("CHASKI_LIVE_AB") != "1" {
 		t.Skip("set CHASKI_LIVE_AB=1 to run live multi-turn tests")
@@ -441,7 +441,7 @@ func TestLiveMultiTurnUseTool(t *testing.T) {
 		// Multi-turn MCP discovery -> execution
 		{"mt_mcp_blender", "List the tools available on the Blender MCP server.", "mcp__blender"},
 		{"mt_mcp_desktop", "List the tools available on the desktop MCP server.", "mcp__desktop"},
-		// Multi-turn deferred built-ins (including previous qwen4 weak spots)
+		// Multi-turn deferred built-ins (including previous weak spots)
 		{"mt_web_search", "Search the web for Go 1.24 release notes.", "web_search"},
 		{"mt_schedule_list", "List all my scheduled tasks.", "schedule"},
 		{"mt_schedule_add", "Schedule a daily task at 9am to check server logs.", "schedule"},
@@ -451,7 +451,7 @@ func TestLiveMultiTurnUseTool(t *testing.T) {
 		{"mt_credential", "Request a GitHub API token from me securely using request_credential.", "request_credential"},
 	}
 
-	models := []string{"qwen4-35b-a3b", "nemochonk-nano"}
+	models := []string{"a3b-small", "nano-tiny"}
 	for _, model := range models {
 		fmt.Printf("=== MULTI-TURN END-TO-END: %s (%d cases) ===\n", model, len(cases))
 		passes := 0

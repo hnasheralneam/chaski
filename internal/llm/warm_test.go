@@ -21,9 +21,9 @@ func TestIsWarmableEndpoint(t *testing.T) {
 		{config.Endpoint{BaseURL: "http://10.0.0.50:8000/v1"}, true},
 		{config.Endpoint{BaseURL: "http://192.168.1.20:8000/v1"}, true},
 		{config.Endpoint{BaseURL: "http://100.80.1.5:8000/v1"}, true},
-		{config.Endpoint{BaseURL: "http://qwen4:8000/v1"}, true},
+		{config.Endpoint{BaseURL: "http://gateway.internal:8000/v1"}, true},
 		{config.Endpoint{BaseURL: "http://[fd00::1]:8000/v1"}, true},
-		{config.Endpoint{BaseURL: "https://litellm.dawgsec.com/v1"}, false},
+		{config.Endpoint{BaseURL: "https://litellm.example.com/v1"}, false},
 		{config.Endpoint{BaseURL: "http://8.8.8.8:8000/v1"}, false},
 		{config.Endpoint{BaseURL: "http://[2001:db8::1]:8000/v1"}, false},
 		{config.Endpoint{BaseURL: "http://localhost.:8000/v1"}, true},
@@ -51,7 +51,7 @@ func TestWarmPrefixSendsOnceAndDeduplicates(t *testing.T) {
 
 	c := NewClient(srv.URL, "")
 	req := ChatRequest{
-		Model:        "qwen4",
+		Model:        "mock-model",
 		SystemPrompt: "You are Chaski.",
 		ToolsJSON:    json.RawMessage(`[{"type":"function","function":{"name":"read"}}]`),
 	}
@@ -64,7 +64,7 @@ func TestWarmPrefixSendsOnceAndDeduplicates(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("expected 1 HTTP call, got %d", calls.Load())
 	}
-	if gotBody["max_tokens"] != float64(1) || gotBody["stream"] != false || gotBody["model"] != "qwen4" {
+	if gotBody["max_tokens"] != float64(1) || gotBody["stream"] != false || gotBody["model"] != "mock-model" {
 		t.Fatalf("unexpected warmup body: %+v", gotBody)
 	}
 	// A different header hash warms again.
