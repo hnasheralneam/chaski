@@ -11,12 +11,12 @@ import (
 
 func (s *Server) connectDevice(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.AuthToken() == "" || r.Header.Get("Origin") != "" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || !s.isAuthorized(r) {
-		http.Error(w, "desktop authentication required", 403)
+		http.Error(w, "desktop authentication required", http.StatusForbidden)
 		return
 	}
 	name := r.URL.Query().Get("name")
 	if name == "" || len(name) > 200 {
-		http.Error(w, "invalid computer name", 400)
+		http.Error(w, "invalid computer name", http.StatusBadRequest)
 		return
 	}
 	hub := s.agent.Computers()
@@ -34,7 +34,7 @@ func (s *Server) connectDevice(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sessionDevices(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "invalid session", 400)
+		http.Error(w, "invalid session", http.StatusBadRequest)
 		return
 	}
 	session, err := s.store.GetSessionMeta(r.Context(), id)
@@ -50,18 +50,18 @@ func (s *Server) sessionDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	hub := s.agent.Computers()
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, hub.List(deviceSession))
+		writeJSON(w, http.StatusOK, hub.List(deviceSession))
 		return
 	}
 	if r.Method == http.MethodPost {
 		if r.Header.Get("X-Chaski-Device") != "1" {
-			http.Error(w, "invalid request", 400)
+			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		if err := hub.Access(r.Context(), r.PathValue("device"), deviceSession, session.Title, r.URL.Query().Get("enable") == "true"); err != nil {
-			http.Error(w, err.Error(), 409)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 	}
-	writeJSON(w, 200, hub.List(deviceSession))
+	writeJSON(w, http.StatusOK, hub.List(deviceSession))
 }

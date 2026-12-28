@@ -194,22 +194,22 @@ func (h *Hub) List(session string) []Target {
 	return out
 }
 
-var unavailable = errors.New("computer disconnected or access expired; command outcome may be unknown")
+var errUnavailable = errors.New("computer disconnected or access expired; command outcome may be unknown")
 
 func (h *Hub) Access(ctx context.Context, id, session, title string, enable bool) error {
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return unavailable
+		return errUnavailable
 	}
 	if _, revoked := h.revoked[session]; revoked {
 		h.mu.Unlock()
-		return unavailable
+		return errUnavailable
 	}
 	c := h.computers[id]
 	if c == nil {
 		h.mu.Unlock()
-		return unavailable
+		return errUnavailable
 	}
 	// Keep the hub lock until the computer lock is held. RevokeSession uses the
 	// same order, so deletion cannot slip between checking and installing a grant.
@@ -246,7 +246,7 @@ func (h *Hub) Access(ctx context.Context, id, session, title string, enable bool
 		}
 		c.mu.Unlock()
 		h.mu.Unlock()
-		return unavailable
+		return errUnavailable
 	}
 	delete(c.requests, session)
 	if err == nil {
@@ -268,7 +268,7 @@ func (h *Hub) Lookup(session, key string) (*Computer, error) {
 			return c, nil
 		}
 	}
-	return nil, unavailable
+	return nil, errUnavailable
 }
 
 func (c *Computer) Run(ctx context.Context, session, key, cmd, cwd string, env []string, out io.Writer) error {
@@ -276,7 +276,7 @@ func (c *Computer) Run(ctx context.Context, session, key, cmd, cwd string, env [
 	ok := c.grants[session] == key && key != ""
 	c.mu.Unlock()
 	if !ok {
-		return unavailable
+		return errUnavailable
 	}
 	return c.call(ctx, Message{Type: "run", Session: key, Text: cmd, Cwd: cwd, Env: env}, out)
 }
@@ -297,7 +297,7 @@ func (c *Computer) call(ctx context.Context, m Message, out io.Writer) error {
 			c.Send(Message{Type: "cancel", ID: m.ID})
 			return ctx.Err()
 		case <-c.Done:
-			return unavailable
+			return errUnavailable
 		case reply := <-ch:
 			switch reply.Type {
 			case "output":
