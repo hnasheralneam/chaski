@@ -1,6 +1,6 @@
 {
   "name": "coding_agent",
-  "description": "Delegate a coding task to a CLI harness.",
+  "description": "Delegate a coding task to a CLI harness and return its summary and git status. Tell it not to commit unless the user asked for a commit.",
   "parameters": {
     "type": "object",
     "properties": {

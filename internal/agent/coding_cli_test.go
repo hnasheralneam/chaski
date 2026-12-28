@@ -11,36 +11,52 @@ import (
 	"chaski/internal/config"
 )
 
+func TestTaskPrompt(t *testing.T) {
+	if got := taskPrompt(codingArgs{Harness: "pi", Prompt: "Fix bug"}); got != "Fix bug" {
+		t.Errorf("pi prompt changed: %q", got)
+	}
+	for _, harness := range []string{"claude_code", "codex", "vibe", "opencode"} {
+		if got := taskPrompt(codingArgs{Harness: harness, Prompt: "Fix bug"}); !strings.HasPrefix(got, "Fix bug\n\nOnly commit changes") {
+			t.Errorf("%s prompt lost its note: %q", harness, got)
+		}
+	}
+}
+
 func TestCodingCLI(t *testing.T) {
-	for name, script := range map[string]string{
-		"claude_code": `cat >prompt
+	for name, tc := range map[string]struct{ script, modelFlag string }{
+		"claude_code": {`cat >prompt
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"edit"},{"type":"text","text":"working"}]}}'
-echo '{"type":"result","result":"done"}'`,
-		"codex": `cat >prompt
+echo '{"type":"result","result":"done"}'`, "--model my-model"},
+		"codex": {`cat >prompt
 echo '{"type":"item.started","item":{"type":"command_execution","command":"ls"}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"working"}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
-echo '{"type":"turn.completed"}'`,
-		"vibe": `echo "$@" >prompt
+echo '{"type":"turn.completed"}'`, "-m my-model"},
+		// Vibe knows only its own models and exits 0 on an unknown one, so it is left to its config.
+		"vibe": {`echo "$@" >prompt
 echo '{"role":"assistant","tool_calls":[{}],"content":"working"}'
-echo '{"role":"assistant","content":"done"}'`,
-		"opencode": `echo "$@" >prompt
+echo '{"role":"assistant","content":"done"}'`, ""},
+		"opencode": {`echo "$@" >prompt
 echo '{"type":"tool_use","part":{"tool":"edit"}}'
 echo '{"type":"text","part":{"text":"done"}}'
-echo '{"type":"step_finish","part":{"reason":"stop"}}'`,
+echo '{"type":"step_finish","part":{"reason":"stop"}}'`, "--model my-model"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "cli")
-			if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$@\" >args\n"+script), 0700); err != nil {
+			if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$@\" >args\n"+tc.script), 0700); err != nil {
 				t.Fatal(err)
 			}
 			var progress []string
 			result := runCLI(context.Background(), dir, path, name, "my-model", "ask me", nil, func(status, detail string) { progress = append(progress, status) })
 			args, _ := os.ReadFile(filepath.Join(dir, "args"))
 			input, _ := os.ReadFile(filepath.Join(dir, "prompt"))
-			if result.err != nil || result.answer != "done" || !strings.Contains(string(input), "ask me") || !strings.Contains(string(args), "my-model") || !strings.Contains(strings.Join(progress, " "), "tool assistant") {
+			if result.err != nil || result.answer != "done" || !strings.Contains(string(input), "ask me") || !strings.Contains(strings.Join(progress, " "), "tool assistant") {
 				t.Fatalf("%+v %s %s %v", result, args, input, progress)
+			}
+			// Only the CLIs that take a Chaski model name see one; Vibe is left to its own config.
+			if got := strings.Contains(string(args), "my-model"); got != (tc.modelFlag != "") {
+				t.Errorf("%s: model name passed: %v, args %q", name, got, args)
 			}
 		})
 	}

@@ -28,11 +28,12 @@ var vncUpgrader = websocket.Upgrader{
 }
 
 func isPluginVNCPath(path string) bool {
-	if !strings.HasPrefix(path, "/api/plugins/") || !strings.HasSuffix(path, "/vnc") {
+	rest, ok := strings.CutPrefix(path, "/api/plugins/")
+	if !ok {
 		return false
 	}
-	id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/plugins/"), "/vnc")
-	return id != "" && !strings.Contains(id, "/")
+	id, ok := strings.CutSuffix(rest, "/vnc")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 // handlePluginVNC proxies the desktop live-view WebSocket through Chaski so browsers on any

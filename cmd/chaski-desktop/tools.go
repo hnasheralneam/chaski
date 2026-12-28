@@ -254,17 +254,23 @@ func run(ctx context.Context, a runArgs) (string, error) {
 			return "", err
 		}
 		ended := make(chan error, 1)
-		go func() { ended <- cmd.Wait() }()
+		readDone := make(chan struct{})
+		go func() {
+			ended <- cmd.Wait()
+			<-readDone
+			_ = os.Remove(f.Name())
+		}()
 		select {
 		case err := <-ended:
-			defer os.Remove(f.Name())
 			var out []byte
 			if rf, rerr := os.Open(f.Name()); rerr == nil {
 				out, _ = io.ReadAll(io.LimitReader(rf, maxRunBuffer))
 				_ = rf.Close()
 			}
+			close(readDone)
 			return fmt.Sprintf("It ended right away (%s).\n%s", outcome(err), clip(out)), nil
 		case <-time.After(time.Second):
+			close(readDone)
 			return fmt.Sprintf("Started, process group %d. Its output goes to %s.", cmd.Process.Pid, f.Name()), nil
 		}
 	}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ func (s *Server) handleGetPrompt(w http.ResponseWriter, r *http.Request) {
 	p := filepath.Join(s.cfg.Workspace.ConfigDir, "system_prompt.md")
 	data, err := os.ReadFile(p)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

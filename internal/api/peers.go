@@ -315,7 +315,10 @@ func (s *Server) handlePeerMarkRead(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Seq int64 `json:"seq"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid JSON body"))
+		return
+	}
 	if s.peers != nil {
 		if err := s.peers.MarkChannelRead(r.Context(), id, req.Seq); err != nil {
 			writeStoreErr(w, err)
@@ -340,7 +343,10 @@ func (s *Server) handlePeerTyping(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Active bool `json:"active"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid JSON body"))
+		return
+	}
 	_ = s.peers.SendTyping(r.Context(), id, "human", req.Active)
 	writeOK(w)
 }

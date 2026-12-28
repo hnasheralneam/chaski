@@ -70,9 +70,20 @@ env_key = "CHASKI_MODEL_KEY"
 	return runCLI(ctx, cwd, m.cfg.HarnessBinary(name), name, model.Model, prompt, env, report)
 }
 
+// taskPrompt asks not to commit, which the harnesses without instructions of their own would otherwise do on their
+// own. Pi is left out because its prompt is used as it was given: the tool description asks for that instruction to be
+// written into the prompt instead.
+func taskPrompt(task codingArgs) string {
+	if task.Harness == "pi" {
+		return task.Prompt
+	}
+	return task.Prompt + "\n\nOnly commit changes if explicitly asked to do so."
+}
+
 func runCLI(ctx context.Context, cwd, binary, name, model, prompt string, env []string, report func(string, string)) cliResult {
 	var args []string
 	flag := "--model"
+	modelFlag := true
 	switch name {
 	case "claude_code":
 		args = []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "bypassPermissions"}
@@ -83,8 +94,11 @@ func runCLI(ctx context.Context, cwd, binary, name, model, prompt string, env []
 		args = []string{"run", "--format", "json", "--auto"}
 	case "vibe":
 		args = []string{"--output", "streaming", "--auto-approve"}
+		// Vibe takes --model only for a model it knows, by its own name or an alias in its config.toml, so a Chaski
+		// model name is not one; it would stop the run, and Vibe still exits 0.
+		modelFlag = false
 	}
-	if model != "" {
+	if model != "" && modelFlag {
 		args = append(args, flag, model)
 	}
 	switch name {

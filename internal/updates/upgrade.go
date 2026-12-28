@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -100,7 +101,9 @@ func (c *Checker) StartUpgrade(target string, interrupt bool) (Status, error) {
 			curUpgrade.Message = "Interrupting active sessions to finish upgrade to " + curUpgrade.Target
 			c.setUpgradeStatus(&curUpgrade)
 			if curStatus.Mode == "container" {
-				_ = c.writeUpdateRequest(curUpgrade.Target, true)
+				if err := c.writeUpdateRequest(curUpgrade.Target, true); err != nil {
+					log.Printf("updates: write update request: %v", err)
+				}
 			}
 			if c.upgradeInterrupt != nil {
 				select {
@@ -333,14 +336,18 @@ func (c *Checker) runDirectUpgrade(ctx context.Context, repo, target string, int
 	interrupted, cancelled := c.waitForSessions(ctx, target, interruptCh, "Staged "+target+", ready to restart")
 	if cancelled {
 		if _, err := os.Stat(prevPath); err == nil {
-			_ = os.Rename(prevPath, binPath)
+			if err := os.Rename(prevPath, binPath); err != nil {
+				log.Printf("updates: rollback binary %s -> %s: %v", prevPath, binPath, err)
+			}
 		}
 		c.setUpgradeStatus(&UpgradeStatus{State: "idle"})
 		return
 	}
 
 	result := fmt.Sprintf("%s Upgraded to %s.\n", time.Now().UTC().Format(time.RFC3339), target)
-	_ = os.WriteFile(filepath.Join(c.home, ".update-result"), []byte(result), 0o644)
+	if err := os.WriteFile(filepath.Join(c.home, ".update-result"), []byte(result), 0o644); err != nil {
+		log.Printf("updates: write update result: %v", err)
+	}
 
 	c.setUpgradeStatus(&UpgradeStatus{
 		State:          "restarting",

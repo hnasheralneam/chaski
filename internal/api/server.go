@@ -127,6 +127,10 @@ func (s *Server) routes(mux *routeMux) {
 	updateGuard := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if s.cfg.Server.Managed {
+				if s.team == nil {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
 				info := s.team.Info()
 				if info.Username == "" || !info.IsAdmin {
 					w.WriteHeader(http.StatusForbidden)

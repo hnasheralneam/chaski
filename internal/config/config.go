@@ -278,8 +278,14 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	if cfg.Compaction.Threshold <= 0 {
 		cfg.Compaction.Threshold = 0.75
 	}
+	if cfg.Compaction.Threshold > 1 {
+		return nil, fmt.Errorf("compaction.threshold must be in (0, 1], got %g", cfg.Compaction.Threshold)
+	}
 	if cfg.Compaction.KeepRecent <= 0 {
 		cfg.Compaction.KeepRecent = 0.16
+	}
+	if cfg.Compaction.KeepRecent >= 1 {
+		return nil, fmt.Errorf("compaction.keep_recent must be in (0, 1), got %g", cfg.Compaction.KeepRecent)
 	}
 	if cfg.Compaction.PruneMinBytes <= 0 {
 		cfg.Compaction.PruneMinBytes = 2048

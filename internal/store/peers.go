@@ -80,8 +80,8 @@ func (s *Store) CreatePeerServer(ctx context.Context, srv PeerServer) (PeerServe
 	if srv.ModelAlias == "" {
 		srv.ModelAlias = "fast"
 	}
-	if srv.DailyTurnLimit <= 0 {
-		srv.DailyTurnLimit = 100
+	if srv.DailyTurnLimit < 0 {
+		srv.DailyTurnLimit = 0
 	}
 	if srv.Status == "" {
 		srv.Status = "connecting"

@@ -45,13 +45,14 @@ type Compactor interface {
 }
 
 type Manager struct {
-	cfg       *config.Config
-	store     *store.Store
-	llm       *llm.Client
-	tools     *tools.Registry
-	wiki      *wiki.Manager
-	compactor Compactor
-	helpers   helperSlots
+	cfg        *config.Config
+	store      *store.Store
+	llm        *llm.Client
+	tools      *tools.Registry
+	wiki       *wiki.Manager
+	compactor  Compactor
+	helpers    helperSlots
+	subHelpers helperSlots
 
 	// Notify delivers notices outside the app, such as browser push. It must not block.
 	Notify func(Notice)
@@ -151,18 +152,24 @@ func (m *Manager) Subscribe() (<-chan StreamEvent, func()) {
 	m.subMu.Unlock()
 	return ch, func() {
 		m.subMu.Lock()
-		delete(m.subs, ch)
+		if _, ok := m.subs[ch]; ok {
+			delete(m.subs, ch)
+			close(ch)
+		}
 		m.subMu.Unlock()
 	}
 }
 
 func (m *Manager) Broadcast(ev StreamEvent) {
-	m.subMu.RLock()
-	defer m.subMu.RUnlock()
+	m.subMu.Lock()
+	defer m.subMu.Unlock()
 	for ch := range m.subs {
 		select {
 		case ch <- ev:
 		default:
+			log.Printf("agent broadcast: subscriber buffer full; disconnecting slow subscriber")
+			delete(m.subs, ch)
+			close(ch)
 		}
 	}
 }
@@ -341,6 +348,11 @@ func (m *Manager) Stop(sessionID uuid.UUID) {
 func (m *Manager) Delete(sessionID uuid.UUID) {
 	m.mu.Lock()
 	m.deleting[sessionID] = struct{}{}
+	defer func() {
+		m.mu.Lock()
+		delete(m.deleting, sessionID)
+		m.mu.Unlock()
+	}()
 	a, ok := m.actors[sessionID]
 	if ok {
 		delete(m.actors, sessionID)

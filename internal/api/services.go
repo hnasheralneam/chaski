@@ -178,10 +178,18 @@ func (s *Server) handleRestoreNotices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePushKey(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("push service is unavailable"))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"key": s.push.PublicKey()})
 }
 
 func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("push service is unavailable"))
+		return
+	}
 	var sub store.PushSubscription
 	err := json.NewDecoder(r.Body).Decode(&sub)
 	if err == nil {
@@ -208,15 +216,27 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
+	if s.push == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("push service is unavailable"))
+		return
+	}
 	s.push.Send(agent.Notice{SessionID: uuid.Nil, Title: "Chaski", Body: "Notifications work.", Urgent: true})
 	writeOK(w)
 }
 
 func (s *Server) handleMCPList(w http.ResponseWriter, r *http.Request) {
+	if s.mcp == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("MCP service is unavailable"))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": s.mcp.List()})
 }
 
 func (s *Server) handleMCPSave(w http.ResponseWriter, r *http.Request) {
+	if s.mcp == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("MCP service is unavailable"))
+		return
+	}
 	var srv mcp.Server
 	if err := json.NewDecoder(r.Body).Decode(&srv); err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New("the server settings are not valid"))
@@ -230,6 +250,10 @@ func (s *Server) handleMCPSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
+	if s.mcp == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("MCP service is unavailable"))
+		return
+	}
 	if err := s.mcp.Remove(r.PathValue("name")); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

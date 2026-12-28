@@ -68,7 +68,14 @@ func (s *Service) Send(n agent.Notice) {
 	select {
 	case s.slots <- struct{}{}:
 	default:
-		log.Printf("notify: push queue full; dropping notice for %s", n.SessionID)
+		log.Printf("notify: push queue full; dropping push for %s", n.SessionID)
+		if n.SessionID != uuid.Nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := s.store.AddNotice(ctx, n.SessionID, store.Truncate(n.Body, 1000), n.Urgent); err != nil {
+				log.Printf("notify: %v", err)
+			}
+		}
 		return
 	}
 	go func() {

@@ -20,8 +20,9 @@ func MachineEnv(name string) bool {
 }
 
 // PortableYAML returns config.yaml for another machine: without the sections about this one, and with the values that
-// ${NAME} stands for, since the other machine may set its environment differently.
-func (c *Config) PortableYAML(raw []byte) ([]byte, error) {
+// ${NAME} stands for when NAME is not already carried in exportedEnv (the backup's .env), since the other machine may
+// set its environment differently.
+func (c *Config) PortableYAML(raw []byte, exportedEnv map[string]string) ([]byte, error) {
 	doc, err := parseMapping(raw)
 	if err != nil {
 		return nil, err
@@ -36,6 +37,9 @@ func (c *Config) PortableYAML(raw []byte) ([]byte, error) {
 		removeKey(doc.Content[0], name)
 	}
 	fillEnv(doc, func(name string) string {
+		if exportedEnv[name] != "" {
+			return ""
+		}
 		if v := known[name]; v != "" {
 			return v
 		}
@@ -59,7 +63,9 @@ func AdoptYAML(imported, own []byte) ([]byte, error) {
 		removeKey(to, name)
 		for i := 0; i+1 < len(from.Content); i += 2 {
 			if from.Content[i].Value == name {
-				to.Content = append(to.Content, from.Content[i], from.Content[i+1])
+				key := *from.Content[i]
+				key.HeadComment = "" // avoid dragging the file header comment down into the middle of config.yaml
+				to.Content = append(to.Content, &key, from.Content[i+1])
 			}
 		}
 	}

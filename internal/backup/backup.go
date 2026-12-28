@@ -94,25 +94,28 @@ func Export(ctx context.Context, w io.Writer, cfg *config.Config, st *store.Stor
 		return err
 	}
 
-	raw, err := os.ReadFile(filepath.Join(at.home, "config.yaml"))
-	if err != nil {
-		return err
-	}
-	if raw, err = cfg.PortableYAML(raw); err != nil {
-		return err
-	}
-	if err := writeEntry(z, "home/config.yaml", raw); err != nil {
-		return err
-	}
 	vars, err := config.ReadDotEnv(filepath.Join(at.home, ".env"))
 	if err != nil {
 		return err
 	}
+	exportedEnv := make(map[string]string, len(vars))
 	var env strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		if vars[name] != "" && !config.MachineEnv(name) {
+			exportedEnv[name] = vars[name]
 			fmt.Fprintf(&env, "%s=%s\n", name, vars[name])
 		}
+	}
+
+	raw, err := os.ReadFile(filepath.Join(at.home, "config.yaml"))
+	if err != nil {
+		return err
+	}
+	if raw, err = cfg.PortableYAML(raw, exportedEnv); err != nil {
+		return err
+	}
+	if err := writeEntry(z, "home/config.yaml", raw); err != nil {
+		return err
 	}
 	if err := writeEntry(z, "home/.env", []byte(env.String())); err != nil {
 		return err

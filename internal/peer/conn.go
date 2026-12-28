@@ -29,9 +29,40 @@ type channelResult struct {
 	err  error
 }
 
+type sendLimiter struct {
+	mu         sync.Mutex
+	tokens     float64
+	lastRefill time.Time
+}
+
+const (
+	sendBurstTokens  = 12.0
+	sendRefillPerSec = 4.0
+)
+
+func (l *sendLimiter) allow() bool {
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lastRefill.IsZero() {
+		l.tokens = sendBurstTokens
+		l.lastRefill = now
+	} else {
+		elapsed := now.Sub(l.lastRefill).Seconds()
+		l.tokens = min(sendBurstTokens, l.tokens+elapsed*sendRefillPerSec)
+		l.lastRefill = now
+	}
+	if l.tokens < 1 {
+		return false
+	}
+	l.tokens--
+	return true
+}
+
 type serverConn struct {
 	cancel  context.CancelFunc
 	sendCh  chan proto.Frame
+	limiter sendLimiter
 	mu      sync.RWMutex
 	members []proto.Member
 	token   string

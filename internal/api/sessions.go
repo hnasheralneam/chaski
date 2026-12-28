@@ -101,6 +101,10 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 
 	// Fast path: loading an older page of history as the user scrolls up.
 	if before > 0 {
+		if _, err := s.store.GetSessionMeta(ctx, id); err != nil {
+			writeStoreErr(w, err)
+			return
+		}
 		events, err := s.store.ListEvents(ctx, id)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)

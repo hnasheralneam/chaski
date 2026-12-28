@@ -76,7 +76,11 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 	}
 	if ownerInstruction == "" && srv.DailyTurnLimit > 0 {
 		today, err := m.store.CountServerAgentTurnsToday(ctx, srv.ID)
-		if err == nil && today >= srv.DailyTurnLimit {
+		if err != nil {
+			log.Printf("peer runner (%s/%s): count daily turns: %v", srv.Name, ch.Name, err)
+			return err
+		}
+		if today >= srv.DailyTurnLimit {
 			return nil
 		}
 	}

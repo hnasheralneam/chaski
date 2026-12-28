@@ -159,12 +159,20 @@ func (m *statsMemo) put(id uuid.UUID, seq int64, hash string, stats compaction.T
 		m.sessions = map[uuid.UUID]statsEntry{}
 	}
 	m.sessions[id] = statsEntry{seq: seq, hash: hash, touched: now, stats: stats}
-	// Sessions not measured for an hour are forgotten, at most once a minute.
+	// Sessions not measured for an hour are forgotten, at most once a minute, along with unused header sizes.
 	if now.Sub(m.swept) > time.Minute {
 		m.swept = now
+		activeHeaders := make(map[string]struct{}, len(m.sessions))
 		for k, e := range m.sessions {
 			if now.Sub(e.touched) > time.Hour {
 				delete(m.sessions, k)
+			} else if e.hash != "" {
+				activeHeaders[e.hash] = struct{}{}
+			}
+		}
+		for h := range m.headers {
+			if _, ok := activeHeaders[h]; !ok {
+				delete(m.headers, h)
 			}
 		}
 	}

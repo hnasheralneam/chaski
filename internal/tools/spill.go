@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	MaxOutputBytes = 12 * 1024
-	MaxOutputLines = 300
+	MaxOutputBytes     = 12 * 1024
+	MaxOutputLines     = 300
 	HeadLines          = 120
 	TailLines          = 80
 	maxSpillFiles      = 100

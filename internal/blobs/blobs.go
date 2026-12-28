@@ -132,9 +132,16 @@ func encode(img image.Image) ([]byte, string, error) {
 	flat := image.NewRGBA(img.Bounds())
 	draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(flat, flat.Bounds(), img, img.Bounds().Min, draw.Over)
-	buf.Reset()
-	err := jpeg.Encode(&buf, flat, &jpeg.Options{Quality: 85})
-	return buf.Bytes(), "image/jpeg", err
+	for _, q := range []int{85, 70, 55, 40} {
+		buf.Reset()
+		if err := jpeg.Encode(&buf, flat, &jpeg.Options{Quality: q}); err != nil {
+			return nil, "", err
+		}
+		if buf.Len() <= maxImageBytes {
+			return buf.Bytes(), "image/jpeg", nil
+		}
+	}
+	return nil, "", fmt.Errorf("image exceeds %d bytes after compression (%d bytes)", maxImageBytes, buf.Len())
 }
 
 // DataURL returns an image in the form model requests carry it. The images used most recently are kept encoded.

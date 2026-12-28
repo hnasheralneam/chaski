@@ -27,22 +27,24 @@ func (s *Server) handleWikiList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"pages": pages}
-	if spaces := s.team.Info().Spaces; len(spaces) > 0 {
-		all, err := s.team.Pages(r.Context(), "")
-		if err != nil { // the personal pages still work
-			out["shared_error"] = err.Error()
-		}
-		shared := make([]sharedSpace, 0, len(spaces))
-		for _, sp := range spaces {
-			list := []string{}
-			for _, p := range all {
-				if p.Space == sp.Slug {
-					list = append(list, p.Slug)
-				}
+	if s.team != nil {
+		if spaces := s.team.Info().Spaces; len(spaces) > 0 {
+			all, err := s.team.Pages(r.Context(), "")
+			if err != nil { // the personal pages still work
+				out["shared_error"] = err.Error()
 			}
-			shared = append(shared, sharedSpace{sp, list})
+			shared := make([]sharedSpace, 0, len(spaces))
+			for _, sp := range spaces {
+				list := []string{}
+				for _, p := range all {
+					if p.Space == sp.Slug {
+						list = append(list, p.Slug)
+					}
+				}
+				shared = append(shared, sharedSpace{sp, list})
+			}
+			out["shared"] = shared
 		}
-		out["shared"] = shared
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -54,10 +54,11 @@ func TestSubagentAndPiRPCBridge(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Create deterministic mock Pi RPC executable.
+	// Create deterministic mock Pi RPC executable. It keeps the prompt it was given, so the test can check what Pi saw.
 	mockPi := filepath.Join(ws, "mock-pi.sh")
 	script := `#!/usr/bin/env bash
 read -r line
+echo "$line" >prompt.jsonl
 if [[ "$line" == *"HANG"* ]]; then
   echo '{"type":"tool_execution_start","toolName":"bash","args":{"command":"sleep"}}'
   sleep 30
@@ -120,6 +121,10 @@ echo '{"type":"agent_settled"}'
 	piOut, err := mgr.RunCodingAgent(ctx, ec, codingArgs{Prompt: "Fix bug"})
 	if err != nil || !strings.Contains(piOut.Text, "Implemented fix.") {
 		t.Fatalf("unexpected coding_agent result: %+v (%v)", piOut, err)
+	}
+	// Pi keeps the prompt it was given; only the other CLIs get the note about committing.
+	if given, _ := os.ReadFile(filepath.Join(ws, "prompt.jsonl")); strings.Contains(string(given), "Only commit changes") {
+		t.Fatalf("pi prompt was changed: %s", given)
 	}
 
 	// Test coding_agent interrupt kill

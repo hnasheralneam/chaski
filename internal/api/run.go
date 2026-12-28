@@ -68,6 +68,10 @@ func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, err := s.store.GetSessionMeta(r.Context(), id); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
 	s.agent.Stop(id)
 	writeOK(w)
 }
@@ -92,6 +96,10 @@ func (s *Server) handleResumeSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSendQueue(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
+		return
+	}
+	if _, err := s.store.GetSessionMeta(r.Context(), id); err != nil {
+		writeStoreErr(w, err)
 		return
 	}
 	s.agent.Release(id)

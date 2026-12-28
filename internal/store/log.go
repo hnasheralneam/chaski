@@ -198,8 +198,7 @@ func payloadOf[T any](ev *Event) T {
 		}
 	}
 	var p T
-	_ = json.Unmarshal(ev.Payload, &p)
-	if ev.decoded != nil {
+	if err := json.Unmarshal(ev.Payload, &p); err == nil && ev.decoded != nil {
 		ev.decoded.Store(p)
 	}
 	return p

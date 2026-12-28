@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"chaski/internal/agent"
@@ -124,21 +125,44 @@ func (c *wsClient) writeLoop() {
 	}
 }
 
+// DisconnectAll closes every connected client so they reconnect and reload after a dropped event stream.
+func (h *WSHub) DisconnectAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		h.removeLocked(c)
+	}
+}
+
 func (s *Server) startEventFanout(ctx context.Context) {
-	streamCh, unsub := s.agent.Subscribe()
+	var pluginReloading atomic.Bool
 	go func() {
-		defer unsub()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case ev := <-streamCh:
-				if ev.Type == "session_status" && ev.Status == "idle" && s.plugins != nil {
-					// The turn may have written a plugin. A change is announced by the manager.
-					_ = s.plugins.Reload()
+		for ctx.Err() == nil {
+			streamCh, unsub := s.agent.Subscribe()
+			for {
+				select {
+				case <-ctx.Done():
+					unsub()
+					return
+				case ev, ok := <-streamCh:
+					if !ok {
+						unsub()
+						s.ws.DisconnectAll()
+						goto resubscribe
+					}
+					if ev.Type == "session_status" && ev.Status == "idle" && s.plugins != nil {
+						// The turn may have written a plugin. A change is announced by the manager.
+						if pluginReloading.CompareAndSwap(false, true) {
+							go func() {
+								defer pluginReloading.Store(false)
+								_ = s.plugins.Reload()
+							}()
+						}
+					}
+					s.ws.Broadcast(ev)
 				}
-				s.ws.Broadcast(ev)
 			}
+		resubscribe:
 		}
 	}()
 	go s.store.Listen(ctx, func(n store.Notification) {

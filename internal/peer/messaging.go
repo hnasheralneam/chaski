@@ -28,6 +28,9 @@ func (m *Manager) SendFrame(serverID uuid.UUID, f proto.Frame) error {
 	if sc == nil {
 		return errors.New("server is not connected")
 	}
+	if f.Type == proto.FrameMessageSend && !sc.limiter.allow() {
+		return errors.New("message rate limit exceeded; please slow down")
+	}
 	select {
 	case sc.sendCh <- f:
 		return nil

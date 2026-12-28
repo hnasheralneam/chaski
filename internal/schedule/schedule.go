@@ -91,18 +91,30 @@ func (s *Service) Save(ctx context.Context, sc *store.Schedule, at *time.Time) e
 		}
 	}
 	now := time.Now()
-	switch {
-	case sc.Cron != "":
-		next, err := Next(sc.Cron, now)
+	recomputeNext := sc.ID == uuid.Nil || sc.NextRun == nil || at != nil
+	if sc.ID != uuid.Nil {
+		prev, err := s.store.GetSchedule(ctx, sc.ID)
 		if err != nil {
 			return err
 		}
-		sc.NextRun = &next
-	case at != nil:
-		sc.NextRun = at
+		if prev.Cron != sc.Cron || (sc.Enabled && !prev.Enabled) {
+			recomputeNext = true
+		}
 	}
-	if sc.Enabled && (sc.NextRun == nil || !sc.NextRun.After(now)) {
-		return errors.New("a scheduled task needs a time in the future or a cron schedule")
+	if recomputeNext {
+		switch {
+		case sc.Cron != "":
+			next, err := Next(sc.Cron, now)
+			if err != nil {
+				return err
+			}
+			sc.NextRun = &next
+		case at != nil:
+			sc.NextRun = at
+		}
+		if sc.Enabled && (sc.NextRun == nil || !sc.NextRun.After(now)) {
+			return errors.New("a scheduled task needs a time in the future or a cron schedule")
+		}
 	}
 	return s.store.SaveSchedule(ctx, sc)
 }

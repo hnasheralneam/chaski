@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"sort"
 
@@ -43,21 +45,24 @@ func migrate(ctx context.Context, tx pgx.Tx, names []string) error {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-			name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+			name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), checksum TEXT)`); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT name FROM schema_migrations`)
+	if _, err := tx.Exec(ctx, `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT name, COALESCE(checksum, '') FROM schema_migrations`)
 	if err != nil {
 		return err
 	}
-	applied := make(map[string]bool, len(names))
+	applied := make(map[string]string, len(names))
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var n, sum string
+		if err := rows.Scan(&n, &sum); err != nil {
 			rows.Close()
 			return err
 		}
-		applied[n] = true
+		applied[n] = sum
 	}
 	err = rows.Err()
 	rows.Close()
@@ -65,17 +70,26 @@ func migrate(ctx context.Context, tx pgx.Tx, names []string) error {
 		return err
 	}
 	for _, name := range names {
-		if applied[name] {
-			continue
-		}
 		sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)
 		if err != nil {
 			return err
 		}
+		digest := sha256.Sum256(sqlBytes)
+		checksum := hex.EncodeToString(digest[:])
+		if prevSum, ok := applied[name]; ok {
+			if prevSum == "" {
+				if _, err := tx.Exec(ctx, `UPDATE schema_migrations SET checksum = $1 WHERE name = $2`, checksum, name); err != nil {
+					return fmt.Errorf("backfill migration checksum %s: %w", name, err)
+				}
+			} else if prevSum != checksum {
+				return fmt.Errorf("migration %s checksum mismatch: recorded %s, got %s", name, prevSum, checksum)
+			}
+			continue
+		}
 		if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1)`, name); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, name, checksum); err != nil {
 			return err
 		}
 	}

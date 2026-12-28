@@ -61,13 +61,13 @@ func TestMoveToAnotherMachine(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("LITELLM_MODEL", "from-env")
 	oldStore, newStore := storetest.New(t), storetest.New(t)
-	oldHome, oldCfg := newHome(t, "old", "litellm:\n  models:\n    main:\n      model: ${LITELLM_MODEL}\n")
+	oldHome, oldCfg := newHome(t, "old", "litellm:\n  api_key: ${API_KEY_FROM_DOTENV}\n  models:\n    main:\n      model: ${LITELLM_MODEL}\n")
 	ws := oldCfg.Workspace.Path
 	sess, err := oldStore.CreateSession(ctx, store.NewSession{Title: "Tab\there \\ and\nlines", WorkspacePath: filepath.Join(ws, "app"), Header: &config.RequestHeader{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(oldHome, ".env"), "AUTH_TOKEN=old\nPLUGIN_KEY='k=1'\n", 0o600)
+	write(t, filepath.Join(oldHome, ".env"), "AUTH_TOKEN=old\nPLUGIN_KEY='k=1'\nAPI_KEY_FROM_DOTENV=secret-from-dotenv\n", 0o600)
 	write(t, filepath.Join(oldHome, "credentials.json"), "{}", 0o600)
 	write(t, filepath.Join(oldHome, "logs", "chaski.log"), "old log", 0o600)
 	write(t, filepath.Join(ws, "app", "run.sh"), "#!/bin/sh", 0o755)
@@ -118,15 +118,19 @@ func TestMoveToAnotherMachine(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(nws, "empty")); err != nil {
 		t.Error(err)
 	}
-	if env, _ := config.ReadDotEnv(filepath.Join(home, ".env")); env["AUTH_TOKEN"] != "new" || env["PLUGIN_KEY"] != "k=1" {
+	if env, _ := config.ReadDotEnv(filepath.Join(home, ".env")); env["AUTH_TOKEN"] != "new" || env["PLUGIN_KEY"] != "k=1" || env["API_KEY_FROM_DOTENV"] != "secret-from-dotenv" {
 		t.Errorf("env %v", env)
+	}
+	rawCfg := read(t, filepath.Join(home, "config.yaml"))
+	if !strings.Contains(rawCfg, "${API_KEY_FROM_DOTENV}") || strings.Contains(rawCfg, "secret-from-dotenv") {
+		t.Errorf("expected API_KEY_FROM_DOTENV to stay as a reference in config.yaml:\n%s", rawCfg)
 	}
 	reloaded, err := config.Load(filepath.Join(home, "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reloaded.Server.AuthToken != "new" || reloaded.Database.DSN != "dsn-new" || reloaded.LiteLLM.Models["main"].Model != "from-env" {
-		t.Errorf("config:\n%s", read(t, filepath.Join(home, "config.yaml")))
+		t.Errorf("config:\n%s", rawCfg)
 	}
 
 	// What was replaced can be brought back the same way.

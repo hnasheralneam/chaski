@@ -144,11 +144,23 @@ func (a *SessionActor) InterruptQueued(id string) bool {
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
-		<-done
-	}
+	waitTurnDone(done)
 	a.signal()
 	return true
+}
+
+const stopWaitTimeout = 10 * time.Second
+
+func waitTurnDone(done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	t := time.NewTimer(stopWaitTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 }
 
 func (a *SessionActor) isClosed() bool {
@@ -189,9 +201,7 @@ func (a *SessionActor) Interrupt(msg QueuedMessage) bool {
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
-		<-done
-	}
+	waitTurnDone(done)
 	a.signal()
 	return true
 }
@@ -218,9 +228,7 @@ func (a *SessionActor) stop(id string) {
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
-		<-done
-	}
+	waitTurnDone(done)
 }
 
 // Shutdown clears pending messages, cancels any active turn, exits the actor loop, and returns the unsent messages.

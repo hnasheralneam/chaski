@@ -1150,11 +1150,21 @@ start_desktop() {
   # shellcheck disable=SC2016,SC2086 # for the inner shell to expand; no word at all when empty
   (cd "$DIR" && nohup $apart sh -c '
     compose() { if [ "$2" = podman ]; then shift 2; ./compose "$@"; else shift 2; docker compose "$@"; fi; }
-    for try in 1 2 3 4 5; do
-      if compose - "$2" pull --quiet desktop || "$2" image inspect "$1" >/dev/null 2>&1; then
-        if compose - "$2" up -d --no-deps desktop; then echo "The desktop is running."; exit; fi
+    up_args=""
+    if [ "$2" = docker ]; then up_args="--pull never"; fi
+    delay=10
+    max_tries=12
+    try=1
+    while [ "$try" -le "$max_tries" ]; do
+      if "$2" image inspect "$1" >/dev/null 2>&1 || compose - "$2" pull --quiet desktop; then
+        # shellcheck disable=SC2086 # empty for podman, two words for docker
+        if compose - "$2" up -d --no-deps $up_args desktop; then echo "The desktop is running."; exit; fi
       fi
-      sleep $((try * 10))
+      if [ "$try" -eq "$max_tries" ]; then break; fi
+      sleep "$delay"
+      delay=$((delay * 2))
+      if [ "$delay" -gt 60 ]; then delay=60; fi
+      try=$((try + 1))
     done
     echo "The desktop could not be started. Try again with: $3 up -d desktop"' sh "$DESKTOP_IMAGE" "$ENGINE" "$COMPOSE_SAY" </dev/null >desktop.log 2>&1 3>&- 4>&- 8>&- &)
   say ""

@@ -79,6 +79,9 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if *parallel < 1 {
+		log.Fatalf("-parallel must be >= 1, got %d", *parallel)
+	}
 	aliases := strings.Split(*models, ",")
 	for _, alias := range aliases {
 		var selected []task

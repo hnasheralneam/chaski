@@ -100,7 +100,33 @@ func (m *Manager) replace(p string, change func(current string, exists bool) (st
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(updated), 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".wiki-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.WriteString(updated); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (m *Manager) Delete(slug string) error {
@@ -133,7 +159,10 @@ func (m *Manager) History(slug string, limit int) ([]Commit, error) {
 		args = append(args, "--", filepath.Base(p))
 	}
 	out, err := m.git(args...)
-	if err != nil || strings.TrimSpace(out) == "" {
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(out) == "" {
 		return nil, nil
 	}
 	var commits []Commit

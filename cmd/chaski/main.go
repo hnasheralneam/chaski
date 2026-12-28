@@ -307,9 +307,20 @@ func main() {
 			})
 		})
 		wg.Go(func() {
-			peerMgr.Shutdown()
-			stop.step("sessions and their processes", mgr.Shutdown)
-			stop.step("scheduled runs", schedules.Wait)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				peerMgr.Shutdown()
+				stop.step("sessions and their processes", mgr.Shutdown)
+				stop.step("scheduled runs", schedules.Wait)
+			}()
+			t := time.NewTimer(15 * time.Second)
+			defer t.Stop()
+			select {
+			case <-done:
+			case <-t.C:
+				log.Printf("shutdown: timed out waiting for background services to stop")
+			}
 		})
 		wg.Wait()
 		stop.step("database", st.Close)

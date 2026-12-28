@@ -111,7 +111,7 @@ func (m *Manager) RunCodingAgent(ctx context.Context, ec tools.ExecContext, a co
 }
 
 func (m *Manager) runCodingTask(ctx context.Context, ec tools.ExecContext, cwd string, model config.ModelConfig, task codingArgs, limited, fallback bool, defaultAlias string, output io.Writer) (string, error) {
-	prompt := task.Prompt + "\n\nOnly commit changes if explicitly asked to do so."
+	prompt := taskPrompt(task)
 	report := func(status, detail string) {
 		detail = m.cfg.Redact(detail)
 		if status != "completed" { // the result itself follows
@@ -127,13 +127,17 @@ func (m *Manager) runCodingTask(ctx context.Context, ec tools.ExecContext, cwd s
 		}
 		m.recordActivity(kind, ec.SessionID, payload)
 	}
-	if limited {
-		free, ok := m.helpers.take(ctx, m.maxHelpers)
-		if !ok {
-			return "", errors.New("coding_agent was stopped before it started")
-		}
-		defer free()
+	pool := &m.helpers
+	limit := m.maxHelpers
+	if !limited {
+		pool = &m.subHelpers
+		limit = func() int { return max(1, m.maxHelpers()) }
 	}
+	free, ok := pool.take(ctx, limit)
+	if !ok {
+		return "", errors.New("coding_agent was stopped before it started")
+	}
+	defer free()
 	report("started", store.Truncate(task.Prompt, 160))
 	var answer string
 	var err error

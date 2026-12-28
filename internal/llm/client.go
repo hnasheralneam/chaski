@@ -329,6 +329,9 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 		}
 	}
 	if err := sc.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return nil, err
+		}
 		return nil, fail(connError{err})
 	}
 	if !finished {

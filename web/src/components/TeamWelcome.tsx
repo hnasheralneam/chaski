@@ -21,6 +21,7 @@ export function TeamWelcome({ team, model }: { team?: TeamStatus; model?: string
     let timer: number;
     let tries = 0;
     async function refresh() {
+      let done = false;
       try {
         const res = await api.peerServers();
         const managedUrl = res.managed_chat_url || team?.chat_url?.replace(/^http/, 'ws').replace(/\/$/, '');
@@ -36,11 +37,13 @@ export function TeamWelcome({ team, model }: { team?: TeamStatus; model?: string
         const flat = groups.flat();
         setChannels(flat);
         setFailed(flat.length === 0 && ++tries >= 4);
-        if (flat.length || tries >= 12) return;
+        if (flat.length || tries >= 12) done = true;
       } catch {
+        tries += 1;
         if (!stopped) setFailed(true);
+        if (tries >= 12) done = true;
       }
-      if (!stopped) timer = window.setTimeout(refresh, 5000);
+      if (!stopped && !done) timer = window.setTimeout(refresh, 5000);
     }
     refresh();
     return () => { stopped = true; clearTimeout(timer); };

@@ -20,7 +20,7 @@ const SECRET_PATTERNS = [
   { re: /\bAIza[0-9A-Za-z_-]{20,}\b/g, repl: '[REDACTED_KEY]' },
   { re: /\bAKIA[0-9A-Z]{16}\b/g, repl: '[REDACTED_AWS_KEY]' },
   {
-    re: /\b((?:[A-Z0-9_]*_)?(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|CLIENT_SECRET))\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    re: /\b((?:[A-Z0-9_]*_)?(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|CLIENT_SECRET))\s*([=:])\s*("[^"]*"|'[^']*'|[^\r\n,;]+)/gi,
     repl: '$1$2[REDACTED]',
   },
 ];
@@ -114,10 +114,9 @@ function withReportsLock(fn) {
         const st = fs.statSync(lockPath);
         if (Date.now() - st.mtimeMs > 15000) {
           fs.unlinkSync(lockPath);
-          continue;
         }
       } catch {
-        continue;
+        // Lock disappeared or could not be inspected; fall through to deadline check and backoff.
       }
       if (Date.now() > deadline) fail('Timed out waiting for QA report lock.');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
