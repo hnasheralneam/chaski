@@ -15,6 +15,7 @@ import (
 var backupTables = []string{
 	"sessions", "session_events", "session_blobs", "schedules", "schedule_runs", "push_subscriptions", "app_state",
 	"notices", "peer_servers", "peer_channels", "peer_messages", "peer_grants", "peer_requests",
+	"sites", "site_peer_grants",
 }
 
 // ErrNewerBackup means that a backup has a database layout this version does not know.
