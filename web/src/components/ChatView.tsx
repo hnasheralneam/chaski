@@ -64,7 +64,7 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
   const viewActiveRef = useRef(viewActive);
   viewActiveRef.current = viewActive;
   const lastScrollHeightRef = useRef(0);
-  const { streaming, output } = useFeed(live);
+  const { streaming, output } = useFeed(live, viewActive);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(!focusSeq);
@@ -200,7 +200,12 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
         const list = built.current;
         const nextEnd = list.length > MAX_TURNS ? list[MAX_TURNS - 1]?.key : undefined;
         setWindowState({ from: 0, end: nextEnd });
-        void onLoadOlderRef.current();
+        const saved = anchor.current;
+        const settle = () => {
+          // Once the turns are in place the anchor is gone. If the load failed or added no turn, it must not block the next.
+          window.setTimeout(() => { if (anchor.current === saved) anchor.current = undefined; }, 1000);
+        };
+        Promise.resolve(onLoadOlderRef.current()).then(settle, settle);
       }
     } else if (distanceFromBottom < 600 && !anchor.current && lastRef.current < built.current.length) {
       revealDown();

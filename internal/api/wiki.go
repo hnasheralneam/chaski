@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -68,11 +69,15 @@ func (s *Server) handleWikiRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"slug": slug, "content": content})
 }
 
+var errWikiChanged = errors.New("this page has changed since you opened it. Copy your text, then open the page again")
+
 func (s *Server) handleWikiWrite(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	var body struct {
 		Content string `json:"content"`
 		Version int    `json:"version"` // of the shared page the edit started from
+		// Base is the text of the personal page the edit started from. Without it the page is replaced as it is.
+		Base *string `json:"base"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -87,8 +92,18 @@ func (s *Server) handleWikiWrite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": p.Version, "updated_by": p.UpdatedBy, "updated_at": p.UpdatedAt})
 		return
 	}
-	if err := s.wiki.Write(slug, body.Content); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+	err := s.wiki.Update(slug, func(current string, _ bool) (string, error) {
+		if body.Base != nil && current != *body.Base {
+			return "", errWikiChanged
+		}
+		return body.Content, nil
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errWikiChanged) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

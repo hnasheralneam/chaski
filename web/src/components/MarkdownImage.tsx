@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { Box, ButtonBase, Dialog } from '@mui/material';
+import { Box, Button, ButtonBase, Dialog } from '@mui/material';
 import { fileURL } from '../api';
 import { m3Tokens } from '../theme/m3';
 
@@ -18,6 +18,19 @@ export function resolveImage(src: string, sessionId?: string): string {
   return fileURL(sessionId, path.replace(/^file:\/\//i, ''));
 }
 
+/** Remote images the reader has chosen to load. */
+const allowed = new Set<string>();
+
+/** The host of an image on another site. Asking for one tells that site what its address holds, so it is not automatic. */
+export function remoteHost(url: string, here: string): string {
+  try {
+    const target = new URL(url, here);
+    return /^https?:$/.test(target.protocol) && target.origin !== new URL(here).origin ? target.host : '';
+  } catch {
+    return '';
+  }
+}
+
 /** An image in a message, from the web or the session's folder. It opens full size. */
 export function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
   const sessionId = useContext(MarkdownSession);
@@ -25,11 +38,20 @@ export function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string 
   const [failed, setFailed] = useState(false);
   const address = typeof src === 'string' ? src : '';
   const url = address && resolveImage(address, sessionId);
+  const [, setLoaded] = useState(0);
+  const host = url && !allowed.has(url) ? remoteHost(url, location.href) : '';
 
   useEffect(() => setFailed(false), [url]);
 
   if (!url || failed) {
     return <Box component="span" sx={{ color: 'text.secondary', fontStyle: 'italic' }}>[Image could not be loaded: {address || alt || 'no address'}]</Box>;
+  }
+  if (host) {
+    return (
+      <Button component="span" size="small" variant="outlined" title={url} onClick={() => { allowed.add(url); setLoaded((n) => n + 1); }} sx={{ maxWidth: '100%', textTransform: 'none', overflowWrap: 'anywhere' }}>
+        Load image from {host}{alt ? `: ${alt}` : ''}
+      </Button>
+    );
   }
   return (
     <>

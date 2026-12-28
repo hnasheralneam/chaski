@@ -63,10 +63,13 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		if !ok {
 			return errors.New("request is already resolved")
 		}
-		m.emit("peer_request", map[string]any{"id": reqID, "status": "replied_custom", "channel_id": ch.ID})
-		return m.SendFrame(srv.ID, proto.Frame{
+		if err := m.SendFrame(srv.ID, proto.Frame{
 			Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
-		})
+		}); err != nil {
+			return m.reopen(ctx, reqID, "replied_custom", err)
+		}
+		m.emit("peer_request", map[string]any{"id": reqID, "status": "replied_custom", "channel_id": ch.ID})
+		return nil
 
 	case "allow_once":
 		if text := strings.TrimSpace(in.CustomText); text != "" {
@@ -77,10 +80,16 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 			if !ok {
 				return errors.New("request is already resolved")
 			}
-			m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
-			return m.SendFrame(srv.ID, proto.Frame{
+			if err := m.SendFrame(srv.ID, proto.Frame{
 				Type: proto.FrameMessageSend, ChannelID: ch.RemoteID, SenderType: "agent", Body: text, HopCount: 0,
-			})
+			}); err != nil {
+				return m.reopen(ctx, reqID, "approved_once", err)
+			}
+			m.emit("peer_request", map[string]any{"id": reqID, "status": "approved_once", "channel_id": ch.ID})
+			return nil
+		}
+		if !m.connected(srv.ID) {
+			return errNotConnected // the answer could not be sent
 		}
 		ok, err := m.store.ResolvePeerRequest(ctx, reqID, "approved_once", strings.Join(slugs, ","))
 		if err != nil {
@@ -109,6 +118,9 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 		if len(slugs) == 0 {
 			return errors.New("at least one wiki page must be selected")
 		}
+		if !m.connected(srv.ID) {
+			return errNotConnected
+		}
 		ok, err := m.store.ResolvePeerRequest(ctx, reqID, status, strings.Join(slugs, ","))
 		if err != nil {
 			return err
@@ -120,7 +132,7 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 			if _, err := m.store.CreatePeerGrant(ctx, store.PeerGrant{
 				ServerID: srv.ID, ScopeType: scopeType, ScopeID: scopeID, WikiSlug: sl,
 			}); err != nil {
-				return err
+				return m.reopen(ctx, reqID, status, err)
 			}
 		}
 		m.emit("peer_request", map[string]any{"id": reqID, "status": status, "channel_id": ch.ID})
@@ -131,4 +143,13 @@ func (m *Manager) ResolveRequest(ctx context.Context, reqID uuid.UUID, in Resolv
 	default:
 		return errors.New("unknown action: " + in.Action)
 	}
+}
+
+// reopen lets the owner try again after a failure that came once the request was already marked as resolved. Marking it
+// first keeps two answers from being sent.
+func (m *Manager) reopen(ctx context.Context, reqID uuid.UUID, status string, cause error) error {
+	if err := m.store.ReopenPeerRequest(context.WithoutCancel(ctx), reqID, status); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }

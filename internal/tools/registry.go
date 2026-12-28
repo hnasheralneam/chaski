@@ -190,5 +190,5 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, spec config.Tool
 		out.Change.Diff = r.cfg.Redact(out.Change.Diff)
 	}
 	// Output produced before a failure is still returned: a failed command's log is what explains it.
-	return Result{SpillResult: r.spills.Cap(ctx, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change}, err
+	return Result{SpillResult: r.spills.CapFor(ctx, ec.Workspace, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change}, err
 }

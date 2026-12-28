@@ -291,6 +291,11 @@ func TestOtherEndpoints(t *testing.T) {
 
 	s.do("PUT", "/api/wiki/home", `{"content":"one"}`, 200)
 	s.do("PUT", "/api/wiki/home", `{"content":"two"}`, 200)
+	s.do("PUT", "/api/wiki/home", `{"content":"stale","base":"one"}`, 409)
+	s.do("PUT", "/api/wiki/home", `{"content":"two","base":"two"}`, 200)
+	if raw := s.do("GET", "/api/internal/activity", "", 200); !strings.Contains(raw, `"active_runs":0`) {
+		t.Fatal(raw)
+	}
 	s.do("GET", "/api/wiki/none", "", 404)
 	hist := s.do("GET", "/api/wiki/home/history", "", 200)
 	hash := strings.Split(strings.Split(hist, `"hash":"`)[1], `"`)[0]

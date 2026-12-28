@@ -156,7 +156,9 @@ func copyTarget(table string, cols []string) string {
 	return table + " (" + strings.Join(quoted, ", ") + ")"
 }
 
-func queryStrings(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]string, error) {
+func queryStrings(ctx context.Context, tx interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, sql string, args ...any) ([]string, error) {
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

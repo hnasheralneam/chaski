@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"hash/fnv"
 	"net"
 	"net/url"
@@ -120,8 +121,9 @@ func (c *Config) secretPairs() []string {
 			add(secret)
 		}
 	}
-	// Keep deterministic order so redactor() does not rebuild strings.Replacer on map iteration order.
-	slices.Sort(out)
+	// The replacer prefers earlier entries, so a longer secret comes before one that it starts with. The order is also
+	// deterministic, so redactor() does not rebuild strings.Replacer on map iteration order.
+	slices.SortFunc(out, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 	return out
 }
 

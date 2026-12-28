@@ -66,7 +66,14 @@ type serverConn struct {
 	mu      sync.RWMutex
 	members []proto.Member
 	token   string
+	live    bool // whether the connection is up and being read
 	waiters map[chan channelResult]struct{}
+}
+
+func (sc *serverConn) setLive(on bool) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.live = on
 }
 
 func (sc *serverConn) addWaiter() chan channelResult {
@@ -122,7 +129,7 @@ func (m *Manager) stopConn(id uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCode, expectedFingerprint string) (*websocket.Conn, proto.Frame, error) {
+func (m *Manager) handshake(ctx context.Context, id Identity, baseURL, displayName, inviteCode, expectedFingerprint string) (*websocket.Conn, proto.Frame, error) {
 	displayName, err := proto.ValidateDisplayName(displayName)
 	if err != nil {
 		return nil, proto.Frame{}, err
@@ -134,7 +141,7 @@ func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCod
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	if err := conn.WriteJSON(proto.Frame{
-		Type: proto.FrameHello, Protocol: proto.ProtocolVersion, PubKey: proto.EncodeKey(m.identity.Pub),
+		Type: proto.FrameHello, Protocol: proto.ProtocolVersion, PubKey: proto.EncodeKey(id.Pub),
 		DisplayName: displayName, InviteCode: inviteCode,
 	}); err != nil {
 		conn.Close()
@@ -161,7 +168,7 @@ func (m *Manager) handshake(ctx context.Context, baseURL, displayName, inviteCod
 		conn.Close()
 		return nil, proto.Frame{}, fmt.Errorf("server fingerprint changed: expected %s, got %s", expectedFingerprint, ch.ServerFingerprint)
 	}
-	sig := m.identity.SignChallenge(ch.Nonce, ch.ServerFingerprint)
+	sig := id.SignChallenge(ch.Nonce, ch.ServerFingerprint)
 	if err := conn.WriteJSON(proto.Frame{Type: proto.FrameAuth, Signature: sig}); err != nil {
 		conn.Close()
 		return nil, proto.Frame{}, err
@@ -222,7 +229,7 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 		_ = m.store.SetPeerServerStatus(ctx, serverID, "connecting", "")
 		m.emit("peer_status", map[string]any{"server_id": serverID})
 
-		conn, ready, err := m.handshake(ctx, srv.URL, srv.DisplayName, invite, srv.Fingerprint)
+		conn, ready, err := m.handshake(ctx, m.identity.of(srv), srv.URL, srv.DisplayName, invite, srv.Fingerprint)
 		if err != nil {
 			_ = m.store.SetPeerServerStatus(ctx, serverID, "error", err.Error())
 			m.emit("peer_status", map[string]any{"server_id": serverID})
@@ -261,10 +268,19 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 		_ = m.store.SetPeerServerStatus(ctx, serverID, "connected", "")
 		m.emit("peer_status", map[string]any{"server_id": serverID})
 
+		// Channels that are created from now on arrive over the connection, so the old ones go before it is read.
+		keepIDs := make([]string, 0, len(ready.Channels))
+		for _, rc := range ready.Channels {
+			keepIDs = append(keepIDs, rc.ID)
+		}
+		_ = m.store.PrunePeerChannels(ctx, serverID, keepIDs)
+
 		pumpCtx, cancelPump := context.WithCancel(ctx)
 		go m.syncChannelsAndBackfill(pumpCtx, srv, ready)
 		connectedAt := time.Now()
+		sc.setLive(true)
 		m.pumpConn(ctx, srv, sc, conn)
+		sc.setLive(false)
 		cancelPump()
 		_ = conn.Close()
 
@@ -283,9 +299,7 @@ func (m *Manager) connLoop(ctx context.Context, serverID uuid.UUID, sc *serverCo
 
 func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerServer, ready proto.Frame) {
 	httpBase := wsToHTTP(srv.URL)
-	keepIDs := make([]string, 0, len(ready.Channels))
 	for _, rc := range ready.Channels {
-		keepIDs = append(keepIDs, rc.ID)
 		ch, err := m.store.UpsertPeerChannel(ctx, store.PeerChannel{
 			ServerID: srv.ID, RemoteID: rc.ID, Kind: rc.Kind, Name: rc.Name,
 			RoleScope: rc.RoleScope, PeerMemberID: rc.PeerID, PeerName: rc.PeerName,
@@ -293,7 +307,7 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 		if err != nil {
 			continue
 		}
-		after := ch.LastSeq
+		after, news := ch.LastSeq, false
 		for ctx.Err() == nil {
 			u := fmt.Sprintf("%s/v1/channels/%s/messages?after=%d&limit=100", httpBase, url.PathEscape(rc.ID), after)
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -323,7 +337,7 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 			prevAfter := after
 			pageOK := true
 			for _, wm := range out.Messages {
-				if _, _, err := m.store.InsertPeerMessage(ctx, store.PeerMessage{
+				if _, added, err := m.store.InsertPeerMessage(ctx, store.PeerMessage{
 					ChannelID: ch.ID, RemoteSeq: wm.Seq, SenderID: wm.SenderID, SenderName: wm.SenderName,
 					SenderType: wm.SenderType, IsSelf: wm.SenderID == srv.MemberID, Body: wm.Body,
 					Attachments: wireToStoreAttachments(wm.Attachments), HopCount: wm.HopCount, CreatedAt: wm.CreatedAt,
@@ -331,6 +345,8 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 					log.Printf("peer backfill (%s/%s): insert message seq %d: %v", srv.Name, rc.Name, wm.Seq, err)
 					pageOK = false
 					break
+				} else if added {
+					news = true
 				}
 				if wm.Seq > after {
 					after = wm.Seq
@@ -343,8 +359,10 @@ func (m *Manager) syncChannelsAndBackfill(ctx context.Context, srv store.PeerSer
 				break
 			}
 		}
+		if news {
+			m.emit("peer_status", map[string]any{"server_id": srv.ID}) // clients load the messages again
+		}
 	}
-	_ = m.store.PrunePeerChannels(ctx, srv.ID, keepIDs)
 }
 
 func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *serverConn, conn *websocket.Conn) {

@@ -161,10 +161,10 @@ func TestHandshakePinsTheServerFingerprint(t *testing.T) {
 	relay := newFakeRelay()
 	defer relay.close()
 
-	if _, _, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", "some-other-server"); err == nil {
+	if _, _, err := mgr.handshake(ctx, mgr.identity, relay.wsURL(), "Alice", "", "some-other-server"); err == nil {
 		t.Fatal("a server whose fingerprint changed was accepted")
 	}
-	conn, ready, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", relay.fp)
+	conn, ready, err := mgr.handshake(ctx, mgr.identity, relay.wsURL(), "Alice", "", relay.fp)
 	if err != nil {
 		t.Fatalf("handshake with the stored fingerprint: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestHandshakePinsTheServerFingerprint(t *testing.T) {
 
 	// A server that agrees with its stored fingerprint in the challenge and then changes it in ready is refused.
 	relay.script = func(int, proto.Frame) (string, string, bool) { return relay.fp, "different-server", false }
-	if _, _, err := mgr.handshake(ctx, relay.wsURL(), "Alice", "", relay.fp); err == nil {
+	if _, _, err := mgr.handshake(ctx, mgr.identity, relay.wsURL(), "Alice", "", relay.fp); err == nil {
 		t.Fatal("a server that changed identity between challenge and ready was accepted")
 	}
 	if connects, auths, sent := relay.state(); connects != 3 || auths != 2 || sent != 0 {

@@ -67,6 +67,18 @@ func (b *tailBuffer) setLimit(n int) {
 	b.trimLocked()
 }
 
+// Last returns the end of the output, copying no more than that: a running command's buffer can hold many megabytes.
+func (b *tailBuffer) Last(n int) string {
+	b.mu.Lock()
+	if len(b.data) > n {
+		end := string(b.data[len(b.data)-n:])
+		b.mu.Unlock()
+		return "…" + strings.ToValidUTF8(end, "")
+	}
+	b.mu.Unlock()
+	return tail(b.String(), n)
+}
+
 func (b *tailBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -142,7 +154,7 @@ func (j *Job) text() string {
 }
 
 // Tail returns the last n bytes of output.
-func (j *Job) Tail(n int) string { return tail(j.output.String(), n) }
+func (j *Job) Tail(n int) string { return j.output.Last(n) }
 
 // Report returns what the agent is told when the job ends: a task's result, or else the end of the output.
 func (j *Job) Report() string {
@@ -348,6 +360,19 @@ func (jm *JobManager) List(sessionID uuid.UUID) []JobInfo {
 	}
 	slices.SortFunc(out, func(a, b JobInfo) int { return a.StartedAt.Compare(b.StartedAt) })
 	return out
+}
+
+// Running counts the background jobs of all sessions that have not ended.
+func (jm *JobManager) Running() int {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	n := 0
+	for _, job := range jm.jobs {
+		if job.background.Load() && job.running() {
+			n++
+		}
+	}
+	return n
 }
 
 // Kill stops one background job without waking the agent about it.

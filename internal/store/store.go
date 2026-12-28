@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	"chaski/internal/config"
@@ -40,6 +42,8 @@ type Store struct {
 	pool *pgxpool.Pool
 	dsn  string
 	logs logCache
+	// unlinked hears which stored files a removal may have left unused.
+	unlinked func(context.Context, FileRefs)
 }
 
 // SessionMeta is a session without its request header, which is large and only a model request needs.
@@ -97,6 +101,16 @@ type NewSession struct {
 	DiscordThreadID string
 }
 
+// maxConns is the size of the connection pool: what the environment asks for, or else what suits the machine without
+// taking up most of the 100 connections that PostgreSQL allows by default.
+func maxConns(asked string, cpus int) int32 {
+	const least = 4 // a transaction, the listener, and room for requests made meanwhile
+	if n, err := strconv.ParseInt(asked, 10, 32); err == nil && n > 0 {
+		return int32(max(n, least))
+	}
+	return int32(min(max(16, 4*cpus), 40))
+}
+
 func New(ctx context.Context, dsn string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -104,7 +118,7 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 	}
 	cfg.MaxConnIdleTime = 2 * time.Minute // each open connection holds memory in PostgreSQL
 	// Enough for ten subagents to append to and read from their sessions at the same time.
-	cfg.MaxConns = int32(max(16, 4*runtime.NumCPU()))
+	cfg.MaxConns = maxConns(os.Getenv("CHASKI_DB_MAX_CONNS"), runtime.NumCPU())
 	cfg.MinConns = 2
 	// Times come back in UTC whatever the server's zone is; pgx uses time.Local otherwise.
 	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
@@ -326,15 +340,25 @@ func (s *Store) UpdateSessionHeader(ctx context.Context, id uuid.UUID, header *c
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id)
+	var refs FileRefs
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The lock keeps new events out between reading what the session mentions and deleting it.
+		if err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE id = $1 FOR UPDATE`, id).Scan(&id); err != nil {
+			return err
+		}
+		var err error
+		if refs, err = sessionFileRefs(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
 	s.logs.forget(id)
 	s.notify(ctx, "session_deleted", id)
+	s.reportUnlinked(ctx, refs)
 	return nil
 }
 
@@ -346,11 +370,12 @@ func (s *Store) LinkDiscordThread(ctx context.Context, id uuid.UUID, msgID, thre
 	return err
 }
 
+// PutBlob records a stored file. It counts as in use until a message that mentions it is removed.
 func (s *Store) PutBlob(ctx context.Context, sha256Hex, mimeType string, byteSize int64, diskPath string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO session_blobs (sha256, mime_type, byte_size, disk_path)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (sha256) DO NOTHING
+		INSERT INTO session_blobs (sha256, mime_type, byte_size, disk_path, pending_since)
+		VALUES ($1, $2, $3, $4, now())
+		ON CONFLICT (sha256) DO UPDATE SET pending_since = now()
 	`, sha256Hex, mimeType, byteSize, diskPath)
 	return err
 }

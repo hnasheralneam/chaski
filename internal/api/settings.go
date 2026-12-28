@@ -2,10 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
+	"slices"
 
 	"chaski/internal/config"
+	"chaski/internal/store"
 	"chaski/internal/team"
 )
 
@@ -100,22 +104,31 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 // handleActivity reports whether sessions are actively running so an external orchestrator can reap idle instances safely.
 func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
+	// An instance that cannot tell must not look idle, or it is stopped in the middle of its work.
+	unknown := func(err error) {
+		log.Printf("activity: %v", err)
+		writeErr(w, http.StatusServiceUnavailable, errors.New("activity is unknown"))
+	}
 	activeRuns := 0
 	if s.store != nil {
-		if ids, err := s.store.ActiveSessionIDs(r.Context()); err == nil {
-			activeRuns = len(ids)
+		ids, err := s.store.ActiveSessionIDs(r.Context())
+		if err != nil {
+			unknown(err)
+			return
 		}
+		activeRuns = len(ids)
+	}
+	if s.agent != nil {
+		activeRuns += s.agent.RunningJobs()
 	}
 	hasSchedules := false
 	if s.store != nil {
-		if scheds, err := s.store.ListSchedules(r.Context()); err == nil {
-			for _, sc := range scheds {
-				if sc.Enabled {
-					hasSchedules = true
-					break
-				}
-			}
+		scheds, err := s.store.ListSchedules(r.Context())
+		if err != nil {
+			unknown(err)
+			return
 		}
+		hasSchedules = slices.ContainsFunc(scheds, func(sc store.Schedule) bool { return sc.Enabled })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active_runs":   activeRuns,

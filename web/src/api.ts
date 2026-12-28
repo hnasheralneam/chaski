@@ -209,8 +209,9 @@ export const api = {
   wikiList: () => req<{ pages: string[]; shared?: SharedSpace[]; shared_error?: string }>('/api/wiki'),
   wikiRead: (slug: string) => req<{ slug: string; content: string } & Partial<SharedPageInfo>>(`/api/wiki/${encodeURIComponent(slug)}`),
   /** version is that of the shared page the edit started from, or 0 for a new one. Personal pages have none. */
-  wikiWrite: (slug: string, content: string, version = 0) =>
-    req<Partial<SharedPageInfo>>(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'PUT', body: JSON.stringify({ content, version }) }),
+  /** base is the text a personal page had when the edit started; the write is refused if it has changed since. */
+  wikiWrite: (slug: string, content: string, version = 0, base?: string) =>
+    req<Partial<SharedPageInfo>>(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'PUT', body: JSON.stringify({ content, version, base }) }),
   wikiDelete: (slug: string) => req(`/api/wiki/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   wikiHistory: (slug: string) => req<{ commits: { hash: string; date: string; message: string }[] }>(`/api/wiki/${encodeURIComponent(slug)}/history`),
   wikiDiff: (hash: string) => req<{ diff: string }>(`/api/wiki-diff/${encodeURIComponent(hash)}`),

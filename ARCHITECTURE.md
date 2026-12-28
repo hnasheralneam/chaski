@@ -137,7 +137,7 @@ These requests are broadcast as `credential` events instead of `approval`, so on
 
 ### Images and files
 
-Pasted, dropped, picked, and Discord attachments are uploaded first. Images are scaled to at most 1568 px and 1 MB, turned upright as their camera orientation says, stored as blobs, and sent as image parts; models marked `text_only` get a note instead. Other files are saved under `.chaski/uploads/` and named by path.
+Pasted, dropped, picked, and Discord attachments are uploaded first. Images are scaled to at most 1568 px and 1 MB, turned upright as their camera orientation says, stored as blobs, and sent as image parts; models marked `text_only` get a note instead. Other files are saved under `.chaski/uploads/` and named by path. Deleting a session, group channel, or personal wiki page also deletes the images, uploads, and earlier file versions it mentioned, unless another session, group message, schedule, or personal page still mentions them. Editing a link out of a page deletes nothing.
 
 Markdown images in replies (`![description](path)`) load from the web or, for local paths, from the session's folder through `GET /api/sessions/{id}/file`. An image path with no file behind it shows the one image in the folder with that name whose own path agrees best (`internal/tools/images.go`). When an answer or its `html`/`svg` blocks name local images that still cannot be shown, the turn goes on once: `run/resumed` with `image_check` tells the model which ones and why, and the correction appears under the answer. Images a tool returns show only inside its step.
 

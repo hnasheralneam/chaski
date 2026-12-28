@@ -18,11 +18,13 @@ export class Feed<T> {
   }
 }
 
-export function useFeed<T>(feed: Feed<T>): T {
+/** While not active, the component keeps the last value and is not rendered for new ones. */
+export function useFeed<T>(feed: Feed<T>, active = true): T {
   const [value, setValue] = useState(feed.value);
   useEffect(() => {
+    if (!active) return;
     setValue(feed.value);
     return feed.subscribe(setValue);
-  }, [feed]);
+  }, [feed, active]);
   return value;
 }

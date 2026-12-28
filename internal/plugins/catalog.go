@@ -480,7 +480,18 @@ func (m *Manager) swapInstalled(id, stageDir string) (changed bool, err error) {
 	if backup != "" {
 		oldState := filepath.Join(backup, "state")
 		if info, err := os.Stat(oldState); err == nil && info.IsDir() {
-			_ = os.Rename(oldState, filepath.Join(dst, "state"))
+			newState := filepath.Join(dst, "state")
+			err := os.RemoveAll(newState) // what the plugin saved wins over anything the package ships
+			if err == nil {
+				err = os.Rename(oldState, newState)
+			}
+			if err != nil {
+				_ = os.RemoveAll(dst)
+				if undo := os.Rename(backup, dst); undo != nil {
+					return false, fmt.Errorf("keep plugin state: %w (the old version is in %s: %v)", err, backup, undo)
+				}
+				return false, fmt.Errorf("keep plugin state: %w", err)
+			}
 		}
 		_ = os.RemoveAll(backup)
 	}

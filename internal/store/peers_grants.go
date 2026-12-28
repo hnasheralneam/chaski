@@ -249,6 +249,14 @@ func (s *Store) ListPeerRequests(ctx context.Context, channelID *uuid.UUID, pend
 	return out, rows.Err()
 }
 
+// ReopenPeerRequest makes a request pending again when what its resolution stands for could not be done.
+func (s *Store) ReopenPeerRequest(ctx context.Context, id uuid.UUID, status string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE peer_requests SET status = 'pending', resolution_note = '', resolved_at = NULL
+		WHERE id = $1 AND status = $2`, id, status)
+	return err
+}
+
 func (s *Store) ResolvePeerRequest(ctx context.Context, id uuid.UUID, status, note string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE peer_requests SET status = $2, resolution_note = $3, resolved_at = NOW()
