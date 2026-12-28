@@ -144,9 +144,10 @@ export function quipu(root) {
     if (active) placeTag();
   }
 
+  let tagHalf = 0, tagHigh = 0;
   function placeTag() {
-    const end = active.p.at(-1), half = tag.offsetWidth / 2;
-    const x = clamp(end.x, half + 10, w - half - 10), high = tag.offsetHeight;
+    const end = active.p.at(-1), half = tagHalf || tag.offsetWidth / 2;
+    const x = clamp(end.x, half + 10, w - half - 10), high = tagHigh || tag.offsetHeight;
     // Above a finger, which would hide it; otherwise at the cord's end, if that is on screen.
     const y = touch ? Math.max(pointer.y - high - 34, 4 - high) : Math.min(end.y + 14, h - 14, innerHeight - root.getBoundingClientRect().top - high - 12);
     tag.style.transform = `translate(${x - half}px, ${y}px)`;
@@ -164,7 +165,15 @@ export function quipu(root) {
   function select(cord) {
     if (cord === active) return;
     active = cord; tag.hidden = !cord;
-    if (cord) { tag.firstChild.textContent = `${cord.name}, ${cord.bytes} bytes`; tag.lastChild.textContent = cord.what; }
+    if (cord) {
+      tag.firstChild.textContent = `${cord.name}, ${cord.bytes} bytes`;
+      tag.lastChild.textContent = cord.what;
+      tagHalf = tag.offsetWidth / 2;
+      tagHigh = tag.offsetHeight;
+    } else {
+      tagHalf = 0;
+      tagHigh = 0;
+    }
     if (still) draw();
   }
 
@@ -191,8 +200,9 @@ export function quipu(root) {
   let frame = 0, before = 0, owed = 0;
   function tick(now) {
     owed = Math.min(owed + now - before, 50); before = now;
-    for (; owed >= 16; owed -= 16.667) step(now);
-    draw();
+    let stepped = false;
+    for (; owed >= 16; owed -= 16.667) { step(now); stepped = true; }
+    if (stepped) draw();
     frame = requestAnimationFrame(tick);
   }
   new ResizeObserver(layout).observe(root);

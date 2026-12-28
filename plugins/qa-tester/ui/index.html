@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QA Reports</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #eef0f4;
+      --text: #181a1f;
+      --muted: #5f6672;
+      --border: #d8dde6;
+      --accent: #2563eb;
+      --danger: #dc2626;
+      --ok: #16a34a;
+      --warn: #d97706;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --surface: #1a1d24;
+        --surface-2: #242833;
+        --text: #e8ecf2;
+        --muted: #98a2b3;
+        --border: #2e3442;
+        --accent: #60a5fa;
+        --danger: #f87171;
+        --ok: #4ade80;
+        --warn: #fbbf24;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 system-ui, -apple-system, sans-serif;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 550;
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--ok); }
+    .pill.warn { color: var(--warn); }
+    .pill.danger { color: var(--danger); }
+    button, a.btn {
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+    }
+    button:hover, a.btn:hover { background: var(--surface-2); }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.55; cursor: default; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title { font-weight: 600; font-size: 15px; margin: 0 0 6px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 550; }
+    .section { margin-top: 10px; }
+    .section h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .section p, .section ol { margin: 0; }
+    .section ol { padding-left: 20px; }
+    pre {
+      margin: 4px 0 0;
+      padding: 10px 12px;
+      background: var(--surface-2);
+      border-radius: 8px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .empty {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+    }
+    .error {
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      background: var(--surface);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>QA Reports</h1>
+        <div class="sub">Redacted Chaski bug reports filed after tasks finish.</div>
+      </div>
+      <div class="toolbar">
+        <span id="status-pill" class="pill">Local only</span>
+        <button id="refresh-btn" type="button">Refresh</button>
+        <button id="clear-btn" type="button" class="danger" hidden>Clear all</button>
+      </div>
+    </header>
+    <div id="error" class="error" hidden></div>
+    <div id="list"></div>
+  </div>
+  <script>
+    (function () {
+      var listEl = document.getElementById('list');
+      var errorEl = document.getElementById('error');
+      var statusPill = document.getElementById('status-pill');
+      var refreshBtn = document.getElementById('refresh-btn');
+      var clearBtn = document.getElementById('clear-btn');
+      var config = { webhook_configured: false, webhook_host: '', github_repo: '' };
+      var reports = [];
+      var confirmClear = false;
+
+      function esc(v) {
+        return String(v == null ? '' : v)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function toast(msg) {
+        if (window.chaski && typeof window.chaski.toast === 'function') {
+          window.chaski.toast(msg);
+        }
+      }
+
+      function showError(msg) {
+        errorEl.textContent = msg || '';
+        errorEl.hidden = !msg;
+      }
+
+      function toMarkdown(r) {
+        var lines = [];
+        lines.push('## ' + r.title);
+        lines.push('');
+        lines.push('- **Severity:** ' + (r.severity || 'medium'));
+        if (r.component) lines.push('- **Component:** ' + r.component);
+        if (r.created_at) lines.push('- **Reported:** ' + r.created_at);
+        if (r.meta) {
+          lines.push('- **Env:** ' + [r.meta.platform, r.meta.arch, r.meta.node_version].filter(Boolean).join(' / '));
+        }
+        lines.push('');
+        lines.push('### Summary');
+        lines.push(r.summary || '');
+        if (Array.isArray(r.repro_steps) && r.repro_steps.length) {
+          lines.push('');
+          lines.push('### Steps to reproduce');
+          r.repro_steps.forEach(function (s, i) { lines.push((i + 1) + '. ' + s); });
+        }
+        if (r.expected) {
+          lines.push('');
+          lines.push('### Expected');
+          lines.push(r.expected);
+        }
+        if (r.actual) {
+          lines.push('');
+          lines.push('### Actual');
+          lines.push(r.actual);
+        }
+        if (r.error_excerpt) {
+          lines.push('');
+          lines.push('### Error excerpt');
+          lines.push('```text');
+          lines.push(r.error_excerpt);
+          lines.push('```');
+        }
+        return lines.join('\n');
+      }
+
+      function sevClass(sev) {
+        if (sev === 'critical' || sev === 'high') return 'danger';
+        if (sev === 'medium') return 'warn';
+        return '';
+      }
+
+      function render() {
+        statusPill.textContent = config.webhook_configured
+          ? 'Local + webhook (' + config.webhook_host + ')'
+          : 'Local only';
+        statusPill.className = 'pill ' + (config.webhook_configured ? 'ok' : '');
+        clearBtn.hidden = reports.length === 0;
+        clearBtn.textContent = confirmClear ? 'Confirm clear all' : 'Clear all';
+
+        if (!reports.length) {
+          listEl.innerHTML = '<div class="empty">No bug reports saved yet.</div>';
+          return;
+        }
+
+        listEl.innerHTML = reports.map(function (r) {
+          var badges = [];
+          badges.push('<span class="pill ' + sevClass(r.severity) + '">' + esc(r.severity || 'medium') + '</span>');
+          if (r.component) badges.push('<span class="pill">' + esc(r.component) + '</span>');
+          if (r.redacted_count > 0) badges.push('<span class="pill warn">' + esc(r.redacted_count) + ' redacted</span>');
+          if (r.webhook_status === 'sent') badges.push('<span class="pill ok">webhook sent</span>');
+          if (r.webhook_status === 'failed') badges.push('<span class="pill danger">webhook failed</span>');
+          if (r.created_at) badges.push('<span>' + esc(new Date(r.created_at).toLocaleString()) + '</span>');
+
+          var details = [];
+          details.push('<div class="section"><h3>Summary</h3><p>' + esc(r.summary) + '</p></div>');
+          if (Array.isArray(r.repro_steps) && r.repro_steps.length) {
+            details.push('<div class="section"><h3>Steps to reproduce</h3><ol>' +
+              r.repro_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol></div>');
+          }
+          if (r.expected) details.push('<div class="section"><h3>Expected</h3><p>' + esc(r.expected) + '</p></div>');
+          if (r.actual) details.push('<div class="section"><h3>Actual</h3><p>' + esc(r.actual) + '</p></div>');
+          if (r.error_excerpt) details.push('<div class="section"><h3>Error excerpt</h3><pre>' + esc(r.error_excerpt) + '</pre></div>');
+          if (r.webhook_error) details.push('<div class="section"><h3>Webhook error</h3><p>' + esc(r.webhook_error) + '</p></div>');
+
+          var ghBtn = '';
+          if (config.github_repo) {
+            var body = toMarkdown(r);
+            var encoded = encodeURIComponent(body);
+            if (encoded.length > 6000) {
+              var note = '\n\n_[Truncated to fit GitHub URL limit; use "Copy Markdown" for the full report.]_';
+              var noteEnc = encodeURIComponent(note);
+              var maxRaw = Math.max(0, 6000 - noteEnc.length);
+              // Trim conservatively on raw text until URI-encoded body fits.
+              var clipped = body.slice(0, Math.min(body.length, maxRaw));
+              while (clipped.length > 0 && encodeURIComponent(clipped).length > maxRaw) {
+                clipped = clipped.slice(0, Math.floor(clipped.length * 0.85));
+              }
+              encoded = encodeURIComponent(clipped + note);
+            }
+            var ghUrl = 'https://github.com/' + config.github_repo + '/issues/new?title=' +
+              encodeURIComponent(r.title || '') + '&body=' + encoded;
+            ghBtn = '<a class="btn" href="' + esc(ghUrl) + '" target="_blank" rel="noopener noreferrer">Open GitHub Issue</a>';
+          }
+
+          return '<article class="card">' +
+            '<div class="card-head">' +
+              '<div>' +
+                '<div class="title">' + esc(r.title) + '</div>' +
+                '<div class="meta">' + badges.join('') + '</div>' +
+              '</div>' +
+              '<div class="actions">' +
+                '<button type="button" data-copy="' + esc(r.id) + '">Copy Markdown</button>' +
+                ghBtn +
+                '<button type="button" class="danger" data-del="' + esc(r.id) + '">Delete</button>' +
+              '</div>' +
+            '</div>' +
+            '<details><summary>Details</summary>' + details.join('') + '</details>' +
+          '</article>';
+        }).join('');
+      }
+
+      async function load() {
+        showError('');
+        confirmClear = false;
+        refreshBtn.disabled = true;
+        try {
+          var cfgRes = await window.chaski.call('qa_config', {});
+          if (cfgRes && typeof cfgRes === 'object') config = cfgRes;
+          var listRes = await window.chaski.call('qa_list', { limit: 100 });
+          reports = listRes && Array.isArray(listRes.reports) ? listRes.reports : [];
+          render();
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        } finally {
+          refreshBtn.disabled = false;
+        }
+      }
+
+      listEl.addEventListener('click', async function (ev) {
+        var btn = ev.target.closest('button');
+        if (!btn) return;
+        var copyId = btn.getAttribute('data-copy');
+        var delId = btn.getAttribute('data-del');
+        if (copyId) {
+          var r = reports.find(function (x) { return x.id === copyId; });
+          if (!r) return;
+          try {
+            await navigator.clipboard.writeText(toMarkdown(r));
+            toast('Copied Markdown report');
+          } catch {
+            showError('Could not copy to clipboard.');
+          }
+          return;
+        }
+        if (delId) {
+          btn.disabled = true;
+          try {
+            await window.chaski.call('qa_delete', { id: delId });
+            toast('Deleted report');
+            await load();
+          } catch (err) {
+            showError(err && err.message ? err.message : String(err));
+            btn.disabled = false;
+          }
+        }
+      });
+
+      refreshBtn.addEventListener('click', load);
+      clearBtn.addEventListener('click', async function () {
+        if (!confirmClear) {
+          confirmClear = true;
+          render();
+          return;
+        }
+        clearBtn.disabled = true;
+        try {
+          await window.chaski.call('qa_delete', { clear_all: true });
+          toast('Cleared all reports');
+          await load();
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        } finally {
+          clearBtn.disabled = false;
+        }
+      });
+
+      load();
+    })();
+  </script>
+</body>
+</html>

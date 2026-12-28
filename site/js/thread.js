@@ -50,6 +50,7 @@ export function thread(main) {
 
   /** How far along the cord the reader is. The runner starts high in the window and ends low, so it always arrives. */
   function goal() {
+    if (!points.length) return 0;
     const read = clamp(scrollY / (document.documentElement.scrollHeight - innerHeight || 1));
     const y = scrollY + innerHeight * lerp(0.3, 1, read);
     let lo = 0, hi = points.length - 1;
@@ -58,6 +59,7 @@ export function thread(main) {
   }
 
   function show() {
+    if (!points.length || !line) return;
     let lo = 0, hi = points.length - 1;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid].at < at) lo = mid + 1; else hi = mid; }
     const b = points[lo], a = points[Math.max(0, lo - 1)], f = b.at > a.at ? (at - a.at) / (b.at - a.at) : 0;
@@ -73,5 +75,6 @@ export function thread(main) {
     frame = at === to ? 0 : requestAnimationFrame(run);
   }
   addEventListener('scroll', () => { frame ||= requestAnimationFrame(run); }, { passive: true });
+  build();
   new ResizeObserver(build).observe(main);
 }

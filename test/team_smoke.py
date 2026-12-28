@@ -50,7 +50,7 @@ def run(browser):
     page.goto("/")
     admin.new_page().goto("/")
     for ctx in (user, admin):
-        eventually(lambda: get(ctx, "/console/api/my/ready")["ready"])
+        eventually(lambda c=ctx: get(c, "/console/api/my/ready")["ready"])
 
     def connected(context):
         address = get(context, "/api/config/settings")["system"]["team"]["chat_url"]

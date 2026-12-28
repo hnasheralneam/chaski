@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -55,6 +56,8 @@ func (d *desktop) handler(v *viewers) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "chaski-desktop", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "screenshot", Description: "See the desktop.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
 			if v.taken() {
 				return nil, nil, errTaken
 			}
@@ -72,9 +75,22 @@ func (d *desktop) handler(v *viewers) http.Handler {
 			if v.taken() {
 				return nil, nil, errTaken
 			}
+			heldButton := ""
+			defer func() {
+				if heldButton != "" {
+					cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					_ = exec.CommandContext(cleanupCtx, "xdotool", "mouseup", heldButton).Run()
+				}
+			}()
 			for _, args := range steps {
 				if out, err := exec.CommandContext(ctx, "xdotool", args...).CombinedOutput(); err != nil {
 					return nil, nil, fmt.Errorf("%s failed: %v %s", a.Action, err, bytes.TrimSpace(out))
+				}
+				if len(args) >= 2 && args[0] == "mousedown" {
+					heldButton = args[1]
+				} else if len(args) >= 2 && args[0] == "mouseup" {
+					heldButton = ""
 				}
 			}
 			select {
@@ -192,6 +208,34 @@ func plan(a computerArgs) (steps [][]string, pause time.Duration, err error) {
 	return steps, settle, nil
 }
 
+const maxRunBuffer = 64 << 10
+
+type runTailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *runTailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= maxRunBuffer {
+		b.buf = append(b.buf[:0], p[len(p)-maxRunBuffer:]...)
+		return len(p), nil
+	}
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - maxRunBuffer; over > 0 {
+		copy(b.buf, b.buf[over:])
+		b.buf = b.buf[:maxRunBuffer]
+	}
+	return len(p), nil
+}
+
+func (b *runTailBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf)
+}
+
 func run(ctx context.Context, a runArgs) (string, error) {
 	if strings.TrimSpace(a.Command) == "" {
 		return "", errors.New("run needs a command")
@@ -206,13 +250,19 @@ func run(ctx context.Context, a runArgs) (string, error) {
 		cmd := bash(context.Background(), a.Command)
 		cmd.Stdout, cmd.Stderr = f, f
 		if err := cmd.Start(); err != nil {
+			_ = os.Remove(f.Name())
 			return "", err
 		}
 		ended := make(chan error, 1)
 		go func() { ended <- cmd.Wait() }()
 		select {
 		case err := <-ended:
-			out, _ := os.ReadFile(f.Name())
+			defer os.Remove(f.Name())
+			var out []byte
+			if rf, rerr := os.Open(f.Name()); rerr == nil {
+				out, _ = io.ReadAll(io.LimitReader(rf, maxRunBuffer))
+				_ = rf.Close()
+			}
 			return fmt.Sprintf("It ended right away (%s).\n%s", outcome(err), clip(out)), nil
 		case <-time.After(time.Second):
 			return fmt.Sprintf("Started, process group %d. Its output goes to %s.", cmd.Process.Pid, f.Name()), nil
@@ -220,7 +270,7 @@ func run(ctx context.Context, a runArgs) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(sec)*time.Second)
 	defer cancel()
-	var out bytes.Buffer
+	var out runTailBuffer
 	cmd := bash(ctx, a.Command)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()

@@ -122,8 +122,9 @@ function again(status, help) {
 async function connect() {
   if (rfb || connecting) return;
   clearRetry();
+  const proxy = chaski.vncProxy || '';
   const address = chaski.network[0];
-  if (!address) {
+  if (!proxy && !address) {
     show('Not connected', 'Approve this plugin’s access on the Tools page to see the desktop. If nothing is waiting there, set DESKTOP_URL, DESKTOP_VIEW_URL, and DESKTOP_TOKEN in .env.');
     return;
   }
@@ -135,8 +136,19 @@ async function connect() {
     again('Waiting for the desktop…', 'It may still be downloading or starting. This page connects by itself.');
     return;
   }
+  const wsUrl = proxy
+    ? `${proxy}?ticket=${encodeURIComponent(ticket)}`
+    : `${address}/vnc?ticket=${encodeURIComponent(ticket)}`;
   $('screen').hidden = false;
-  const session = new RFB($('screen'), `${address}/vnc?ticket=${encodeURIComponent(ticket)}`, { wsProtocols: ['binary'] });
+  let session;
+  try {
+    session = new RFB($('screen'), wsUrl, { wsProtocols: ['binary'] });
+  } catch (err) {
+    connecting = false;
+    $('screen').hidden = true;
+    show('Could not connect', err && err.message ? err.message : `Failed to open live view at ${proxy || address}.`);
+    return;
+  }
   session.scaleViewport = fit;
   session.clipViewport = false;
   session.viewOnly = true;
@@ -156,17 +168,24 @@ async function connect() {
   session.addEventListener('disconnect', () => {
     connecting = false;
     gone();
-    again('Reconnecting…', connected ? '' : `The desktop runs, but this browser cannot reach ${address}. From another machine, DESKTOP_VIEW_URL must name an address that works there.`);
+    const help = connected
+      ? ''
+      : proxy
+        ? 'The desktop runs, but Chaski could not reach its live view. Check DESKTOP_URL and DESKTOP_VIEW_URL.'
+        : `The desktop runs, but this browser cannot reach ${address}. From another machine, DESKTOP_VIEW_URL must name an address that works there.`;
+    again('Reconnecting…', help);
   });
 }
 
 $('control').addEventListener('click', async () => {
   const on = !mine;
+  const activeTicket = ticket;
   $('control').disabled = true;
   try {
-    if (!on) setMine(false);
-    await chaski.call('desktop_control', { ticket, on });
-    if (on) setMine(true);
+    await chaski.call('desktop_control', { ticket: activeTicket, on });
+    if (rfb && ticket === activeTicket) {
+      setMine(on);
+    }
   } catch (e) {
     chaski.toast(e.message);
   }

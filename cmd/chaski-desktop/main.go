@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -44,10 +45,19 @@ func main() {
 		}
 		log.Fatalf("%q is not a free address for a session bus; run this in its container", bus)
 	}
-	go keep(ctx, "display", "Xtigervnc", ":1", "-geometry", size, "-depth", "24", "-rfbunixpath", vnc, "-rfbport", "-1",
-		"-SecurityTypes", "None", "-AlwaysShared", "-nolisten", "tcp", "-ac", "-dpi", "96")
-	go keep(ctx, "session bus", "dbus-daemon", "--session", "--nofork", "--address=unix:path="+bus)
+	var procs sync.WaitGroup
+	procs.Add(3)
 	go func() {
+		defer procs.Done()
+		keep(ctx, "display", "Xtigervnc", ":1", "-geometry", size, "-depth", "24", "-rfbunixpath", vnc, "-rfbport", "-1",
+			"-SecurityTypes", "None", "-AlwaysShared", "-nolisten", "tcp", "-ac", "-dpi", "96")
+	}()
+	go func() {
+		defer procs.Done()
+		keep(ctx, "session bus", "dbus-daemon", "--session", "--nofork", "--address=unix:path="+bus)
+	}()
+	go func() {
+		defer procs.Done()
 		waitFor(ctx, "/tmp/.X11-unix/X1", bus)
 		keep(ctx, "desktop", "xfce4-session")
 	}()
@@ -66,8 +76,10 @@ func main() {
 	view := http.NewServeMux()
 	view.HandleFunc("GET /vnc", v.serve)
 
+	var servers []*http.Server
 	for addr, h := range map[string]http.Handler{":9000": control, ":6080": view} {
 		srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		servers = append(servers, srv)
 		go func() {
 			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 				log.Fatal(err)
@@ -76,6 +88,14 @@ func main() {
 	}
 	log.Printf("desktop of %s: tools on :9000, live view on :6080", size)
 	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Go(func() { _ = srv.Shutdown(shutdownCtx) })
+	}
+	wg.Wait()
+	procs.Wait()
 }
 
 // authorized lets requests with the token through. Actions of plugin pages cannot set headers, so they send it as key.

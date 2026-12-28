@@ -112,6 +112,7 @@ func (v *viewers) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	ws.SetReadLimit(1 << 20)
 	display, err := net.Dial("unix", v.vnc)
 	if err != nil {
 		log.Printf("live view: %v", err)

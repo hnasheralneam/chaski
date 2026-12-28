@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Tests install.sh for real, with containers of its own that it removes at the end. Linux, rootless Podman, and Pi are needed,
-and Docker for legacy_docker.
+"""Tests install.sh for real, with containers of its own that it removes at the end. Linux, rootless Podman, and Pi are needed.
 
     podman build -t chaski-insttest:local .
     python3 test/install_test.py chaski-insttest:local [desktop image]
 
-ONLY=refusals,direct runs just these. legacy_docker is skipped where Docker lacks the image.
+ONLY=refusals,direct runs just these.
 """
 import hashlib, http.server, json, os, pathlib, pty, re, select, shutil, signal, socket, subprocess, sys, tempfile
 import threading, time, traceback, fcntl, termios, urllib.request, functools
@@ -413,32 +412,6 @@ def bare_machine():
     has(r.stdout, "Install git ripgrep", "Install the coding agent Pi", "Chaski is ready", "ripgrep 1")
 
 
-def legacy_docker():
-    """An installation from when everything ran on Docker stays there, with its data."""
-    if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode:
-        print("skipped legacy_docker: Docker lacks the image")
-        return
-    h = Home("legacy", 19190)
-    volumes = lambda engine: [v for v in sh(engine, "volume", "ls", "-q").stdout.split() if v.startswith(h.project)]
-    try:
-        code, out = h.piped(CHASKI_ENGINE="docker", CHASKI_PORT="19190")
-        assert code == 0, out
-        token, folder = token_in(out), h.path / "chaski"
-        env = folder / ".env"
-        env.write_text(re.sub("CHASKI_ENGINE=.*\n", "", env.read_text()))
-        code, out = h.piped(CHASKI_ENGINE="podman")
-        assert code == 1 and "runs on docker" in out, out
-        code, out = h.piped()
-        assert code == 0 and not (folder / "compose").exists() and "docker compose stop" in out, out
-        h.sign_in(token)
-        assert volumes("docker") and not volumes("podman")
-    finally:
-        for kind, args in (("container", ["-a"]), ("volume", []), ("network", [])):
-            found = sh("docker", kind, "ls", "-q", *args, "--filter", f"label=com.docker.compose.project={h.project}").stdout.split()
-            if found:
-                sh("docker", kind, "rm", *(["-f"] if kind == "container" else []), *found)
-
-
 def compose_command():
     """./compose starts Podman's service where nothing listens. Its output ends without waiting for that service, which is not tied to the folder."""
     h = Home("command", 0)
@@ -534,7 +507,7 @@ def run(test):
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 try:
     with ThreadPoolExecutor(8) as pool:
-        tests = [container, container_on_terminal, container_fails, refusals, one_by_one, bare_machine, legacy_docker, compose_command, cut_off]
+        tests = [container, container_on_terminal, container_fails, refusals, one_by_one, bare_machine, compose_command, cut_off]
         if os.environ.get("ONLY"):
             tests = [globals()[name] for name in os.environ["ONLY"].split(",")]
         results = list(pool.map(run, tests))

@@ -12,17 +12,18 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"chaski/internal/agent"
 	"chaski/internal/api"
+	"chaski/internal/backup"
 	"chaski/internal/blobs"
 	"chaski/internal/compaction"
 	"chaski/internal/config"
@@ -68,9 +69,15 @@ func checkPi(ctx context.Context, binary string) error {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "plugin" {
-		os.Exit(runPluginCmd(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "plugin":
+			os.Exit(runPluginCmd(os.Args[2:]))
+		case "export", "import":
+			os.Exit(runBackupCmd(os.Args[1], os.Args[2:]))
+		}
 	}
+	environ := os.Environ() // as it was before .env, for a restart
 	home := flag.String("home", "", "path to CHASKI_HOME directory holding config and agent data (default: $CHASKI_HOME or ./data)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	patch := flag.Bool("latest-patch", false, "print the newest available patch tag for this build")
@@ -95,6 +102,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("find home: %v", err)
 	}
+	if err := backup.Recover(homeDir); err != nil {
+		log.Fatalf("undo the import that was cut off: %v", err)
+	}
 	created, err := defaults.Install(homeDir)
 	if err != nil {
 		log.Fatalf("write default files: %v", err)
@@ -106,23 +116,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
+	// Open the log as early as the config allows, so startup failures land in it too.
+	serverLog, err := logs.Open(filepath.Join(cfg.Workspace.ConfigDir, "logs"), cfg.Redact)
+	log.SetOutput(serverLog)
+	if err != nil {
+		log.Printf("server log: %v", err)
+	}
+	logs.Info("chaski %s starting (home=%s)", version, homeDir)
 	if cfg.Database.DSN == "" {
 		log.Fatalf("Chaski still needs the database address (DATABASE_URL). Fill in %s and start it again.", filepath.Join(homeDir, ".env"))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, shutdown := context.WithCancel(ctx)
+	ctx, shutdown := context.WithCancel(context.Background())
 	defer shutdown()
+	stop := &stopper{}
+	stop.watch(ctx, shutdown)
 
 	if err := checkPi(ctx, cfg.Pi.Binary); err != nil {
 		log.Fatalf("Chaski needs the Pi coding agent, but %v", err)
 	}
 
-	serverLog, err := logs.Open(filepath.Join(cfg.Workspace.ConfigDir, "logs"), cfg.Redact)
-	if err != nil {
-		log.Printf("server log: %v", err)
-	}
-	log.SetOutput(serverLog)
 	for _, name := range []string{".env", "mcp.json", "endpoints.json", "credentials.json"} {
 		p := filepath.Join(cfg.Workspace.ConfigDir, name)
 		if mode, warn := config.CheckFilePermissions(p); warn {
@@ -139,7 +151,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("init store: %v", err)
 	}
-	defer st.Close()
+	if backup.Pending(homeDir) {
+		logs.Info("importing a backup; this can take a few minutes")
+		if err := backup.ImportPending(ctx, cfg, st, homeDir, version); err != nil {
+			log.Printf("import backup: %v", err)
+		}
+		st.Close()
+		if ctx.Err() != nil {
+			return // asked to stop; what was not imported yet is tried again at the next start
+		}
+		restart(environ) // the settings may be other ones now
+	}
 
 	w, err := wiki.New(cfg.Workspace.Path)
 	if err != nil {
@@ -148,9 +170,22 @@ func main() {
 
 	gateway, _ := cfg.Endpoint("") // always there, if perhaps without an address
 	llmClient := llm.NewEndpointClient(gateway)
+	if saved, ok, err := store.LoadState[map[string][]string](ctx, st, "effort_levels"); err == nil && ok {
+		llmClient.ImportEfforts(saved)
+	}
+	llmClient.OnEffortsChanged = func(all map[string][]string) {
+		if err := store.SaveState(ctx, st, "effort_levels", all); err != nil {
+			log.Printf("save effort levels: %v", err)
+		}
+	}
+	if saved, ok, err := store.LoadState[map[string]map[string]int](ctx, st, "context_limits"); err == nil && ok {
+		for ep, limits := range saved {
+			cfg.SetContextLimits(ep, limits)
+		}
+	}
 	bl := blobs.New(filepath.Join(cfg.Workspace.Path, ".chaski", "blobs"), st)
 	llmClient.Images, llmClient.Endpoints = bl.DataURL, cfg.Endpoint
-	watchContextLimits(ctx, cfg)
+	watchContextLimits(ctx, cfg, st)
 	reg := tools.NewRegistry(cfg, st, w, bl)
 	mgr := agent.NewManager(cfg, st, llmClient, reg, w)
 	shared := team.New(cfg)
@@ -158,7 +193,7 @@ func main() {
 	mgr.SetCompactor(compaction.New(cfg, st, llmClient))
 
 	mcpServers := mcp.New(ctx, filepath.Join(cfg.Workspace.ConfigDir, "mcp.json"), cfg.Workspace.Path, bl)
-	defer mcpServers.Close()
+	reg.CloseMCP = mcpServers.Close
 	pluginMgr, err := plugins.New(cfg.Workspace.ConfigDir)
 	if err != nil {
 		log.Printf("plugins: %v", err)
@@ -245,7 +280,12 @@ func main() {
 	upd.SetRuntime(mgr.ActiveCount, func(_ bool) {
 		shutdown()
 	})
+	var restarting atomic.Bool
 	srv := api.NewServer(ctx, api.Deps{
+		Home: homeDir, Version: version, Restart: func() {
+			restarting.Store(true)
+			shutdown()
+		},
 		Updates: upd,
 		Config:  cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
@@ -255,11 +295,24 @@ func main() {
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
-		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shCtx)
-		peerMgr.Shutdown()
-		mgr.Shutdown()
+		var wg sync.WaitGroup
+		// A slow request must not delay saving where the sessions stopped, so both happen at once.
+		wg.Go(func() {
+			stop.step("web requests", func() {
+				shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if httpSrv.Shutdown(shCtx) != nil {
+					_ = httpSrv.Close()
+				}
+			})
+		})
+		wg.Go(func() {
+			peerMgr.Shutdown()
+			stop.step("sessions and their processes", mgr.Shutdown)
+			stop.step("scheduled runs", schedules.Wait)
+		})
+		wg.Wait()
+		stop.step("database", st.Close)
 	}()
 
 	if !cfg.IsLoopback() && cfg.Server.AuthToken == "" {
@@ -269,15 +322,35 @@ func main() {
 		logs.Info("chat is off for now: %v", err)
 	}
 	logs.Info("chaski listening on %s (workspace=%s)", cfg.Server.ListenAddr, cfg.Workspace.Path)
-	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("http server: %v", err)
+	err = httpSrv.Serve(listener)
+	failed := !errors.Is(err, http.ErrServerClosed)
+	if failed {
+		log.Printf("http server: %v", err)
+		shutdown()
 	}
 	<-stopped
+	if failed {
+		os.Exit(1)
+	}
+	if restarting.Load() {
+		logs.Info("restarting")
+		restart(environ)
+	}
+	logs.Info("stopped")
+}
+
+// restart replaces this process with a new one, which works with and without a service manager.
+func restart(environ []string) {
+	exe, err := os.Executable()
+	if err == nil {
+		err = syscall.Exec(exe, os.Args, environ)
+	}
+	log.Fatalf("restart: %v", err)
 }
 
 // watchContextLimits keeps the models' context sizes in step with the endpoints in use. The first read is waited for
 // briefly, so that no session starts with a guessed limit.
-func watchContextLimits(ctx context.Context, cfg *config.Config) {
+func watchContextLimits(ctx context.Context, cfg *config.Config, st *store.Store) {
 	failing := map[string]bool{} // endpoints whose failure is already in the log
 	read := func(timeout time.Duration) (mainOK bool) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -307,11 +380,20 @@ func watchContextLimits(ctx context.Context, cfg *config.Config) {
 			})
 		}
 		wg.Wait()
+		updated := false
 		for id, err := range used {
 			if err != nil && !failing[id] {
 				log.Printf("read model limits of %s: %v", cmp.Or(id, "the main gateway"), err)
 			}
+			if err == nil {
+				updated = true
+			}
 			failing[id] = err != nil
+		}
+		if updated && st != nil {
+			if err := store.SaveState(ctx, st, "context_limits", cfg.ContextLimits()); err != nil {
+				log.Printf("save context limits: %v", err)
+			}
 		}
 		return used[""] == nil
 	}

@@ -1,0 +1,21 @@
+{
+  "name": "qa_list",
+  "description": "List saved QA bug reports stored locally by this plugin, newest first.",
+  "handler": "exec",
+  "command": ["./bin/qa-report.mjs", "list"],
+  "timeout_sec": 10,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "limit": {
+        "type": "integer",
+        "description": "Maximum number of reports to return (default: 50, max: 200)."
+      },
+      "severity": {
+        "type": "string",
+        "enum": ["low", "medium", "high", "critical"],
+        "description": "Optional severity filter."
+      }
+    }
+  }
+}

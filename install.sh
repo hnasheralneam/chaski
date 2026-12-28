@@ -292,7 +292,6 @@ compose() {
 
 choose_engine() { # needs SETTINGS and STATE
   recorded="$(env_value "$SETTINGS" CHASKI_ENGINE)"
-  if [ -z "$recorded" ] && [ "$STATE" != fresh ] && [ -f "$DIR/docker-compose.yml" ]; then recorded=docker; fi
   ENGINE="${CHASKI_ENGINE:-$recorded}"
   if [ -z "$ENGINE" ]; then ENGINE=podman; if [ "$OS" = darwin ]; then ENGINE=docker; fi; fi
   case "$ENGINE" in podman|docker) ;; *) die "CHASKI_ENGINE must be podman or docker, not \"$ENGINE\"" ;; esac
@@ -855,12 +854,6 @@ updates_in_words() {
 }
 
 save_updates() {
-  # Leave legacy .env files alone when all defaults apply.
-  if [ "$STATE" = upgrade ] && [ "$CHANNEL" = release ] && [ "$AUTO" = no ] &&
-     [ "$CHECKS" = yes ] && [ -z "$PIN" ] &&
-     ! grep -Eq '^CHASKI_(CHANNEL|UPDATE_CHECKS|AUTO_PATCH|PIN)=' "$SETTINGS" 2>/dev/null; then
-    return 0
-  fi
   [ -f "$SETTINGS" ] || (umask 077; : >"$SETTINGS")
   set_env "$SETTINGS" CHASKI_CHANNEL "$CHANNEL"
   set_env "$SETTINGS" CHASKI_PIN "$PIN"
@@ -1289,8 +1282,6 @@ choose_project() {
     # Without its folder, an earlier installation is only known by its volumes. They are never deleted here.
     if dk volume inspect "${PROJECT}_pgdata" </dev/null >/dev/null 2>&1; then
       note "Data of an earlier installation was found and is used again (volumes ${PROJECT}_data and ${PROJECT}_pgdata)."
-    elif [ "$ENGINE" = podman ] && have docker && docker volume inspect "${PROJECT}_pgdata" </dev/null >/dev/null 2>&1; then
-      note "Docker has data of an earlier installation, which this one does not use. To use it, stop and set CHASKI_ENGINE=docker."
     fi
   fi
 }
@@ -1455,7 +1446,7 @@ choose_bin_dir() {
     BIN_DIR=/usr/local/bin
     if [ ! -w "$BIN_DIR" ] && { [ "$STATE" != upgrade ] || [ ! -e "$BIN_DIR/chaski" ]; }; then BIN_DIR="$HOME/.local/bin"; fi
   fi
-  case "$BIN_DIR" in /*) ;; *) BIN_DIR="$PWD/$BIN_DIR" ;; esac
+  BIN_DIR="$(absolute "$BIN_DIR")"
   mkdir -p "$BIN_DIR" 2>/dev/null || true
   BIN="$BIN_DIR/chaski"
   if [ "$AUTO" = yes ] && [ ! -w "$BIN_DIR" ]; then die "automatic patches need a program folder you can write to, and $BIN_DIR is not. Set CHASKI_INSTALL_DIR to another one."; fi
@@ -1729,12 +1720,34 @@ restart_service() {
       systemctl $sc_scope reset-failed "$unit.service" >/dev/null 2>&1 || true
       systemctl $sc_scope restart "$unit.service" ;;
     launchd)
-      launchctl kickstart -k "gui/$(id -u)/io.chaski.$unit" >/dev/null 2>&1 || true ;;
+      if launchctl print "gui/$(id -u)/io.chaski.$unit" >/dev/null 2>&1; then
+        launchctl kickstart -k "gui/$(id -u)/io.chaski.$unit"
+      elif command -v pgrep >/dev/null 2>&1 && pgrep -f "$bin --home" >/dev/null 2>&1; then
+        old_pids="$(pgrep -f "$bin --home" || true)"
+        pkill -TERM -f "$bin --home" >/dev/null 2>&1 || true
+        for _w in 1 2 3 4 5 6 7 8 9 10; do
+          alive=""
+          for _p in $old_pids; do
+            if kill -0 "$_p" 2>/dev/null; then alive=yes; fi
+          done
+          [ -n "$alive" ] || break
+          sleep 0.5
+        done
+        PATH="$PWD/runtime/bin:$PATH" nohup "$bin" --home data >>data/chaski.log 2>&1 </dev/null &
+      fi ;;
     *)
       if command -v pgrep >/dev/null 2>&1 && pgrep -f "$bin --home" >/dev/null 2>&1; then
+        old_pids="$(pgrep -f "$bin --home" || true)"
         pkill -TERM -f "$bin --home" >/dev/null 2>&1 || true
-        sleep 1
-        nohup "$bin" --home data >>data/chaski.log 2>&1 </dev/null &
+        for _w in 1 2 3 4 5 6 7 8 9 10; do
+          alive=""
+          for _p in $old_pids; do
+            if kill -0 "$_p" 2>/dev/null; then alive=yes; fi
+          done
+          [ -n "$alive" ] || break
+          sleep 0.5
+        done
+        PATH="$PWD/runtime/bin:$PATH" nohup "$bin" --home data >>data/chaski.log 2>&1 </dev/null &
       fi ;;
   esac
 }
@@ -1792,9 +1805,17 @@ if [ "$mode" = direct ]; then
   tag="$("$bin" --latest-patch)"
 else
   req="$(docker compose exec -T --user chaski chaski sh -c 'cat /data/.update-request 2>/dev/null || true' | tr -d '[:space:]')"
-  if [ -n "$req" ] && printf '%s\n' "$req" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-    tag="$req"
+  if [ -n "$req" ]; then
+    case "$req" in
+      \{*) req_tag="$(printf '%s\n' "$req" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')" ;;
+      *) req_tag="$req" ;;
+    esac
     docker compose exec -T --user chaski chaski rm -f /data/.update-request >/dev/null 2>&1 || true
+    if [ -n "$req_tag" ] && printf '%s\n' "$req_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+      tag="$req_tag"
+    else
+      tag="$(docker compose exec -T --user chaski chaski chaski --latest-patch)"
+    fi
   else
     tag="$(docker compose exec -T --user chaski chaski chaski --latest-patch)"
   fi
@@ -1830,9 +1851,11 @@ else
   digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
   case "$digest" in "ghcr.io/$repo_lc@sha256:"*) ;; *) exit 1 ;; esac
   [ "$(docker run --rm "$digest" --version)" = "chaski $tag" ]
-  old_id="$(docker inspect --format '{{.Image}}' "$(docker compose ps -q chaski)")"
+  cid="$(docker compose ps -a -q chaski)"
+  [ -n "$cid" ] || exit 1
+  old_id="$(docker inspect --format '{{.Image}}' "$cid")"
   old="$(docker image inspect --format '{{index .RepoDigests 0}}' "$old_id")"
-  case "$old" in ghcr.io/*/chaski@sha256:*) ;; *) exit 1 ;; esac
+  case "$old" in "ghcr.io/$repo_lc@sha256:"*) ;; *) exit 1 ;; esac
   cp .env "$tmp/previous"
   set_image() {
     sed '/^CHASKI_PATCH_IMAGE=/d' "$1" >"$tmp/env"
@@ -1915,7 +1938,7 @@ PLIST
       must "Turn on automatic patches" start_launchd_patcher
       say "    Check them with: launchctl print gui/$(id -u)/io.chaski.$UNIT.patch" ;;
     cron)
-      CRON_LINE="0 4 * * * cd $(quoted "$DIR") && /bin/sh .chaski-patch $(quoted "$MODE") $(quoted "$UNIT") $(quoted "$(local_address)/api/auth/status") $(quoted "${BIN:-}") $(quoted "$REPO") # chaski-patch:$UNIT"
+      CRON_LINE="0 4 * * * PATH=$(quoted "$DIR/runtime/bin:$PATH") cd $(quoted "$DIR") && /bin/sh .chaski-patch $(quoted "$MODE") $(quoted "$UNIT") $(quoted "$(local_address)/api/auth/status") $(quoted "${BIN:-}") $(quoted "$REPO") # chaski-patch:$UNIT"
       must "Turn on automatic patches" start_cron_patcher
       say "    Check them with: crontab -l | grep chaski-patch:$UNIT" ;;
   esac

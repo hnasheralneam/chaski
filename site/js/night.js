@@ -43,19 +43,33 @@ export function night(root) {
   });
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  stars.innerHTML = Array.from({ length: 90 }, () => `<circle cx="${(random() * 100).toFixed(1)}%" cy="${(random() * 70).toFixed(1)}%" r="${(0.5 + random() * 1.3).toFixed(1)}" opacity="${(0.25 + random() * 0.6).toFixed(2)}"/>`).join('');
+  const starData = Array.from({ length: 90 }, () => ({
+    cx: Number((random() * 100).toFixed(1)),
+    cy: Number((random() * 70).toFixed(1)),
+    r: (0.5 + random() * 1.3).toFixed(1),
+    o: (0.25 + random() * 0.6).toFixed(2),
+  }));
+  stars.innerHTML = starData.map((s) => `<circle cx="${s.cx}%" cy="${s.cy}%" r="${s.r}" opacity="${s.o}"/>`).join('');
 
   /** A star behind a word looks like a typo, so those stay out. */
   function clearText() {
+    const sr = stars.getBoundingClientRect();
+    if (!sr.width || !sr.height) return;
     const words = [...root.querySelectorAll('h2, .head p, .lanes, .hours, .log')].map((el) => el.getBoundingClientRect());
-    for (const star of stars.children) {
-      const s = star.getBoundingClientRect();
-      star.style.display = words.some((b) => s.x > b.left - 20 && s.x < b.right + 20 && s.y > b.top - 16 && s.y < b.bottom + 16) ? 'none' : '';
+    const els = stars.children;
+    for (let i = 0; i < starData.length; i++) {
+      const d = starData[i];
+      const sx = sr.left + (d.cx / 100) * sr.width;
+      const sy = sr.top + (d.cy / 100) * sr.height;
+      els[i].style.display = words.some((b) => sx > b.left - 20 && sx < b.right + 20 && sy > b.top - 16 && sy < b.bottom + 16) ? 'none' : '';
     }
   }
 
   let taken = false;
-  function show(t) {
+  let lastT = -1;
+  function show(t, force = false) {
+    if (!force && t === lastT) return;
+    lastT = t;
     const f = t / NIGHT, i = Math.max(1, SKY.findIndex(([m]) => m >= t)), [m0, a0, b0] = SKY[i - 1], [m1, a1, b1] = SKY[i];
     const part = (t - m0) / (m1 - m0), dawn = clamp((t - 420) / 120);
     root.style.setProperty('--sky-a', mix(a0, a1, part));
@@ -84,8 +98,8 @@ export function night(root) {
   }
   input.addEventListener('input', () => { taken = true; show(Number(input.value)); });
   addEventListener('scroll', follow, { passive: true });
-  addEventListener('resize', () => show(Number(input.value)));
+  addEventListener('resize', () => show(Number(input.value), true));
   if (!still) root.addEventListener('pointermove', (e) => { stars.style.transform = `translate(${(0.5 - e.clientX / innerWidth) * 26}px, ${(0.5 - e.clientY / innerHeight) * 18}px)`; });
-  new ResizeObserver(() => { for (const star of stars.children) star.style.display = ''; clearText(); }).observe(root);
-  show(0); follow();
+  new ResizeObserver(() => { clearText(); }).observe(root);
+  show(0, true); follow();
 }

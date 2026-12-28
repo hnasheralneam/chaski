@@ -9,7 +9,9 @@ if [ -n "${DESKTOP_UID:-}" ] && [ "$DESKTOP_UID" != 0 ] && [ "$DESKTOP_UID" != "
 fi
 # In a container, Chaski writes as root. The desktop's user may change those files too.
 uid="$(id -u user)"
-setfacl -R -m "u:$uid:rwX" -m "d:u:$uid:rwX" /projects 2>/dev/null || chown user /projects || true
+if ! setpriv --reuid user --regid user --init-groups test -w /projects 2>/dev/null; then
+  setfacl -m "u:$uid:rwX" -m "d:u:$uid:rwX" /projects 2>/dev/null || chown user /projects || true
+fi
 
 install -d -o user -m 700 "/run/user/$uid"
 install -d -m 1777 /tmp/.X11-unix

@@ -3,6 +3,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
 const LABEL_KEY = 'chaski.plugin';
 const LABEL_VAL = 'wayagent';
@@ -82,17 +84,64 @@ function sanitizeName(raw) {
   return cleaned.startsWith('wayagent-') ? cleaned : `wayagent-${cleaned}`;
 }
 
-function parseLabels(raw) {
-  const out = {};
-  if (!raw) return out;
-  if (typeof raw === 'object') return raw;
-  for (const part of String(raw).split(',')) {
-    const idx = part.indexOf('=');
-    if (idx > 0) {
-      out[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+function isValidPort(raw) {
+  if (!/^\d{1,5}$/.test(String(raw || ''))) return false;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+}
+
+function validateImage(image) {
+  if (!image || image.startsWith('-') || /[\x00-\x1f\x7f\s]/.test(image)) {
+    fail(`Invalid container image: "${image}"`);
+  }
+  return image;
+}
+
+function validateMount(rawMount) {
+  if (!rawMount) return '';
+  if (rawMount.includes(':') || /[\x00-\x1f\x7f]/.test(rawMount)) {
+    fail('Invalid mount path: must not contain colons or control characters.');
+  }
+  let resolved;
+  try {
+    resolved = fs.realpathSync(rawMount);
+  } catch {
+    fail(`Mount path does not exist: "${rawMount}"`);
+  }
+  const home = os.homedir();
+  const forbidden = [
+    '/', '/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', '/var',
+    path.join(home, '.ssh'),
+    path.join(home, '.gnupg'),
+    path.join(home, '.aws'),
+    path.join(home, '.config'),
+  ];
+  for (const dir of forbidden) {
+    if (resolved === dir || (dir !== '/' && resolved.startsWith(`${dir}/`))) {
+      fail(`Mount path is not allowed: "${resolved}"`);
     }
   }
-  return out;
+  return resolved;
+}
+
+function inspectLabelsMap(bin, ids) {
+  const byId = new Map();
+  if (!ids.length) return byId;
+  const out = run(bin, ['inspect', '--format', '{{json .Id}} {{json .Config.Labels}}', ...ids]).trim();
+  for (const line of out.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const sp = trimmed.indexOf(' ');
+    if (sp < 0) continue;
+    try {
+      const fullId = String(JSON.parse(trimmed.slice(0, sp)) || '');
+      const labels = JSON.parse(trimmed.slice(sp + 1)) || {};
+      byId.set(fullId.slice(0, 12), labels);
+    } catch {
+      // skip malformed inspect line
+    }
+  }
+  return byId;
 }
 
 function listContainers(bin, runningOnly = false) {
@@ -101,26 +150,36 @@ function listContainers(bin, runningOnly = false) {
   const out = run(bin, args).trim();
   if (!out) return [];
 
-  const containers = [];
+  const rows = [];
+  const ids = [];
   for (const line of out.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    let row;
     try {
-      row = JSON.parse(trimmed);
+      const row = JSON.parse(trimmed);
+      rows.push(row);
+      const id = String(row.ID || row.Id || '').slice(0, 12);
+      if (id) ids.push(id);
     } catch {
       continue;
     }
-    const labels = parseLabels(row.Labels);
+  }
+  const labelsById = inspectLabelsMap(bin, ids);
+
+  const containers = [];
+  for (const row of rows) {
+    const id = String(row.ID || row.Id || '').slice(0, 12);
+    const labels = labelsById.get(id) || {};
     const rawName = Array.isArray(row.Names) ? row.Names[0] : String(row.Names || '');
     const name = rawName.replace(/^\//, '');
     const state = String(row.State || '').toLowerCase();
     const status = String(row.Status || row.State || '');
     const running = state === 'running' || status.toLowerCase().startsWith('up ');
-    const takeoverPort = labels['chaski.wayagent.takeover_port'] || '';
+    const rawPort = labels['chaski.wayagent.takeover_port'] || '';
+    const takeoverPort = isValidPort(rawPort) ? rawPort : '';
     const takeoverUrl = takeoverPort ? `http://localhost:${takeoverPort}` : '';
     containers.push({
-      id: String(row.ID || row.Id || '').slice(0, 12),
+      id,
       name,
       image: String(row.Image || labels['chaski.wayagent.image'] || ''),
       state: running ? 'running' : state || 'stopped',
@@ -144,21 +203,22 @@ function resolveOwnedContainer(bin, ref) {
   const needle = String(ref || '').trim();
   if (!needle) fail('container name or id is required');
   const all = listContainers(bin, false);
-  const match = all.find(
-    (c) => c.name === needle || c.id === needle || c.id.startsWith(needle) || needle.startsWith(c.id),
-  );
-  if (!match) {
-    fail(`wayagent container "${needle}" not found (only containers started by this plugin can be managed)`);
+  const exact = all.find((c) => c.name === needle || (c.id && c.id === needle));
+  if (exact) return exact;
+  const matches = all.filter((c) => c.id && c.id.startsWith(needle));
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    fail(`container reference "${needle}" is ambiguous (${matches.map((c) => c.name).join(', ')})`);
   }
-  return match;
+  fail(`wayagent container "${needle}" not found (only containers started by this plugin can be managed)`);
 }
 
 async function cmdStart(bin, args) {
-  const image = String(args.image || DEFAULT_IMAGE).trim() || DEFAULT_IMAGE;
+  const image = validateImage(String(args.image || DEFAULT_IMAGE).trim() || DEFAULT_IMAGE);
   const name = sanitizeName(args.name);
   const takeover = args.takeover !== false;
   const note = String(args.note || '').trim().slice(0, 200);
-  const mount = String(args.mount || '').trim();
+  const mount = validateMount(String(args.mount || '').trim());
 
   let takeoverPort = '';
   if (takeover) {

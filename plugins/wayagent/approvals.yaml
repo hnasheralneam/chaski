@@ -1,0 +1,3 @@
+- action: ask
+  tool: wayagent_start
+  reason: Starts a container with optional image and host bind-mount

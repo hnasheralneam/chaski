@@ -1,10 +1,10 @@
 """A peer-supplied HTML attachment must never become a document on Chaski's origin."""
-import time
 from urllib.parse import urlparse
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
+from a11y import assert_accessible
 from harness import eventually
 
 
@@ -88,14 +88,16 @@ def test_peer_html_attachment_never_executes_on_chaski_origin(browser, stacks):
     # Open the hostile file as a top-level navigation. The browser must download it rather than render it.
     attack = context.new_page()
     try:
-        attack.goto(href)
+        attack.goto(href, wait_until="load")
     except PlaywrightError:
         pass  # Chromium refused to navigate because a download started.
-    time.sleep(0.5)
-    assert canary_requests == [], f"an HTML attachment made an authenticated API call: {canary_requests}"
     if not attack.is_closed():
+        attack.wait_for_load_state("networkidle")
+        attack.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         assert attack.evaluate("() => window.__PWNED__ || null") is None
         assert attack.evaluate("() => document.title") != "EXECUTED"
+    page.wait_for_load_state("networkidle")
+    assert canary_requests == [], f"an HTML attachment made an authenticated API call: {canary_requests}"
 
     # A raster image remains displayable inline, sandboxed, with the file name preserved.
     image = page.locator('img[alt="photo.png"]')
@@ -106,6 +108,7 @@ def test_peer_html_attachment_never_executes_on_chaski_origin(browser, stacks):
             return Boolean(img && img.complete && img.naturalWidth > 0);
         }"""
     )
+    assert_accessible(page, "peer channel view")
     image_fetch = page.evaluate(
         """async (url) => {
             const response = await fetch(url);

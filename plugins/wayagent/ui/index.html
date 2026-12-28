@@ -311,6 +311,8 @@
       await refresh();
     } catch (err) {
       showError(err && err.message ? err.message : String(err));
+    } finally {
+      render();
     }
   });
 

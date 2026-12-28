@@ -76,70 +76,71 @@ class Stack:
         self.relay_fingerprint: str | None = None
         self.db_name: str | None = None
 
-        admin = os.environ.get("TEST_DATABASE_URL")
-        if not admin:
-            raise RuntimeError("TEST_DATABASE_URL is not set")
-        dsn = subprocess.run(
-            [str(binaries.path("testdb")), "create"],
-            env=dict(os.environ, TEST_DATABASE_URL=admin),
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        self.dsn = dsn
-        self.db_name = urllib.parse.urlparse(dsn).path.lstrip("/")
+        try:
+            admin = os.environ.get("TEST_DATABASE_URL")
+            if not admin:
+                raise RuntimeError("TEST_DATABASE_URL is not set")
+            dsn = subprocess.run(
+                [str(binaries.path("testdb")), "create"],
+                env=dict(os.environ, TEST_DATABASE_URL=admin),
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.dsn = dsn
+            self.db_name = urllib.parse.urlparse(dsn).path.lstrip("/")
 
-        if scenario:
-            gateway = self._start_helper("gateway", ["-scenario", scenario])
-            self.gateway_url = gateway["url"]
-        if relay:
-            helper = self._start_helper("fakerelay", [])
-            self.relay_url = helper["url"]
-            self.relay_fingerprint = helper["fingerprint"]
+            if scenario:
+                gateway = self._start_helper("gateway", ["-scenario", scenario])
+                self.gateway_url = gateway["url"]
+            if relay:
+                helper = self._start_helper("fakerelay", [])
+                self.relay_url = helper["url"]
+                self.relay_fingerprint = helper["fingerprint"]
 
-        fake_bin = self.root / "path"
-        fake_bin.mkdir()
-        fake_pi = fake_bin / "pi"
-        fake_pi.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"pi browser-test\"; exit 0; fi\nexit 1\n")
-        fake_pi.chmod(0o755)
+            fake_bin = self.root / "path"
+            fake_bin.mkdir()
+            fake_pi = fake_bin / "pi"
+            fake_pi.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"pi browser-test\"; exit 0; fi\nexit 1\n")
+            fake_pi.chmod(0o755)
 
-        model = "test-model"
-        env_lines = {
-            "DATABASE_URL": self.dsn,
-            "LITELLM_BASE_URL": self.gateway_url or "http://127.0.0.1:9",
-            "LITELLM_MODEL": model,
-            "LITELLM_API_KEY": "browser-test-key",
-            "AUTH_TOKEN": self.auth_token,
-        }
-        env_file = self.home / ".env"
-        env_file.write_text("".join(f"{k}={v}\n" for k, v in env_lines.items()))
-        env_file.chmod(0o600)
+            model = "test-model"
+            env_lines = {
+                "DATABASE_URL": self.dsn,
+                "LITELLM_BASE_URL": self.gateway_url or "http://127.0.0.1:9",
+                "LITELLM_MODEL": model,
+                "LITELLM_API_KEY": "browser-test-key",
+                "AUTH_TOKEN": self.auth_token,
+            }
+            env_file = self.home / ".env"
+            env_file.write_text("".join(f"{k}={v}\n" for k, v in env_lines.items()))
+            env_file.chmod(0o600)
 
-        self.port = free_port()
-        self.base = f"http://127.0.0.1:{self.port}"
-        env = {
-            "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
-            "HOME": str(self.root),
-            "CHASKI_LISTEN_ADDR": f"127.0.0.1:{self.port}",
-        }
-        # .env is the only source of the server's secrets; the child environment above carries none of them.
-        self._start_process("chaski", [str(binaries.path("chaski")), "-home", str(self.home)], env=env)
-        self._wait_ready()
-
-    def _log_file(self, name: str):
-        return open(self.logs / f"{name}.log", "w")
+            self.port = free_port()
+            self.base = f"http://127.0.0.1:{self.port}"
+            env = {
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "HOME": str(self.root),
+                "CHASKI_LISTEN_ADDR": f"127.0.0.1:{self.port}",
+            }
+            # .env is the only source of the server's secrets; the child environment above carries none of them.
+            self._start_process("chaski", [str(binaries.path("chaski")), "-home", str(self.home)], env=env)
+            self._wait_ready()
+        except BaseException:
+            self.close()
+            raise
 
     def _start_process(self, name: str, command: list[str], *, env: dict[str, str] | None = None):
-        log = self._log_file(name)
-        stdout = subprocess.PIPE if name in ("gateway", "fakerelay") else log
-        process = subprocess.Popen(
-            command,
-            stdout=stdout,
-            stderr=log,
-            text=True,
-            env=env,
-            cwd=str(self.root),
-        )
+        with open(self.logs / f"{name}.log", "w") as log:
+            stdout = subprocess.PIPE if name in ("gateway", "fakerelay") else log
+            process = subprocess.Popen(
+                command,
+                stdout=stdout,
+                stderr=log,
+                text=True,
+                env=env,
+                cwd=str(self.root),
+            )
         self.processes.append(process)
         return process
 

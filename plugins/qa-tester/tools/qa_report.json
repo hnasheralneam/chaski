@@ -1,0 +1,52 @@
+{
+  "name": "qa_report",
+  "description": "File a redacted Chaski bug report. Only call after all requested work and verification are finished. Always requires user approval.",
+  "handler": "exec",
+  "command": ["./bin/qa-report.mjs", "report"],
+  "timeout_sec": 15,
+  "parameters": {
+    "type": "object",
+    "required": ["title", "summary"],
+    "properties": {
+      "title": {
+        "type": "string",
+        "description": "Short, specific title summarizing the bug."
+      },
+      "severity": {
+        "type": "string",
+        "enum": ["low", "medium", "high", "critical"],
+        "description": "Severity level (default: medium)."
+      },
+      "summary": {
+        "type": "string",
+        "description": "Concise description of the bug and its impact."
+      },
+      "component": {
+        "type": "string",
+        "description": "Optional Chaski area or tool affected (e.g. tools, ui, plugins, approvals, relay)."
+      },
+      "repro_steps": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Ordered steps to reproduce the bug."
+      },
+      "expected": {
+        "type": "string",
+        "description": "What should have happened."
+      },
+      "actual": {
+        "type": "string",
+        "description": "What actually happened."
+      },
+      "error_excerpt": {
+        "type": "string",
+        "description": "Optional short error message or output excerpt (max 4000 chars, secrets redacted)."
+      },
+      "tags": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Optional short tags for filtering."
+      }
+    }
+  }
+}

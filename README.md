@@ -15,7 +15,7 @@ The installer shows a one-screen summary before making changes, installs missing
 - **Modes**: `container` (default; includes PostgreSQL, Pi, and a browser) or `direct` (for use inside a VM; runs as a systemd user service on Linux or via `~/chaski/start.sh`).
 - **Desktop**: add `--desktop` (or `CHASKI_DESKTOP=yes`) to give the agent a sandboxed XFCE/Firefox container on port `6080` (runs in Podman or Docker too). Approve the Desktop plugin on the **Tools** page.
 
-> **Security:** Chaski runs commands with the rights of its own user, including unattended `/goal` and scheduled tasks. Run it in a **virtual machine** (or a container if you have no VM). In the container image the agent runs as the unprivileged `chaski` user. Approval rules catch mistakes; they are not a sandbox.
+> **Security:** Chaski runs commands with the rights of its own user, including unattended `/goal` and scheduled tasks. Run it in a **virtual machine** (or a container if you have no VM). In the container image the agent runs as the unprivileged `chaski` user. Approval rules catch mistakes; they are not a sandbox. Login attempts are rate-limited per address, and API request logs include an `X-Request-ID` for troubleshooting.
 
 Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` (`container`|`direct`), `CHASKI_LAN=yes`, `CHASKI_DESKTOP=yes`, `CHASKI_DATABASE_URL`, `CHASKI_DIR` (default `~/chaski`), `CHASKI_CHANNEL` (`release`|`git`), `CHASKI_VERSION` (default `latest`), `CHASKI_UPDATE_CHECKS` (`yes`|`no`), `CHASKI_AUTO_PATCH` (`yes`|`no`).
 
@@ -65,6 +65,17 @@ data/
 ├── plugins/          # One folder per plugin (optional)
 └── workspace/wiki/   # Git-tracked wiki pages
 ```
+
+### Backup and moving
+
+**Settings → Backup** saves everything to one zip file and imports it again, on the same machine or another. From a terminal:
+
+```bash
+chaski export [FILE.zip]   # Chaski may be running
+chaski import FILE.zip     # stop Chaski first
+```
+
+The file holds sessions, settings, tools, plugins, and the workspace, **including API keys and saved logins**, so keep it private. Importing replaces what is there, after saving it to `data/backups/`. The database address, access token, listen address, and `CHASKI_`/`DESKTOP_` variables stay those of the machine. Project folders outside the workspace are not included.
 
 ### Tests
 

@@ -1,0 +1,12 @@
+{
+  "name": "qa_config",
+  "description": "Return non-secret delivery settings for the QA Reports plugin UI.",
+  "handler": "exec",
+  "command": ["./bin/qa-report.mjs", "config"],
+  "ui_only": true,
+  "timeout_sec": 5,
+  "parameters": {
+    "type": "object",
+    "properties": {}
+  }
+}

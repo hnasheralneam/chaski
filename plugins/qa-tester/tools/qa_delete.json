@@ -1,0 +1,21 @@
+{
+  "name": "qa_delete",
+  "description": "Delete a saved QA bug report by ID, or clear all saved reports.",
+  "handler": "exec",
+  "command": ["./bin/qa-report.mjs", "delete"],
+  "ui_only": true,
+  "timeout_sec": 10,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Report ID to delete."
+      },
+      "clear_all": {
+        "type": "boolean",
+        "description": "If true, delete all saved reports."
+      }
+    }
+  }
+}

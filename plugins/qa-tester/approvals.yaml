@@ -1,0 +1,3 @@
+- action: ask
+  tool: qa_report
+  reason: Submits a Chaski bug report (confirm work is complete and review for sensitive data)

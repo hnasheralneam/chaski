@@ -75,7 +75,9 @@ func main() {
 	if real, err := os.UserHomeDir(); err == nil {
 		_ = os.Symlink(filepath.Join(real, ".agent-browser"), filepath.Join(root, ".agent-browser"))
 	}
-	os.Setenv("HOME", root)
+	if err := os.Setenv("HOME", root); err != nil {
+		log.Fatal(err)
+	}
 
 	aliases := strings.Split(*models, ",")
 	for _, alias := range aliases {
@@ -163,7 +165,9 @@ func runTask(home, dir, alias string, t task, st *store.Store, limit time.Durati
 	client.Images = bl.DataURL
 	reg := tools.NewRegistry(cfg, st, w, bl)
 	mgr := agent.NewManager(cfg, st, client, reg, w)
+	// Cancel ctx before mgr.Shutdown() runs (defers execute LIFO).
 	defer mgr.Shutdown()
+	defer cancel()
 	mgr.SetCompactor(compaction.New(cfg, st, client))
 	reg.Register("schedule", tools.Typed(schedule.New(ctx, cfg, st, mgr).Tool))
 
@@ -218,6 +222,12 @@ func (r *run) newSession(ask bool) error {
 		r.session = sess.ID
 	}
 	return err
+}
+
+func (r *run) askedCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.asked)
 }
 
 // answerApprovals declines every request and remembers it.

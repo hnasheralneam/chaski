@@ -1,0 +1,8 @@
+{
+  "name": "QA Tester",
+  "description": "File chaski bug reports after a task finishes",
+  "icon": "bug_report",
+  "nav": "QA Reports",
+  "ui": "ui/index.html",
+  "env": ["QA_REPORT_URL", "QA_REPORT_TOKEN", "QA_GITHUB_REPO"]
+}
