@@ -426,14 +426,16 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
         </Section>}
 
         {show('System') && <Section title="System" hint="Access token changes apply immediately. Other settings are read-only — change them in config.yaml or .env, then restart Chaski.">
-          {(install.canInstall || install.isIos) && (
+          {(install.canInstall || install.isIos || (!install.isInstalled && !install.isSecureContext)) && (
             <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.5} sx={{ mb: 2.5, pb: 2, borderBottom: `1px solid ${m3Tokens.outlineVariant}` }}>
               <Box sx={{ flex: 1 }}>
                 <Typography component="h3" variant="body2" fontWeight={600}>Install Chaski</Typography>
                 <Typography variant="caption" color="text.secondary">
                   {install.canInstall
                     ? 'Add Chaski to your home screen or desktop for faster access and a full-screen window.'
-                    : 'On iOS Safari, tap Share and choose “Add to Home Screen”.'}
+                    : install.isIos
+                      ? 'On iOS Safari, tap Share and choose “Add to Home Screen”.'
+                      : 'Open Chaski over HTTPS (or localhost) to install it as an app.'}
                 </Typography>
               </Box>
               {install.canInstall && (

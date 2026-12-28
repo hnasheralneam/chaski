@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { api } from '../api';
+import { useViewActive } from '../hooks/useViewActive';
 import { clock, compactNumber, duration } from '../lib/format';
 import { m3Tokens, rounded } from '../theme/m3';
 import type { Usage } from '../types';
@@ -41,13 +42,15 @@ interface Props {
 }
 
 export function UsageView({ modelNames, onOpen, onError }: Props) {
+  const viewActive = useViewActive();
   const [days, setDays] = useState(30);
   const [usage, setUsage] = useState<Usage | null>(null);
   useEffect(() => {
+    if (!viewActive) return;
     let current = true;
     api.usage(days).then((u) => current && setUsage(u), onError);
     return () => { current = false; };
-  }, [days, onError]);
+  }, [days, viewActive, onError]);
 
   const models = usage?.models ?? [];
   const order = useMemo(() => [...new Set([...[...modelNames].sort(), ...(usage?.models ?? []).map((m) => m.model).sort()])], [modelNames, usage]);

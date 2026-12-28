@@ -7,6 +7,15 @@ interface BeforeInstallPromptEvent extends Event {
 
 const DISMISS_KEY = 'chaski.installDismissed';
 
+// Capture beforeinstallprompt at module load so fast navigations never miss it before React mounts.
+let earlyPrompt: BeforeInstallPromptEvent | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    earlyPrompt = e as BeforeInstallPromptEvent;
+  });
+}
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   return (
@@ -24,21 +33,27 @@ function detectIosSafari(): boolean {
 }
 
 export function useInstallPrompt() {
-  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(() => earlyPrompt);
   const [installed, setInstalled] = useState(detectStandalone);
   const [dismissed, setDismissed] = useState(() => {
     try { return localStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
   });
   const isIos = !installed && detectIosSafari();
+  const isSecureContext = typeof window === 'undefined' ? true : window.isSecureContext;
 
   useEffect(() => {
+    if (earlyPrompt && !deferred) {
+      setDeferred(earlyPrompt);
+    }
     const mq = window.matchMedia('(display-mode: standalone)');
     const onChange = () => setInstalled(detectStandalone());
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setDeferred(e as BeforeInstallPromptEvent);
+      earlyPrompt = e as BeforeInstallPromptEvent;
+      setDeferred(earlyPrompt);
     };
     const onInstalled = () => {
+      earlyPrompt = null;
       setDeferred(null);
       setInstalled(true);
     };
@@ -53,14 +68,16 @@ export function useInstallPrompt() {
   }, []);
 
   const promptInstall = useCallback(async () => {
-    if (!deferred) return false;
+    const ev = deferred ?? earlyPrompt;
+    if (!ev) return false;
     try {
-      await deferred.prompt();
-      const { outcome } = await deferred.userChoice;
+      await ev.prompt();
+      const { outcome } = await ev.userChoice;
       return outcome === 'accepted';
     } catch {
       return false;
     } finally {
+      earlyPrompt = null;
       setDeferred(null);
     }
   }, [deferred]);
@@ -74,6 +91,7 @@ export function useInstallPrompt() {
     canInstall: !installed && Boolean(deferred),
     isIos,
     isInstalled: installed,
+    isSecureContext,
     dismissed,
     promptInstall,
     dismiss,

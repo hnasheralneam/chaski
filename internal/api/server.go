@@ -346,6 +346,9 @@ func spaHandler(staticFS fs.FS) http.Handler {
 			}
 		}
 		if missing == nil {
+			if strings.HasSuffix(p, ".webmanifest") {
+				w.Header().Set("Content-Type", "application/manifest+json")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

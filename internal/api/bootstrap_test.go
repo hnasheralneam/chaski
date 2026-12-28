@@ -173,3 +173,28 @@ func TestSliceEventsCapsHugeSingleTurn(t *testing.T) {
 		t.Fatalf("expected %d total events across pages, got %d", len(events), seen)
 	}
 }
+
+func TestSpaHandlerManifestContentType(t *testing.T) {
+	webFS := fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html><html></html>")},
+		"manifest.webmanifest": {Data: []byte(`{"name":"Chaski"}`)},
+	}
+	h := spaHandler(webFS)
+
+	req := httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Fatalf("expected Content-Type application/manifest+json, got %q", ct)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/missing.webmanifest", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("expected fallback text/html; charset=utf-8, got %q", ct)
+	}
+}
