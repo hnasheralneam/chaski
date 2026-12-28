@@ -1,0 +1,15 @@
+{
+  "name": "site_delete",
+  "description": "Remove a registered site by ID (does not delete files on disk).",
+  "handler": "builtin",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The site ID to remove."
+      }
+    },
+    "required": ["id"]
+  }
+}

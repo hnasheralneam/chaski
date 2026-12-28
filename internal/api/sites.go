@@ -1,0 +1,551 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"chaski/internal/store"
+
+	"github.com/google/uuid"
+)
+
+const (
+	sitePreviewCSP = "sandbox allow-scripts allow-forms allow-popups allow-downloads allow-modals allow-pointer-lock"
+	maxHTMLInject  = 2 << 20 // 2 MiB max HTML for <base> injection
+)
+
+var (
+	baseTagRe = regexp.MustCompile(`(?i)<base\s`)
+	headTagRe = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
+)
+
+// cloudSiteConfig mirrors GET /site-config on the chaski-cloud private gateway.
+type cloudSiteConfig struct {
+	Enabled bool   `json:"enabled"`
+	Plan    string `json:"plan"`
+	BaseURL string `json:"base_url"`
+}
+
+type siteConfigCache struct {
+	mu      sync.Mutex
+	cfg     cloudSiteConfig
+	fetched time.Time
+}
+
+var cachedSiteCfg siteConfigCache
+
+func (s *Server) getSiteCloudConfig(ctx context.Context) cloudSiteConfig {
+	// Self-hosted override via environment variable.
+	if base := strings.TrimRight(strings.TrimSpace(os.Getenv("CHASKI_PUBLIC_SITE_BASE")), "/"); base != "" {
+		return cloudSiteConfig{Enabled: true, Plan: "self-hosted", BaseURL: base}
+	}
+	gw := strings.TrimRight(strings.TrimSpace(os.Getenv("CHASKI_CLOUD_GATEWAY")), "/")
+	key := strings.TrimSpace(os.Getenv("LITELLM_API_KEY"))
+	if gw == "" || key == "" {
+		return cloudSiteConfig{}
+	}
+
+	cachedSiteCfg.mu.Lock()
+	if time.Since(cachedSiteCfg.fetched) < 15*time.Second {
+		cfg := cachedSiteCfg.cfg
+		cachedSiteCfg.mu.Unlock()
+		return cfg
+	}
+	cachedSiteCfg.mu.Unlock()
+
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, gw+"/site-config", nil)
+	if err != nil {
+		return cloudSiteConfig{}
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return cloudSiteConfig{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return cloudSiteConfig{}
+	}
+	var cfg cloudSiteConfig
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&cfg); err != nil {
+		return cloudSiteConfig{}
+	}
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+
+	cachedSiteCfg.mu.Lock()
+	cachedSiteCfg.cfg = cfg
+	cachedSiteCfg.fetched = time.Now()
+	cachedSiteCfg.mu.Unlock()
+	return cfg
+}
+
+// SiteResponse enriches store.Site with computed URLs, live status, and Relay grants.
+type SiteResponse struct {
+	store.Site
+	PreviewURL          string                `json:"preview_url"`
+	PublicURL           string                `json:"public_url,omitempty"`
+	CloudSharingEnabled bool                  `json:"cloud_sharing_enabled"`
+	CloudPlan           string                `json:"cloud_plan,omitempty"`
+	Status              string                `json:"status"` // "ready" | "missing" | "running" | "stopped"
+	Grants              []store.SitePeerGrant `json:"grants,omitempty"`
+}
+
+func (s *Server) buildSiteResponse(ctx context.Context, site store.Site, cc cloudSiteConfig, includeGrants bool) SiteResponse {
+	r := SiteResponse{
+		Site:                site,
+		PreviewURL:          "/s/" + site.ID + "/",
+		CloudSharingEnabled: cc.Enabled,
+		CloudPlan:           cc.Plan,
+		Status:              siteStatus(site),
+	}
+	if cc.Enabled && cc.BaseURL != "" && site.Visibility == "public" {
+		r.PublicURL = cc.BaseURL + "/" + site.ID + "/"
+	}
+	if includeGrants {
+		if grants, err := s.store.ListSitePeerGrants(ctx, site.ID); err == nil {
+			r.Grants = grants
+		}
+	}
+	return r
+}
+
+func siteStatus(site store.Site) string {
+	if site.Kind == "static" {
+		if site.RootDir == "" {
+			return "missing"
+		}
+		if fi, err := os.Stat(site.RootDir); err == nil && fi.IsDir() {
+			return "ready"
+		}
+		return "missing"
+	}
+	if site.Port <= 0 {
+		return "stopped"
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", site.Port), 200*time.Millisecond)
+	if err != nil {
+		return "stopped"
+	}
+	_ = conn.Close()
+	return "running"
+}
+
+func validateSiteConfig(kind, rootDir string, port int) (string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	switch kind {
+	case "static":
+		rootDir = strings.TrimSpace(rootDir)
+		if rootDir == "" {
+			return "", errors.New("root_dir is required for static sites")
+		}
+		abs, err := filepath.Abs(rootDir)
+		if err != nil {
+			return "", fmt.Errorf("invalid root_dir: %w", err)
+		}
+		return abs, nil
+	case "server":
+		if port < 1024 || port > 65535 {
+			return "", errors.New("port must be between 1024 and 65535")
+		}
+		if port == 8085 || port == 5432 {
+			return "", fmt.Errorf("port %d is reserved by Chaski", port)
+		}
+		return strings.TrimSpace(rootDir), nil
+	default:
+		return "", errors.New("kind must be static or server")
+	}
+}
+
+func (s *Server) handleListSites(w http.ResponseWriter, r *http.Request) {
+	sites, err := s.store.ListSites(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	cc := s.getSiteCloudConfig(r.Context())
+	out := make([]SiteResponse, 0, len(sites))
+	for _, site := range sites {
+		out = append(out, s.buildSiteResponse(r.Context(), site, cc, true))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sites":                 out,
+		"cloud_sharing_enabled": cc.Enabled,
+		"cloud_plan":            cc.Plan,
+		"public_base_url":       cc.BaseURL,
+	})
+}
+
+func (s *Server) handleGetSite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	site, err := s.store.GetSite(r.Context(), id)
+	if errors.Is(err, store.ErrSiteNotFound) {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	cc := s.getSiteCloudConfig(r.Context())
+	writeJSON(w, http.StatusOK, s.buildSiteResponse(r.Context(), site, cc, true))
+}
+
+func (s *Server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID          string `json:"id"`
+		SessionID   string `json:"session_id"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Kind        string `json:"kind"`
+		RootDir     string `json:"root_dir"`
+		Port        int    `json:"port"`
+		SPAFallback *bool  `json:"spa_fallback"`
+		Visibility  string `json:"visibility"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	rootDir, err := validateSiteConfig(req.Kind, req.RootDir, req.Port)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var sessionID *uuid.UUID
+	if req.SessionID != "" {
+		if parsed, err := uuid.Parse(req.SessionID); err == nil {
+			sessionID = &parsed
+		}
+	}
+	spa := true
+	if req.SPAFallback != nil {
+		spa = *req.SPAFallback
+	}
+	site, err := s.store.UpsertSite(r.Context(), store.Site{
+		ID:          req.ID,
+		SessionID:   sessionID,
+		Title:       req.Title,
+		Description: req.Description,
+		Kind:        req.Kind,
+		RootDir:     rootDir,
+		Port:        req.Port,
+		SPAFallback: spa,
+		Visibility:  req.Visibility,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	cc := s.getSiteCloudConfig(r.Context())
+	writeJSON(w, http.StatusCreated, s.buildSiteResponse(r.Context(), site, cc, true))
+}
+
+func (s *Server) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Title       *string `json:"title"`
+		Description *string `json:"description"`
+		Visibility  *string `json:"visibility"`
+		SPAFallback *bool   `json:"spa_fallback"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	site, err := s.store.UpdateSiteMeta(r.Context(), id, req.Title, req.Description, req.Visibility, req.SPAFallback)
+	if errors.Is(err, store.ErrSiteNotFound) {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	cc := s.getSiteCloudConfig(r.Context())
+	writeJSON(w, http.StatusOK, s.buildSiteResponse(r.Context(), site, cc, true))
+}
+
+func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteSite(r.Context(), id); errors.Is(err, store.ErrSiteNotFound) {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	site, err := s.store.GetSite(r.Context(), id)
+	if errors.Is(err, store.ErrSiteNotFound) {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("groups relay service is unavailable"))
+		return
+	}
+	var req struct {
+		ChannelID string `json:"channel_id"`
+		Mode      string `json:"mode"` // "view" | "edit"
+		Note      string `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "view" && mode != "edit" {
+		mode = "view"
+	}
+	chID, err := uuid.Parse(req.ChannelID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid channel_id"))
+		return
+	}
+	ch, err := s.store.GetPeerChannel(r.Context(), chID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	// Make site public automatically when sharing to a Relay group so members can view it.
+	if site.Visibility != "public" {
+		pub := "public"
+		if updated, err := s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &pub, nil); err == nil {
+			site = updated
+		}
+	}
+	scopeType, scopeID := "channel", ch.RemoteID
+	if ch.Kind == "dm" && ch.PeerMemberID != "" {
+		scopeType, scopeID = "user", ch.PeerMemberID
+	}
+	grant, err := s.store.UpsertSitePeerGrant(r.Context(), store.SitePeerGrant{
+		SiteID:    site.ID,
+		ServerID:  ch.ServerID,
+		ScopeType: scopeType,
+		ScopeID:   scopeID,
+		Mode:      mode,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	cc := s.getSiteCloudConfig(r.Context())
+	shareURL := "/s/" + site.ID + "/"
+	if cc.Enabled && cc.BaseURL != "" {
+		shareURL = cc.BaseURL + "/" + site.ID + "/"
+	}
+	modeLabel := "view-only"
+	if mode == "edit" {
+		modeLabel = "edit mode"
+	}
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "Shared app: **%s** (%s)\n%s", site.Title, modeLabel, shareURL)
+	if note := strings.TrimSpace(req.Note); note != "" {
+		fmt.Fprintf(&msg, "\n\n%s", note)
+	}
+	if err := s.peers.SendHumanMessage(r.Context(), ch.ID, msg.String()); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"url":   shareURL,
+		"mode":  mode,
+		"grant": grant,
+	})
+}
+
+func (s *Server) handleDeleteSiteGrant(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	grantID, err := uuid.Parse(r.PathValue("grantId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid grant id"))
+		return
+	}
+	if err := s.store.DeleteSitePeerGrant(r.Context(), id, grantID); err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeOK(w)
+}
+
+// handleSitePreview serves an authenticated, sandboxed creator preview under /s/{id}/*.
+func (s *Server) handleSitePreview(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rest := r.PathValue("rest")
+	// Redirect bare /s/{id} to /s/{id}/ so relative assets resolve properly.
+	if rest == "" && !strings.HasSuffix(r.URL.Path, "/") {
+		target := "/s/" + id + "/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+		return
+	}
+	site, err := s.store.GetSite(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Sandbox local preview so user JS cannot touch Chaski's own origin/session.
+	w.Header().Set("Content-Security-Policy", sitePreviewCSP)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	baseHref := "/s/" + id + "/"
+	s.serveSiteRuntime(w, r, site, rest, baseHref)
+}
+
+// handlePublicSite serves a published site to chaski-cloud (sites.mychaski.dev) via Bearer AppToken.
+func (s *Server) handlePublicSite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rest := r.PathValue("rest")
+	site, err := s.store.GetSite(r.Context(), id)
+	if err != nil || site.Visibility != "public" {
+		http.NotFound(w, r)
+		return
+	}
+	// No CSP sandbox here: chaski-cloud serves this on the isolated sites.mychaski.dev origin
+	// so apps get full localStorage, IndexedDB, and same-origin fetch().
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	baseHref := strings.TrimSpace(r.Header.Get("X-Chaski-Public-Base"))
+	if baseHref != "" && !strings.HasSuffix(baseHref, "/") {
+		baseHref += "/"
+	}
+	s.serveSiteRuntime(w, r, site, rest, baseHref)
+}
+
+func (s *Server) serveSiteRuntime(w http.ResponseWriter, r *http.Request, site store.Site, rest, baseHref string) {
+	if site.Kind == "static" {
+		s.serveStaticSite(w, r, site, rest, baseHref)
+		return
+	}
+	s.serveProxySite(w, r, site, rest)
+}
+
+func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site store.Site, rest, baseHref string) {
+	if site.RootDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := os.OpenRoot(site.RootDir)
+	if err != nil {
+		http.Error(w, "Site directory is unavailable", http.StatusBadGateway)
+		return
+	}
+	defer root.Close()
+
+	clean := strings.TrimPrefix(rest, "/")
+	if clean == "" {
+		clean = "index.html"
+	}
+	if strings.Contains(clean, "..") || filepath.IsAbs(clean) || strings.HasPrefix(clean, "\\") {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := root.Open(clean)
+	if err == nil {
+		if fi, stErr := f.Stat(); stErr == nil && fi.IsDir() {
+			_ = f.Close()
+			clean = strings.TrimSuffix(clean, "/") + "/index.html"
+			f, err = root.Open(clean)
+		}
+	}
+	if err != nil && site.SPAFallback && !strings.Contains(filepath.Base(clean), ".") {
+		clean = "index.html"
+		f, err = root.Open(clean)
+	}
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	// Inject <base href="..."> into HTML files without an existing <base> tag so
+	// relative assets resolve cleanly under both /s/{id}/ and sites.mychaski.dev/{uid}/{id}/.
+	if baseHref != "" && strings.HasSuffix(strings.ToLower(clean), ".html") && fi.Size() <= maxHTMLInject {
+		raw, err := io.ReadAll(io.LimitReader(f, maxHTMLInject+1))
+		if err == nil && int64(len(raw)) <= maxHTMLInject {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write(injectBaseTag(raw, baseHref))
+			return
+		}
+	}
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+}
+
+func injectBaseTag(html []byte, baseHref string) []byte {
+	if baseTagRe.Match(html) {
+		return html
+	}
+	tag := []byte(fmt.Sprintf(`<base href="%s">`, baseHref))
+	if loc := headTagRe.FindIndex(html); loc != nil {
+		out := make([]byte, 0, len(html)+len(tag))
+		out = append(out, html[:loc[1]]...)
+		out = append(out, tag...)
+		out = append(out, html[loc[1]:]...)
+		return out
+	}
+	return append(tag, html...)
+}
+
+func (s *Server) serveProxySite(w http.ResponseWriter, r *http.Request, site store.Site, rest string) {
+	if site.Port < 1024 || site.Port > 65535 || site.Port == 8085 || site.Port == 5432 {
+		http.Error(w, "Invalid site server port", http.StatusBadGateway)
+		return
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(15 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Minute))
+
+	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", site.Port)}
+	proxy := httputil.ReverseProxy{
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.URL.Path = "/" + strings.TrimPrefix(rest, "/")
+			p.Out.URL.RawPath = ""
+			// Never leak Chaski credentials or cookies into user apps.
+			p.Out.Header.Del("Authorization")
+			p.Out.Header.Del("Cookie")
+			p.Out.Header.Del("X-Chaski-Public-Base")
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del("Set-Cookie")
+			return nil
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "Site server is not running on port "+fmt.Sprint(site.Port), http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}

@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, Site, SiteListResponse, SitePeerGrant, StreamEvent, Usage } from './types';
 
 export interface BootstrapResponse {
   auth: { required: boolean; authorized: boolean };
@@ -337,6 +337,18 @@ export const api = {
   peerRevokeGrant: (grantId: string) => req(`/api/peers/grants/${grantId}`, { method: 'DELETE' }),
   peerResolveRequest: (requestId: string, body: { action: string; slugs?: string[]; custom_text?: string }) =>
     req(`/api/peers/requests/${requestId}/resolve`, { method: 'POST', body: JSON.stringify(body) }),
+
+  sites: () => req<SiteListResponse>('/api/sites'),
+  getSite: (id: string) => req<Site>(`/api/sites/${encodeURIComponent(id)}`),
+  createSite: (body: { id: string; session_id?: string; title: string; description?: string; kind: 'static' | 'server'; root_dir?: string; port?: number; spa_fallback?: boolean; visibility?: 'private' | 'public' }) =>
+    req<Site>('/api/sites', { method: 'POST', body: JSON.stringify(body) }),
+  updateSite: (id: string, body: { title?: string; description?: string; visibility?: 'private' | 'public'; spa_fallback?: boolean }) =>
+    req<Site>(`/api/sites/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteSite: (id: string) => req(`/api/sites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  shareSitePeer: (id: string, body: { channel_id: string; mode: 'view' | 'edit'; note?: string }) =>
+    req<{ ok: boolean; url: string; mode: 'view' | 'edit'; grant: SitePeerGrant }>(`/api/sites/${encodeURIComponent(id)}/share-peer`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteSiteGrant: (id: string, grantId: string) =>
+    req(`/api/sites/${encodeURIComponent(id)}/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' }),
 };
 
 export type Decision = 'allow' | 'session' | 'deny' | 'answer';

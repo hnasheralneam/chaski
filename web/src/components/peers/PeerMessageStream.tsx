@@ -7,13 +7,15 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
+import WebAssetIcon from '@mui/icons-material/WebAssetOutlined';
 import { api } from '../../api';
 import { copyText } from '../../lib/clipboard';
 import { m3Tokens } from '../../theme/m3';
 import type { PeerChannel, PeerMessage, PeerServer } from '../../types';
 import { Markdown } from '../Markdown';
-import { extractWikiRefs, formatDayLabel, formatTime, sameDay, withinMinutes } from './helpers';
+import { extractSiteUrls, extractWikiRefs, formatDayLabel, formatTime, sameDay, withinMinutes } from './helpers';
 
 interface Props {
   activeServer: PeerServer;
@@ -28,6 +30,7 @@ interface Props {
   setUnreadBelow: (v: boolean) => void;
   initialScrollDoneForRef: MutableRefObject<string>;
   onOpenWiki?: (slug: string) => void;
+  onOpenSite?: (url: string) => void;
   onDiscuss?: (msg: PeerMessage) => void;
   onToast: (msg: string) => void;
 }
@@ -35,7 +38,7 @@ interface Props {
 export const PeerMessageStream = memo(function PeerMessageStream({
   activeServer, activeChannel, destination, target, messages, requestsCount,
   loadingMessages, nearBottomRef, unreadBelow, setUnreadBelow,
-  initialScrollDoneForRef, onOpenWiki, onDiscuss, onToast,
+  initialScrollDoneForRef, onOpenWiki, onOpenSite, onDiscuss, onToast,
 }: Props) {
   const streamRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -97,6 +100,7 @@ export const PeerMessageStream = memo(function PeerMessageStream({
                 withinMinutes(prev.created_at, m.created_at, 5),
               );
               const wikiRefs = extractWikiRefs(m.body || '');
+              const siteUrls = extractSiteUrls(m.body || '');
               const highlighted = String(m.remote_seq) === target[2] && activeChannel.remote_id === target[1];
 
               return (
@@ -175,6 +179,32 @@ export const PeerMessageStream = memo(function PeerMessageStream({
                           <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
                             {wikiRefs.map((slug) => (
                               <Chip key={slug} size="small" variant="outlined" icon={<MenuBookIcon sx={{ fontSize: 14 }} />} label={slug} onClick={() => onOpenWiki(slug)} sx={{ height: 22, fontSize: 11 }} />
+                            ))}
+                          </Stack>
+                        )}
+                        {siteUrls.length > 0 && (
+                          <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+                            {siteUrls.map((url) => (
+                              <Stack
+                                key={url}
+                                direction="row"
+                                alignItems="center"
+                                spacing={1}
+                                sx={{ px: 1.25, py: 0.75, borderRadius: 2, border: `1px solid ${m3Tokens.outlineVariant}`, bgcolor: m3Tokens.surfaceContainerLow }}
+                              >
+                                <WebAssetIcon sx={{ fontSize: 16, color: 'primary.main' }} />
+                                <Typography variant="caption" sx={{ flex: 1, minWidth: 0 }} noWrap>{url}</Typography>
+                                {onOpenSite && (
+                                  <Button size="small" variant="outlined" onClick={() => onOpenSite(url)} sx={{ py: 0.25, minHeight: 26, fontSize: 11 }}>
+                                    Open beside chat
+                                  </Button>
+                                )}
+                                <Tooltip title="Open full page">
+                                  <IconButton size="small" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>
+                                    <OpenInNewIcon sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              </Stack>
                             ))}
                           </Stack>
                         )}

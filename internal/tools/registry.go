@@ -91,6 +91,8 @@ type Registry struct {
 	CloseMCP func()
 	// PluginEnv returns the KEY=VALUE entries for a plugin's tool calls, or an error when the plugin is off.
 	PluginEnv func(pluginID string) ([]string, error)
+	// OnSiteUpdated is invoked when the agent registers or updates a site.
+	OnSiteUpdated func(store.Site)
 }
 
 func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs.Store) *Registry {
@@ -105,6 +107,7 @@ func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs
 	}
 	r.registerFileTools()
 	r.registerWikiTools()
+	r.registerSiteTools()
 	r.Register("execute", Typed(r.runExecute))
 	r.Register("browser", Typed(r.runBrowser))
 	r.Register(config.SettingsTool, r.runSettings)

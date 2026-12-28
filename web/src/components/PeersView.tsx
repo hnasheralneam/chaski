@@ -13,6 +13,7 @@ import type {
   PeerErrorEvent, PeerMessage, PeerMessageEvent, PeerTypingEvent,
 } from '../types';
 import { JoinServerDialog } from './JoinServerDialog';
+import { SitePanel } from './SitePanel';
 import { PeerRequestCard } from './PeerRequestCard';
 import { PeerComposer } from './peers/PeerComposer';
 import {
@@ -65,6 +66,7 @@ export function PeersView({
   const [dmBusy, setDmBusy] = useState<string | null>(null);
   const [origin, setOrigin] = useState<PeerMessage>();
   const [selected, setSelected] = useState<string[]>([]);
+  const [previewSiteUrl, setPreviewSiteUrl] = useState<string | null>(null);
 
   const handleDiscuss = useCallback((m: PeerMessage) => {
     setOrigin(m);
@@ -252,6 +254,7 @@ export function PeersView({
             setUnreadBelow={setUnreadBelow}
             initialScrollDoneForRef={initialScrollDoneForRef}
             onOpenWiki={onOpenWiki}
+            onOpenSite={(url) => setPreviewSiteUrl(url)}
             onDiscuss={onStartChat ? handleDiscuss : undefined}
             onToast={onToast}
           />
@@ -300,6 +303,19 @@ export function PeersView({
         <Stack alignItems="center" justifyContent="center" sx={{ flex: 1, bgcolor: m3Tokens.surface, borderRadius: '28px' }}>
           <Typography variant="body2" color="text.secondary">Select a channel or direct chat</Typography>
         </Stack>
+      )}
+
+      {previewSiteUrl && (
+        <SitePanel
+          open={Boolean(previewSiteUrl)}
+          isMobile={isMobile}
+          docked={!isMobile}
+          externalUrl={previewSiteUrl}
+          title="Shared App"
+          onClose={() => setPreviewSiteUrl(null)}
+          onToast={onToast}
+          onError={onError}
+        />
       )}
 
       <JoinServerDialog

@@ -524,3 +524,41 @@ export interface PeerRequest {
   created_at: string;
   resolved_at?: string;
 }
+
+export interface SitePeerGrant {
+  id: string;
+  site_id: string;
+  server_id: string;
+  server_name?: string;
+  scope_type: 'server' | 'channel' | 'user';
+  scope_id: string;
+  mode: 'view' | 'edit';
+  created_at: string;
+}
+
+export interface Site {
+  id: string;
+  session_id?: string;
+  title: string;
+  description: string;
+  kind: 'static' | 'server';
+  root_dir: string;
+  port: number;
+  spa_fallback: boolean;
+  visibility: 'private' | 'public';
+  created_at: string;
+  updated_at: string;
+  preview_url: string;
+  public_url?: string;
+  cloud_sharing_enabled: boolean;
+  cloud_plan?: string;
+  status: 'ready' | 'missing' | 'running' | 'stopped';
+  grants?: SitePeerGrant[];
+}
+
+export interface SiteListResponse {
+  sites: Site[];
+  cloud_sharing_enabled: boolean;
+  cloud_plan?: string;
+  public_base_url?: string;
+}

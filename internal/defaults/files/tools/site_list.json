@@ -1,0 +1,9 @@
+{
+  "name": "site_list",
+  "description": "List all registered sites (web apps) and their configuration.",
+  "handler": "builtin",
+  "parameters": {
+    "type": "object",
+    "properties": {}
+  }
+}
