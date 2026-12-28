@@ -46,7 +46,7 @@ func main() {
 		log.Fatalf("%q is not a free address for a session bus; run this in its container", bus)
 	}
 	var procs sync.WaitGroup
-	procs.Add(3)
+	procs.Add(4)
 	go func() {
 		defer procs.Done()
 		keep(ctx, "display", "Xtigervnc", ":1", "-geometry", size, "-depth", "24", "-rfbunixpath", vnc, "-rfbport", "-1",
@@ -59,14 +59,20 @@ func main() {
 	go func() {
 		defer procs.Done()
 		waitFor(ctx, "/tmp/.X11-unix/X1", bus)
-		keep(ctx, "desktop", "xfce4-session")
+		keep(ctx, "panel", "tint2")
+	}()
+	go func() {
+		defer procs.Done()
+		waitFor(ctx, "/tmp/.X11-unix/X1", bus)
+		keep(ctx, "window manager", "openbox-session")
 	}()
 
 	d := &desktop{}
 	v := newViewers(vnc)
 	control := http.NewServeMux()
 	control.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if exec.CommandContext(r.Context(), "xdotool", "search", "--onlyvisible", "--class", "xfce4-panel").Run() != nil {
+		if exec.CommandContext(r.Context(), "xdotool", "search", "--onlyvisible", "--class", "tint2").Run() != nil &&
+			exec.CommandContext(r.Context(), "pgrep", "-x", "openbox").Run() != nil {
 			http.Error(w, "the desktop is starting", http.StatusServiceUnavailable)
 		}
 	})

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# A full XFCE desktop for Chaski to work on, with a live view for its Desktop plugin. Build it from the repository root:
+# A lightweight Openbox + tint2 desktop for Chaski to work on, with a live view for its Desktop plugin. Build it from the repository root:
 #   docker build -f desktop/Dockerfile -t chaski-desktop:local .
 
 FROM debian:trixie-slim AS desktop
@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/var/cache/apt/archives,sharing=locked,id=apt-arch
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked,id=apt-lists-${TARGETARCH} \
     printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\n' >/etc/apt/apt.conf.d/80-retries \
     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar mousepad \
+      openbox tint2 xfce4-terminal thunar mousepad \
       tigervnc-standalone-server dbus dbus-x11 x11-xserver-utils xauth xdotool xclip scrot \
       adwaita-icon-theme fonts-dejavu-core fonts-noto-color-emoji \
       firefox-esr acl bash ca-certificates curl git less procps sudo tini unzip
