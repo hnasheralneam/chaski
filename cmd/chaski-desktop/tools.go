@@ -6,7 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,10 +26,14 @@ import (
 )
 
 const (
-	settle     = 500 * time.Millisecond // what a click or key needs to show
-	maxOutput  = 30_000
-	runDefault = 30
-	runMax     = 600
+	settle      = 350 * time.Millisecond // click/drag/scroll settle time (override via delay_ms)
+	fastSettle  = 150 * time.Millisecond // move/type/key settle time
+	maxBatch    = 12
+	maxDelayMs  = 5000
+	jpegQuality = 82
+	maxOutput   = 30_000
+	runDefault  = 30
+	runMax      = 600
 )
 
 var errTaken = errors.New("the user has taken control of the desktop. Wait until they give it back; do not work around it")
@@ -33,17 +41,63 @@ var errTaken = errors.New("the user has taken control of the desktop. Wait until
 // desktop is what the agent can do. One action runs at a time.
 type desktop struct{ mu sync.Mutex }
 
+type point struct {
+	X int `json:"x" jsonschema:"pixels from the left of the screenshot"`
+	Y int `json:"y" jsonschema:"pixels from the top of the screenshot"`
+}
+
+type screenshotArgs struct {
+	X      int    `json:"x,omitempty" jsonschema:"optional crop: pixels from the left"`
+	Y      int    `json:"y,omitempty" jsonschema:"optional crop: pixels from the top"`
+	Width  int    `json:"width,omitempty" jsonschema:"optional crop width in pixels"`
+	Height int    `json:"height,omitempty" jsonschema:"optional crop height in pixels"`
+	Format string `json:"format,omitempty" jsonschema:"png (default, lossless and fast for UIs) or jpeg (smaller for photos/video)"`
+}
+
+type computerAction struct {
+	Action    string  `json:"action"`
+	X         int     `json:"x,omitempty"`
+	Y         int     `json:"y,omitempty"`
+	FromX     *int    `json:"from_x,omitempty"`
+	FromY     *int    `json:"from_y,omitempty"`
+	ToX       int     `json:"to_x,omitempty"`
+	ToY       int     `json:"to_y,omitempty"`
+	Points    []point `json:"points,omitempty"`
+	Button    string  `json:"button,omitempty"`
+	Count     int     `json:"count,omitempty"`
+	Direction string  `json:"direction,omitempty"`
+	Text      string  `json:"text,omitempty"`
+	DelayMs   *int    `json:"delay_ms,omitempty"`
+}
+
 type computerArgs struct {
-	Action     string `json:"action" jsonschema:"click, move, drag, type, key, scroll, or wait"`
-	X          int    `json:"x,omitempty" jsonschema:"pixels from the left of the screenshot"`
-	Y          int    `json:"y,omitempty" jsonschema:"pixels from the top of the screenshot"`
-	ToX        int    `json:"to_x,omitempty" jsonschema:"drag: where to let go"`
-	ToY        int    `json:"to_y,omitempty" jsonschema:"drag: where to let go"`
-	Button     string `json:"button,omitempty" jsonschema:"click and drag: left (default), middle, or right"`
-	Count      int    `json:"count,omitempty" jsonschema:"click: 2 for a double click; scroll: steps, 3 by default"`
-	Direction  string `json:"direction,omitempty" jsonschema:"scroll: down (default), up, left, or right"`
-	Text       string `json:"text,omitempty" jsonschema:"type: the text; key: keys such as Return, ctrl+s, or alt+Tab, several separated by spaces; wait: seconds, up to 30"`
-	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"false leaves out the screenshot taken afterwards"`
+	Action     string           `json:"action,omitempty" jsonschema:"click, double_click, move, drag, type, key, scroll, or wait"`
+	X          int              `json:"x,omitempty" jsonschema:"pixels from the left of the screenshot"`
+	Y          int              `json:"y,omitempty" jsonschema:"pixels from the top of the screenshot"`
+	FromX      *int             `json:"from_x,omitempty" jsonschema:"drag alias for x: where to start"`
+	FromY      *int             `json:"from_y,omitempty" jsonschema:"drag alias for y: where to start"`
+	ToX        int              `json:"to_x,omitempty" jsonschema:"drag: where to let go"`
+	ToY        int              `json:"to_y,omitempty" jsonschema:"drag: where to let go"`
+	Points     []point          `json:"points,omitempty" jsonschema:"drag: optional sequence of {x,y} points to drag through smoothly"`
+	Button     string           `json:"button,omitempty" jsonschema:"click and drag: left (default), middle, or right"`
+	Count      int              `json:"count,omitempty" jsonschema:"click: 2 for a double click; scroll: steps, 3 by default"`
+	Direction  string           `json:"direction,omitempty" jsonschema:"scroll: down (default), up, left, or right"`
+	Text       string           `json:"text,omitempty" jsonschema:"type: the text; key: keys such as Return, ctrl+s, or alt+Tab, several separated by spaces; wait: seconds, up to 30"`
+	DelayMs    *int             `json:"delay_ms,omitempty" jsonschema:"optional settle wait in milliseconds after the action (0 to 5000)"`
+	Actions    []computerAction `json:"actions,omitempty" jsonschema:"optional batch of up to 12 actions to execute in sequence before taking one screenshot"`
+	Screenshot *bool            `json:"screenshot,omitempty" jsonschema:"false leaves out the screenshot taken afterwards"`
+	Format     string           `json:"format,omitempty" jsonschema:"screenshot format: png (default) or jpeg"`
+}
+
+type clipboardArgs struct {
+	Action string `json:"action" jsonschema:"read or write"`
+	Text   string `json:"text,omitempty" jsonschema:"write: text to place on the clipboard"`
+}
+
+type windowsArgs struct {
+	Action string `json:"action" jsonschema:"list or focus"`
+	ID     string `json:"id,omitempty" jsonschema:"focus: exact window ID from list"`
+	Title  string `json:"title,omitempty" jsonschema:"focus: case-insensitive window title substring"`
 }
 
 type runArgs struct {
@@ -54,21 +108,38 @@ type runArgs struct {
 
 func (d *desktop) handler(v *viewers) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "chaski-desktop", Version: "1"}, nil)
-	mcp.AddTool(s, &mcp.Tool{Name: "screenshot", Description: "See the desktop.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "screenshot", Description: "See the desktop, or crop a region by passing x, y, width, height (the reply includes the crop offset for clicking in full-screen coordinates).", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(ctx context.Context, _ *mcp.CallToolRequest, a screenshotArgs) (*mcp.CallToolResult, any, error) {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			if v.taken() {
 				return nil, nil, errTaken
 			}
-			res, err := d.look(ctx)
+			res, err := d.look(ctx, a)
 			return res, nil, err
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "computer", Description: "Use the desktop's mouse and keyboard. Returns a screenshot taken half a second later."},
+	mcp.AddTool(s, &mcp.Tool{Name: "computer", Description: "Use the desktop's mouse and keyboard. Supports single actions or batching up to 12 actions via `actions`. Returns one screenshot afterwards (png by default; pass format: \"jpeg\" for photos/video)."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, a computerArgs) (*mcp.CallToolResult, any, error) {
-			steps, pause, err := plan(a)
+			batch, err := expandBatch(a)
 			if err != nil {
 				return nil, nil, err
+			}
+			planned := make([]struct {
+				action string
+				steps  [][]string
+				pause  time.Duration
+			}, len(batch))
+			for i, item := range batch {
+				steps, pause, err := planAction(item)
+				if err != nil {
+					if len(batch) > 1 {
+						return nil, nil, fmt.Errorf("step %d (%s): %w", i+1, item.Action, err)
+					}
+					return nil, nil, err
+				}
+				planned[i].action = item.Action
+				planned[i].steps = steps
+				planned[i].pause = pause
 			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -83,20 +154,33 @@ func (d *desktop) handler(v *viewers) http.Handler {
 					_ = exec.CommandContext(cleanupCtx, "xdotool", "mouseup", heldButton).Run()
 				}
 			}()
-			for _, args := range steps {
-				if out, err := exec.CommandContext(ctx, "xdotool", args...).CombinedOutput(); err != nil {
-					return nil, nil, fmt.Errorf("%s failed: %v %s", a.Action, err, bytes.TrimSpace(out))
+			for i, p := range planned {
+				if v.taken() {
+					return nil, nil, errTaken
 				}
-				if len(args) >= 2 && args[0] == "mousedown" {
-					heldButton = args[1]
-				} else if len(args) >= 2 && args[0] == "mouseup" {
-					heldButton = ""
+				for _, args := range p.steps {
+					stepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					out, err := exec.CommandContext(stepCtx, "xdotool", args...).CombinedOutput()
+					cancel()
+					if err != nil {
+						if len(planned) > 1 {
+							return nil, nil, fmt.Errorf("step %d (%s) failed: %v %s", i+1, p.action, err, bytes.TrimSpace(out))
+						}
+						return nil, nil, fmt.Errorf("%s failed: %v %s", p.action, err, bytes.TrimSpace(out))
+					}
+					if len(args) >= 2 && args[0] == "mousedown" {
+						heldButton = args[1]
+					} else if len(args) >= 2 && args[0] == "mouseup" {
+						heldButton = ""
+					}
 				}
-			}
-			select {
-			case <-ctx.Done():
-				return nil, nil, ctx.Err()
-			case <-time.After(pause):
+				if p.pause > 0 {
+					select {
+					case <-ctx.Done():
+						return nil, nil, ctx.Err()
+					case <-time.After(p.pause):
+					}
+				}
 			}
 			if a.Screenshot != nil && !*a.Screenshot {
 				return text("done"), nil, nil
@@ -104,8 +188,34 @@ func (d *desktop) handler(v *viewers) http.Handler {
 			if v.taken() {
 				return nil, nil, errTaken
 			}
-			res, err := d.look(ctx)
+			res, err := d.look(ctx, screenshotArgs{Format: a.Format})
 			return res, nil, err
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "clipboard", Description: "Read or write the desktop's X11 clipboard (useful for reliable unicode or multi-line paste)."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, a clipboardArgs) (*mcp.CallToolResult, any, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if v.taken() {
+				return nil, nil, errTaken
+			}
+			out, err := handleClipboard(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(out), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "windows", Description: "List visible desktop windows (with ID, title, and x,y wxh geometry) or focus a window by id or title substring."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, a windowsArgs) (*mcp.CallToolResult, any, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if v.taken() {
+				return nil, nil, errTaken
+			}
+			out, err := handleWindows(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(out), nil, nil
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "run", Description: "Run a command on the desktop's machine, as a user with sudo. It starts in /projects, which is shared with Chaski. Install programs with sudo apt-get."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, a runArgs) (*mcp.CallToolResult, any, error) {
@@ -125,7 +235,7 @@ func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
 }
 
-func (d *desktop) look(ctx context.Context) (*mcp.CallToolResult, error) {
+func (d *desktop) look(ctx context.Context, crop screenshotArgs) (*mcp.CallToolResult, error) {
 	dir, err := os.MkdirTemp("", "shot")
 	if err != nil {
 		return nil, err
@@ -140,10 +250,200 @@ func (d *desktop) look(ctx context.Context) (*mcp.CallToolResult, error) {
 		return nil, err
 	}
 	title, _ := exec.CommandContext(ctx, "xdotool", "getactivewindow", "getwindowname").Output()
+	hasCrop := crop.X != 0 || crop.Y != 0 || crop.Width != 0 || crop.Height != 0
+	format := strings.ToLower(strings.TrimSpace(crop.Format))
+	if format == "" {
+		format = "png"
+	}
+	if format != "png" && format != "jpeg" && format != "jpg" {
+		return nil, fmt.Errorf("unknown format %q; use jpeg or png", crop.Format)
+	}
+	mime := "image/png"
+	var rect, full image.Rectangle
+	if hasCrop {
+		data, rect, full, err = cropPNG(data, crop)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err == nil {
+			full = image.Rect(0, 0, cfg.Width, cfg.Height)
+		}
+	}
+	if format == "jpeg" || format == "jpg" {
+		data, err = pngToJPEG(data, jpegQuality)
+		if err != nil {
+			return nil, err
+		}
+		mime = "image/jpeg"
+	}
+	header := "Active window: " + cmp.Or(strings.TrimSpace(string(title)), "none")
+	if !full.Empty() {
+		header += fmt.Sprintf(" (%dx%d)", full.Dx(), full.Dy())
+	}
+	if hasCrop {
+		header += fmt.Sprintf("\nCrop: x=%d y=%d w=%d h=%d (screen %dx%d). Add x,y to click inside the full screen.",
+			rect.Min.X, rect.Min.Y, rect.Dx(), rect.Dy(), full.Dx(), full.Dy())
+	}
 	return &mcp.CallToolResult{Content: []mcp.Content{
-		&mcp.TextContent{Text: "Active window: " + cmp.Or(strings.TrimSpace(string(title)), "none")},
-		&mcp.ImageContent{Data: data, MIMEType: "image/png"},
+		&mcp.TextContent{Text: header},
+		&mcp.ImageContent{Data: data, MIMEType: mime},
 	}}, nil
+}
+
+func pngToJPEG(data []byte, quality int) ([]byte, error) {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode screenshot: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, fmt.Errorf("encode jpeg: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+func expandBatch(a computerArgs) ([]computerAction, error) {
+	if len(a.Actions) > 0 {
+		if len(a.Actions) > maxBatch {
+			return nil, fmt.Errorf("actions supports at most %d items per call", maxBatch)
+		}
+		return a.Actions, nil
+	}
+	return []computerAction{{
+		Action:    a.Action,
+		X:         a.X,
+		Y:         a.Y,
+		FromX:     a.FromX,
+		FromY:     a.FromY,
+		ToX:       a.ToX,
+		ToY:       a.ToY,
+		Points:    a.Points,
+		Button:    a.Button,
+		Count:     a.Count,
+		Direction: a.Direction,
+		Text:      a.Text,
+		DelayMs:   a.DelayMs,
+	}}, nil
+}
+
+func handleClipboard(ctx context.Context, a clipboardArgs) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(a.Action)) {
+	case "read", "get":
+		out, err := exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-o").Output()
+		if err != nil {
+			return "", nil // empty clipboard exits non-zero in xclip
+		}
+		return string(out), nil
+	case "write", "set":
+		// xclip forks a selection-owner daemon that inherits stdout/stderr; keep them attached to /dev/null
+		// so Wait() returns as soon as xclip finishes reading stdin instead of blocking forever.
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, "xclip", "-selection", "clipboard", "-i")
+		cmd.Stdin = strings.NewReader(a.Text)
+		cmd.WaitDelay = time.Second
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("clipboard write failed: %v", err)
+		}
+		return fmt.Sprintf("copied %d bytes to clipboard", len(a.Text)), nil
+	default:
+		return "", fmt.Errorf("unknown clipboard action %q; use read or write", a.Action)
+	}
+}
+
+func handleWindows(ctx context.Context, a windowsArgs) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(a.Action)) {
+	case "list":
+		out, err := exec.CommandContext(ctx, "xdotool", "search", "--onlyvisible", "--name", ".").Output()
+		if err != nil {
+			return "no visible windows", nil
+		}
+		var lines []string
+		for _, id := range strings.Fields(string(out)) {
+			name, err := exec.CommandContext(ctx, "xdotool", "getwindowname", id).Output()
+			if err != nil {
+				continue
+			}
+			title := strings.TrimSpace(string(name))
+			if title == "" {
+				continue
+			}
+			geom := ""
+			if g, err := exec.CommandContext(ctx, "xdotool", "getwindowgeometry", "--shell", id).Output(); err == nil {
+				kv := map[string]string{}
+				for _, line := range strings.Split(string(g), "\n") {
+					if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+						kv[k] = v
+					}
+				}
+				if kv["WIDTH"] != "" && kv["HEIGHT"] != "" {
+					geom = fmt.Sprintf(" (%s,%s %sx%s)", kv["X"], kv["Y"], kv["WIDTH"], kv["HEIGHT"])
+				}
+			}
+			lines = append(lines, fmt.Sprintf("%s: %s%s", id, title, geom))
+		}
+		if len(lines) == 0 {
+			return "no visible windows", nil
+		}
+		return strings.Join(lines, "\n"), nil
+	case "focus", "activate":
+		target := strings.TrimSpace(a.ID)
+		if target == "" {
+			want := strings.ToLower(strings.TrimSpace(a.Title))
+			if want == "" {
+				return "", errors.New("focus needs id or title")
+			}
+			out, err := exec.CommandContext(ctx, "xdotool", "search", "--onlyvisible", "--name", ".").Output()
+			if err != nil {
+				return "", errors.New("no visible windows found")
+			}
+			for _, id := range strings.Fields(string(out)) {
+				name, err := exec.CommandContext(ctx, "xdotool", "getwindowname", id).Output()
+				if err == nil && strings.Contains(strings.ToLower(string(name)), want) {
+					target = id
+					break
+				}
+			}
+			if target == "" {
+				return "", fmt.Errorf("no visible window matching title %q", a.Title)
+			}
+		}
+		if out, err := exec.CommandContext(ctx, "xdotool", "windowactivate", target).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("window focus failed: %v %s", err, bytes.TrimSpace(out))
+		}
+		name, _ := exec.CommandContext(ctx, "xdotool", "getwindowname", target).Output()
+		return fmt.Sprintf("focused %s: %s", target, strings.TrimSpace(string(name))), nil
+	default:
+		return "", fmt.Errorf("unknown windows action %q; use list or focus", a.Action)
+	}
+}
+
+func cropPNG(data []byte, a screenshotArgs) ([]byte, image.Rectangle, image.Rectangle, error) {
+	if a.X < 0 || a.Y < 0 || a.Width <= 0 || a.Height <= 0 {
+		return nil, image.Rectangle{}, image.Rectangle{}, errors.New("crop needs non-negative x, y and positive width, height")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, image.Rectangle{}, image.Rectangle{}, fmt.Errorf("decode screenshot: %w", err)
+	}
+	full := img.Bounds()
+	rect := image.Rect(a.X, a.Y, a.X+a.Width, a.Y+a.Height).Intersect(full)
+	if rect.Empty() {
+		return nil, image.Rectangle{}, full, fmt.Errorf("crop (%d,%d %dx%d) is outside screen %dx%d", a.X, a.Y, a.Width, a.Height, full.Dx(), full.Dy())
+	}
+	type subImager interface {
+		SubImage(r image.Rectangle) image.Image
+	}
+	si, ok := img.(subImager)
+	if !ok {
+		return nil, image.Rectangle{}, full, errors.New("screenshot image format cannot be cropped")
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, si.SubImage(rect)); err != nil {
+		return nil, image.Rectangle{}, full, fmt.Errorf("encode crop: %w", err)
+	}
+	return buf.Bytes(), rect, full, nil
 }
 
 var (
@@ -154,15 +454,88 @@ var (
 
 // plan turns an action into xdotool calls and the time to wait after them.
 func plan(a computerArgs) (steps [][]string, pause time.Duration, err error) {
-	at := func(x, y int) []string { return []string{"mousemove", "--sync", strconv.Itoa(x), strconv.Itoa(y)} }
+	return planAction(computerAction{
+		Action:    a.Action,
+		X:         a.X,
+		Y:         a.Y,
+		FromX:     a.FromX,
+		FromY:     a.FromY,
+		ToX:       a.ToX,
+		ToY:       a.ToY,
+		Points:    a.Points,
+		Button:    a.Button,
+		Count:     a.Count,
+		Direction: a.Direction,
+		Text:      a.Text,
+		DelayMs:   a.DelayMs,
+	})
+}
+
+func planAction(a computerAction) (steps [][]string, pause time.Duration, err error) {
+	at := func(x, y int) []string { return []string{"mousemove", strconv.Itoa(x), strconv.Itoa(y)} }
 	if a.X < 0 || a.Y < 0 || a.ToX < 0 || a.ToY < 0 {
 		return nil, 0, errors.New("positions cannot be negative")
 	}
+	if a.FromX != nil {
+		if *a.FromX < 0 {
+			return nil, 0, errors.New("from_x cannot be negative")
+		}
+		if a.X == 0 {
+			a.X = *a.FromX
+		}
+	}
+	if a.FromY != nil {
+		if *a.FromY < 0 {
+			return nil, 0, errors.New("from_y cannot be negative")
+		}
+		if a.Y == 0 {
+			a.Y = *a.FromY
+		}
+	}
+	for _, p := range a.Points {
+		if p.X < 0 || p.Y < 0 {
+			return nil, 0, errors.New("drag points cannot be negative")
+		}
+	}
+	action := strings.ToLower(strings.TrimSpace(a.Action))
+	switch action {
+	case "double", "double_click", "double-click", "doubleclick":
+		action = "click"
+		if a.Count == 0 {
+			a.Count = 2
+		}
+	case "triple_click", "triple-click", "tripleclick":
+		action = "click"
+		if a.Count == 0 {
+			a.Count = 3
+		}
+	case "left_click", "left-click":
+		action = "click"
+		if a.Button == "" {
+			a.Button = "left"
+		}
+	case "right_click", "right-click":
+		action = "click"
+		if a.Button == "" {
+			a.Button = "right"
+		}
+	case "middle_click", "middle-click":
+		action = "click"
+		if a.Button == "" {
+			a.Button = "middle"
+		}
+	case "mouse_move", "hover":
+		action = "move"
+	case "type_text":
+		action = "type"
+	case "press", "hotkey", "key_press":
+		action = "key"
+	}
 	button, ok := buttons[a.Button]
 	if !ok {
-		return nil, 0, fmt.Errorf("unknown button %q", a.Button)
+		return nil, 0, fmt.Errorf("unknown button %q; use left, middle, or right", a.Button)
 	}
-	switch a.Action {
+	switch action {
 	case "move":
 		steps = [][]string{at(a.X, a.Y)}
 	case "click":
@@ -170,9 +543,34 @@ func plan(a computerArgs) (steps [][]string, pause time.Duration, err error) {
 		if n < 1 || n > 3 {
 			return nil, 0, errors.New("count must be 1 to 3")
 		}
-		steps = [][]string{at(a.X, a.Y), {"click", "--repeat", strconv.Itoa(n), "--delay", "80", button}}
+		steps = [][]string{{"mousemove", strconv.Itoa(a.X), strconv.Itoa(a.Y), "sleep", "0.03", "click", "--repeat", strconv.Itoa(n), "--delay", "80", button}}
 	case "drag":
-		steps = [][]string{at(a.X, a.Y), {"mousedown", button}, at((a.X+a.ToX)/2, (a.Y+a.ToY)/2), at(a.ToX, a.ToY), {"mouseup", button}}
+		if len(a.Points) > 0 {
+			path := make([]point, 0, len(a.Points)+1)
+			if a.X != 0 || a.Y != 0 || a.FromX != nil || a.FromY != nil {
+				path = append(path, point{X: a.X, Y: a.Y})
+			}
+			path = append(path, a.Points...)
+			if len(path) < 2 {
+				return nil, 0, errors.New("drag needs at least two points (x,y and to_x,to_y, or 2+ entries in points)")
+			}
+			steps = append(steps, at(path[0].X, path[0].Y), []string{"mousedown", button})
+			for _, p := range path[1:] {
+				steps = append(steps, at(p.X, p.Y))
+			}
+			steps = append(steps, []string{"mouseup", button})
+		} else {
+			steps = append(steps, at(a.X, a.Y), []string{"mousedown", button})
+			dx, dy := a.ToX-a.X, a.ToY-a.Y
+			dist := math.Hypot(float64(dx), float64(dy))
+			segs := min(max(int(dist/40), 2), 10)
+			for i := 1; i <= segs; i++ {
+				px := a.X + dx*i/segs
+				py := a.Y + dy*i/segs
+				steps = append(steps, at(px, py))
+			}
+			steps = append(steps, []string{"mouseup", button})
+		}
 	case "type":
 		if a.Text == "" {
 			return nil, 0, errors.New("type needs text")
@@ -195,17 +593,36 @@ func plan(a computerArgs) (steps [][]string, pause time.Duration, err error) {
 		if !ok || n < 1 || n > 50 {
 			return nil, 0, errors.New("scroll needs a direction of up, down, left, or right, and a count of 1 to 50")
 		}
-		steps = [][]string{at(a.X, a.Y), {"click", "--repeat", strconv.Itoa(n), "--delay", "20", b}}
+		steps = [][]string{{"mousemove", strconv.Itoa(a.X), strconv.Itoa(a.Y), "click", "--repeat", strconv.Itoa(n), "--delay", "20", b}}
 	case "wait":
+		if a.Text == "" && a.DelayMs != nil {
+			if *a.DelayMs < 0 || *a.DelayMs > maxDelayMs {
+				return nil, 0, fmt.Errorf("delay_ms must be 0 to %d", maxDelayMs)
+			}
+			return nil, time.Duration(*a.DelayMs) * time.Millisecond, nil
+		}
 		sec, err := strconv.ParseFloat(cmp.Or(a.Text, "1"), 64)
 		if err != nil || !(sec >= 0 && sec <= 30) {
-			return nil, 0, errors.New("wait needs text with 0 to 30 seconds")
+			return nil, 0, errors.New("wait needs text with 0 to 30 seconds (or delay_ms)")
 		}
 		return nil, time.Duration(sec * float64(time.Second)), nil
+	case "screenshot":
+		return nil, 0, errors.New(`screenshot is a separate tool; call tool "screenshot" (optionally with x, y, width, height to crop a region)`)
 	default:
-		return nil, 0, fmt.Errorf("unknown action %q", a.Action)
+		return nil, 0, fmt.Errorf("unknown action %q; valid actions are click, double_click, move, drag, type, key, scroll, or wait (for a screenshot, call tool \"screenshot\")", a.Action)
 	}
-	return steps, settle, nil
+	pause = settle
+	switch action {
+	case "move", "type", "key":
+		pause = fastSettle
+	}
+	if a.DelayMs != nil {
+		if *a.DelayMs < 0 || *a.DelayMs > maxDelayMs {
+			return nil, 0, fmt.Errorf("delay_ms must be 0 to %d", maxDelayMs)
+		}
+		pause = time.Duration(*a.DelayMs) * time.Millisecond
+	}
+	return steps, pause, nil
 }
 
 const maxRunBuffer = 64 << 10
