@@ -1,13 +1,15 @@
+# Stages 1 and 2 run on the build machine's own platform, because emulating another one is many times slower.
+
 # Stage 1: Build the React/Vite web UI
-FROM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Stage 2: Build the single static Go binary with embedded web/dist
-FROM golang:1.27-alpine AS builder
+# Stage 2: Cross-compile the single static Go binary with embedded web/dist
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -16,7 +18,8 @@ COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /chaski ./cmd/chaski
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /chaski ./cmd/chaski
 
 # Stage 3: Runtime image with the pi coding agent and a browser
 FROM alpine:3.21 AS runtime
