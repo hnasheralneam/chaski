@@ -21,23 +21,21 @@ export interface Unsent {
 
 const KEPT = 'Finished steps are kept.';
 
-/** The sentence to show for a notice. Sessions from before errors were explained hold only the raw text. */
+/** The sentence to show for a notice. */
 export function noticeText(message: string): string {
-  if (/^LLM error: /.test(message)) return 'The model request failed.';
   return message.replace(/ Send "continue" [^.]*\.$/, '');
 }
 
 function noticeEnding(ev: SessionEvent): Ending | undefined {
   const { message = '', problem, detail, plan_left: planLeft } = ev.payload;
-  const legacy = /^(LLM|Model) error: /.test(message);
   const paused = problem === 'paused' || /^Paused after \d+ steps/.test(message);
-  if (!problem && !legacy && !paused) return undefined;
+  if (!problem && !paused) return undefined;
   return {
     seq: ev.seq,
     title: noticeText(message),
     hint: planLeft ? `${planLeft} plan ${planLeft === 1 ? 'item is' : 'items are'} left. ${KEPT}` : KEPT,
     planLeft,
-    detail: detail ?? (legacy ? message : undefined),
+    detail,
     failed: !paused && problem !== 'truncated',
   };
 }

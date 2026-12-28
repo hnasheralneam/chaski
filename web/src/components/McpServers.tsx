@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api } from '../api';
+import { useViewActive } from '../hooks/useViewActive';
 import { mono, segmented } from '../theme/m3';
 import type { McpServer, McpStatus } from '../types';
 import { sectionProps } from './SectionedPage';
@@ -75,19 +76,59 @@ function ServerDialog({ status, onSaved, onClose }: { status: McpStatus | null; 
 
 /** Lists MCP servers. onChanged runs when the set of available tools may have changed. */
 export function McpServers({ onChanged, onError }: { onChanged: () => void; onError: (e: unknown) => void }) {
+  const viewActive = useViewActive();
   const [servers, setServers] = useState<McpStatus[] | null>(null);
   const [editing, setEditing] = useState<McpStatus | 'new' | null>(null);
   const [busy, setBusy] = useState('');
   const connecting = servers?.some((s) => s.state === 'connecting');
 
-  const accept = useCallback((list: McpStatus[]) => { setServers(list); onChanged(); }, [onChanged]);
-  const load = useCallback(() => api.mcpServers().then((r) => accept(r.servers)).catch(onError), [accept, onError]);
-  useEffect(() => { load(); }, [load]);
+  const revision = useRef(0);
+  const toolSet = useRef<string>('');
+  const lastPollErrorRef = useRef<string | null>(null);
+  const accept = (list: McpStatus[]) => {
+    revision.current++;
+    lastPollErrorRef.current = null;
+    setServers(list);
+    const available = JSON.stringify(list.filter(s => s.state === 'ready')
+      .map(s => [s.name, [...s.tools].sort()]).sort());
+    if (available !== toolSet.current) {
+      toolSet.current = available;
+      onChanged();
+    }
+  };
+
   useEffect(() => {
-    if (!connecting) return;
-    const timer = setInterval(load, 1500);
-    return () => clearInterval(timer);
-  }, [connecting, load]);
+    if (servers && (!connecting || !viewActive)) return;
+    const version = revision.current;
+    let cancelled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const result = await api.mcpServers();
+        if (!cancelled && version === revision.current) {
+          failures = 0;
+          accept(result.servers);
+        }
+      } catch (error) {
+        if (cancelled || version !== revision.current) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (lastPollErrorRef.current !== msg) {
+          lastPollErrorRef.current = msg;
+          onError(error);
+        }
+        if (connecting) {
+          failures++;
+          timer = setTimeout(load, Math.min(30_000, 1500 * 2 ** (failures - 1)));
+        }
+      }
+    };
+    timer = setTimeout(load, servers ? 1500 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [servers, connecting, viewActive, onChanged, onError]);
 
   const act = async (name: string, fn: () => Promise<{ servers: McpStatus[] }>) => {
     setBusy(name);

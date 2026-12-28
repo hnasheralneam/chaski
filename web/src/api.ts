@@ -75,6 +75,9 @@ export interface Provider {
   popular: boolean;
 }
 
+/** How the last import went; `before` is the backup of what was there until then. */
+export interface ImportResult { at: string; error?: string; before?: string }
+
 export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'prompt' | 'cron' | 'model_alias' | 'workspace_path' | 'enabled'>> & { at?: string };
 
 export class UnauthorizedError extends Error {}
@@ -168,16 +171,25 @@ export const api = {
     if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let rest = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      const lines = (rest + value).split('\n');
-      rest = lines.pop()!;
-      for (const line of lines.filter(Boolean)) {
-        const part: { delta?: string; error?: string } = JSON.parse(line);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split('\n');
+        rest = lines.pop()!;
+        for (const line of lines.filter(Boolean)) {
+          const part: { delta?: string; error?: string } = JSON.parse(line);
+          if (part.error) throw new Error(part.error);
+          onDelta(part.delta ?? '');
+        }
+      }
+      if (rest.trim()) {
+        const part: { delta?: string; error?: string } = JSON.parse(rest.trim());
         if (part.error) throw new Error(part.error);
         onDelta(part.delta ?? '');
       }
+    } finally {
+      void reader.cancel().catch(() => {});
     }
   },
   backdrop: (source: string, not?: string) => req<Picture>(`/api/backdrop?${new URLSearchParams({ source, not: not ?? '' })}`),
@@ -249,6 +261,9 @@ export const api = {
     req<Usage>(`/api/usage?days=${days}&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
 
   /** The server's recent problems, newest first, and where its log is. */
+  lastImport: () => req<{ last_import: ImportResult | null }>('/api/backup', { cache: 'no-store' }).then((r) => r.last_import),
+  /** Uploads a backup. Chaski restarts to put it in place. */
+  importBackup: (file: File) => req('/api/backup/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   logs: () => req<{ problems: ServerProblem[]; path: string }>('/api/logs'),
 
   mcpServers: () => req<{ servers: McpStatus[] }>('/api/mcp'),
@@ -302,7 +317,8 @@ export const api = {
   peerUploadAttachment: async (serverId: string, file: File): Promise<PeerAttachment> => {
     const fd = new FormData();
     fd.append('file', file);
-    const res = await fetch(`/api/peers/servers/${serverId}/attachments`, { method: 'POST', body: fd });
+    const res = await reach(`/api/peers/servers/${serverId}/attachments`, { method: 'POST', credentials: 'same-origin', body: fd });
+    if (res.status === 401) throw new UnauthorizedError('unauthorized');
     if (!res.ok) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
     return res.json();
   },
@@ -327,6 +343,7 @@ export type Decision = 'allow' | 'session' | 'deny' | 'answer';
 
 export const blobURL = (a: Attachment) => `/api/blobs/${a.sha256}`;
 export const fileURL = (sessionId: string, path: string) => `/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
+export const backupURL = '/api/backup/export';
 export const exportURL = (sessionId: string, format: 'md' | 'json') => `/api/sessions/${sessionId}/export?format=${format}`;
 
 

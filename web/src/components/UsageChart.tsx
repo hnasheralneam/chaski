@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
 import { compactNumber } from '../lib/format';
 import { m3Tokens, tint } from '../theme/m3';
@@ -27,17 +27,24 @@ function lastDays(count: number): string[] {
 
 const label = (day: string) => new Date(`${day}T00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
+const totalTokens = (r: UsageRow) => r.prompt_tokens + r.completion_tokens;
+
 export function UsageChart({ rows, days, order }: { rows: UsageRow[]; days: number; order: string[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const plot = useRef<HTMLDivElement>(null);
-  const total = (r: UsageRow) => r.prompt_tokens + r.completion_tokens;
-  const columns = lastDays(days).map((day) => {
-    const parts = rows.filter((r) => r.day === day && total(r) > 0).sort((a, b) => order.indexOf(a.model) - order.indexOf(b.model));
-    return { day, parts, sum: parts.reduce((n, r) => n + total(r), 0) };
-  });
-  const max = niceMax(Math.max(...columns.map((c) => c.sum)));
-  const models = order.filter((m) => rows.some((r) => r.model === m));
-  const every = Math.ceil(days / 6);
+  const { columns, max, models, every } = useMemo(() => {
+    const cols = lastDays(days).map((day) => {
+      const parts = rows.filter((r) => r.day === day && totalTokens(r) > 0).sort((a, b) => order.indexOf(a.model) - order.indexOf(b.model));
+      return { day, parts, sum: parts.reduce((n, r) => n + totalTokens(r), 0) };
+    });
+    return {
+      columns: cols,
+      max: niceMax(Math.max(...cols.map((c) => c.sum))),
+      models: order.filter((m) => rows.some((r) => r.model === m)),
+      every: Math.ceil(days / 6),
+    };
+  }, [rows, days, order]);
+  const total = totalTokens;
   const shown = hover === null ? null : columns[hover];
 
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Drawer, IconButton, List, ListItemButton, ListItemText, Stack, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { api } from '../api';
@@ -21,26 +21,38 @@ export function WikiHistory({ slug, open, onClose, onError }: Props) {
   const [commits, setCommits] = useState<{ hash: string; date: string; message: string }[]>([]);
   const [selected, setSelected] = useState('');
   const [diff, setDiff] = useState('');
+  const historyReqRef = useRef(0);
+  const diffReqRef = useRef(0);
 
   const show = async (hash: string) => {
+    const req = ++diffReqRef.current;
     setSelected(hash);
     try {
       const raw = (await api.wikiDiff(hash)).diff || '';
+      if (req !== diffReqRef.current) return;
       const start = raw.indexOf('@@');
       setDiff(start >= 0 ? raw.slice(start) : raw);
     } catch (e) {
+      if (req !== diffReqRef.current) return;
       onError(e);
     }
   };
 
   useEffect(() => {
     if (!open || !slug) return;
+    const req = ++historyReqRef.current;
+    diffReqRef.current++;
     setCommits([]);
+    setSelected('');
     setDiff('');
     api.wikiHistory(slug).then((r) => {
+      if (req !== historyReqRef.current) return;
       setCommits(r.commits || []);
-      if (r.commits?.[0]) show(r.commits[0].hash);
-    }).catch(onError);
+      if (r.commits?.[0]) void show(r.commits[0].hash);
+    }).catch((e) => {
+      if (req !== historyReqRef.current) return;
+      onError(e);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, slug]);
 

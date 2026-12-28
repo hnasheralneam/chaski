@@ -2,7 +2,7 @@ import { activeEvents } from './lib/turns';
 import { findDesktopPlugin } from './lib/desktop';
 import { GroupDraft } from './components/GroupDraft';
 import { TeamWelcome } from './components/TeamWelcome';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, type BootstrapResponse, type UpdateStatus, UnauthorizedError } from './api';
 import { modelChoices } from './lib/models';
@@ -15,6 +15,7 @@ import { useSessions } from './hooks/useSessions';
 import { useAttention } from './hooks/useAttention';
 import { useNotices } from './hooks/useNotices';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
+import { ViewActiveContext } from './hooks/useViewActive';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar, DESTINATIONS } from './components/NavRail';
@@ -40,6 +41,36 @@ function ViewFallback() {
   return (
     <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}>
       <CircularProgress size={28} />
+    </Box>
+  );
+}
+
+const MAX_CACHED_PLUGINS = 4;
+
+const ACTIVE_VIEW_SX = { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 } as const;
+const HIDDEN_VIEW_SX = { display: 'none' } as const;
+
+/** Skips re-rendering cached views while hidden so switching pages stays fast. */
+const CachedView = memo(
+  function CachedView({ children }: { active: boolean; freezeOnHide?: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (prev, next) => {
+    if (!prev.active && !next.active) return true;
+    if (next.freezeOnHide && prev.active && !next.active) return true;
+    return false;
+  },
+);
+
+/** Keeps a cached view mounted while fully removing hidden views from layout and paint. */
+function ViewSlot({ active, freezeOnHide, children }: { active: boolean; freezeOnHide?: boolean; children: ReactNode }) {
+  return (
+    <Box sx={active ? ACTIVE_VIEW_SX : HIDDEN_VIEW_SX}>
+      <ViewActiveContext.Provider value={active}>
+        <CachedView active={active} freezeOnHide={freezeOnHide}>
+          {children}
+        </CachedView>
+      </ViewActiveContext.Provider>
     </Box>
   );
 }
@@ -238,6 +269,9 @@ export function App() {
     navigate('chat', id);
     setDrawerOpen(false);
   }, [navigate]);
+  const openWiki = useCallback((slug: string) => {
+    location.hash = slug ? `/wiki/${slug}` : '/wiki';
+  }, []);
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const openChat = useCallback((id: string) => openSession(id), [openSession]);
 
@@ -256,11 +290,27 @@ export function App() {
   // A call opened from the usage page shows its details once its session has loaded.
   useEffect(() => {
     if (!focus?.inspect || detail?.session.id !== focus.id) return;
-    setInspect(detail.events.find((e) => e.seq === focus.seq) ?? null);
-    setFocus({ id: focus.id, seq: focus.seq });
+    const hit = detail.events.find((e) => e.seq === focus.seq);
+    if (hit) {
+      setInspect(hit);
+      setFocus({ id: focus.id, seq: focus.seq });
+    } else if (!detail.has_more && detail.events.length > 0 && detail.events[0].seq > focus.seq) {
+      setFocus(null);
+    }
   }, [focus, detail]);
 
   const startNew = () => { navigate('chat', null); setDrawerOpen(false); };
+  const handleDismissNotice = useCallback((n: Notice) => {
+    dismissNotices([n]);
+    setUndoNotice(n);
+  }, [dismissNotices]);
+  const handleCloseNotices = useCallback(() => setBell(null), []);
+  const handleOpenNotice = useCallback((n: Notice) => {
+    setBell(null);
+    markRead([n]);
+    openSession(n.session_id);
+  }, [markRead, openSession]);
+  const handleReadAllNotices = useCallback(() => markRead(notices), [markRead, notices]);
   const startPluginChat = useCallback((prompt: string, title?: string) => {
     if (!prompt.trim()) {
       navigate('chat', null);
@@ -332,7 +382,7 @@ export function App() {
       refresh();
     }
     return () => { closed = true; clearTimeout(timer); };
-  }, [canSeeUpdates, view, live.settingsVersion, upgradeActive]);
+  }, [canSeeUpdates, live.settingsVersion, upgradeActive]);
   const availableBuild = canSeeUpdates ? updates?.available : undefined;
   const [upgrading, setUpgrading] = useState(false);
   const upgradeWorkspace = useCallback(async () => {
@@ -375,20 +425,21 @@ export function App() {
     byokAllowed: team?.byok_allowed,
   });
 
-  const [visitedViews, setVisitedViews] = useState<string[]>([]);
-  const [visitedPlugins, setVisitedPlugins] = useState<string[]>([]);
-  useEffect(() => {
-    if (auth !== 'ready') {
-      setVisitedViews([]);
-      setVisitedPlugins([]);
-      return;
-    }
-    if (view !== 'chat' && view !== 'plugin') {
-      setVisitedViews((prev) => (prev.includes(view) ? prev : [...prev, view]));
-    } else if (view === 'plugin' && pluginId) {
-      setVisitedPlugins((prev) => (prev.includes(pluginId) ? prev : [...prev, pluginId]));
-    }
-  }, [auth, view, pluginId]);
+  const visitedViewsRef = useRef<Set<string>>(new Set());
+  const visitedPluginsRef = useRef<string[]>([]);
+  if (auth !== 'ready') {
+    visitedViewsRef.current.clear();
+    visitedPluginsRef.current = [];
+  } else if (view !== 'chat' && view !== 'plugin') {
+    visitedViewsRef.current.add(view);
+  } else if (view === 'plugin' && pluginId) {
+    const next = visitedPluginsRef.current.filter((id) => id !== pluginId);
+    next.push(pluginId);
+    if (next.length > MAX_CACHED_PLUGINS) next.splice(0, next.length - MAX_CACHED_PLUGINS);
+    visitedPluginsRef.current = next;
+  }
+  const visitedViews = visitedViewsRef.current;
+  const visitedPlugins = visitedPluginsRef.current;
 
   const list = (
     <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
@@ -441,106 +492,108 @@ export function App() {
               ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
           {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
           {!settingUp && (
-            <Box sx={{ display: view === 'chat' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-              <ChatPage
-                sessionId={sessionId}
-                live={live}
-                models={models}
-                modelLabels={modelLabels}
-                modelHints={modelHints}
-                defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
-                effortLevels={config?.effort_levels ?? {}}
-                showThinking={config?.settings.show_thinking ?? false}
-                autoContinue={config?.settings.auto_continue ?? true}
-                focusSeq={focusSeq}
-                isMobile={isMobile}
-                actions={actions}
-                onOpen={openChat}
-                onNew={startNew}
-                onInspect={setInspect}
-                onOpenDrawer={() => setDrawerOpen(true)}
-                attempt={attempt}
-                onError={onError}
-                desktopPlugin={findDesktopPlugin(plugins)}
-                onOpenPlugin={(id) => navigate('plugin', id)}
-                onStartPluginChat={startPluginChat}
-                onToast={setToast}
-                onPalette={openPalette}
-              />
-            </Box>
-          )}
-          {auth === 'ready' && (
             <>
-              {(visitedViews.includes('groups') || view === 'groups') && (
-                <Box sx={{ display: view === 'groups' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <PeersView
-                      active={view === 'groups'}
-                      isMobile={isMobile}
-                      models={models}
-                      modelLabels={modelLabels}
-                      statusVersion={live.peerStatusVersion}
-                      lastMessage={live.lastPeerMessage}
-                      lastError={live.lastPeerError}
-                      typing={live.peerTyping}
-                      team={team}
-                      onStartChat={startPluginChat}
-                      onOpenWiki={(slug) => { location.hash = slug ? `/wiki/${slug}` : '/wiki'; }}
-                      onToast={setToast}
-                      onError={onError}
-                    />
-                  </Suspense>
-                </Box>
+              <ViewSlot active={view === 'chat'} freezeOnHide>
+                <ChatPage
+                  sessionId={sessionId}
+                  live={live}
+                  models={models}
+                  modelLabels={modelLabels}
+                  modelHints={modelHints}
+                  defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
+                  effortLevels={config?.effort_levels ?? {}}
+                  showThinking={config?.settings.show_thinking ?? false}
+                  autoContinue={config?.settings.auto_continue ?? true}
+                  focusSeq={focusSeq}
+                  isMobile={isMobile}
+                  actions={actions}
+                  onOpen={openChat}
+                  onNew={startNew}
+                  onInspect={setInspect}
+                  onOpenDrawer={() => setDrawerOpen(true)}
+                  attempt={attempt}
+                  onError={onError}
+                  desktopPlugin={findDesktopPlugin(plugins)}
+                  onOpenPlugin={(id) => navigate('plugin', id)}
+                  onStartPluginChat={startPluginChat}
+                  onToast={setToast}
+                  onPalette={openPalette}
+                />
+              </ViewSlot>
+              {auth === 'ready' && (
+                <>
+                  {visitedViews.has('groups') && (
+                    <ViewSlot active={view === 'groups'}>
+                      <Suspense fallback={<ViewFallback />}>
+                        <PeersView
+                          active={view === 'groups'}
+                          isMobile={isMobile}
+                          models={models}
+                          modelLabels={modelLabels}
+                          statusVersion={live.peerStatusVersion}
+                          lastMessage={live.lastPeerMessage}
+                          lastError={live.lastPeerError}
+                          typing={live.peerTyping}
+                          team={team}
+                          onStartChat={startPluginChat}
+                          onOpenWiki={openWiki}
+                          onToast={setToast}
+                          onError={onError}
+                        />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('tasks') && (
+                    <ViewSlot active={view === 'tasks'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('usage') && (
+                    <ViewSlot active={view === 'usage'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('wiki') && (
+                    <ViewSlot active={view === 'wiki'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <WikiView isMobile={isMobile} onError={onError} />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('tools') && (
+                    <ViewSlot active={view === 'tools'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedViews.has('settings') && (
+                    <ViewSlot active={view === 'settings'} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} />
+                      </Suspense>
+                    </ViewSlot>
+                  )}
+                  {visitedPlugins.map((pid) => (
+                    <ViewSlot key={pid} active={view === 'plugin' && pluginId === pid} freezeOnHide>
+                      <Suspense fallback={<ViewFallback />}>
+                        <PluginView
+                          pluginId={pid}
+                          plugin={plugins.find((p) => p.id === pid)}
+                          onStartChat={startPluginChat}
+                          onToast={setToast}
+                          onPalette={openPalette}
+                          onError={onError}
+                        />
+                      </Suspense>
+                    </ViewSlot>
+                  ))}
+                </>
               )}
-              {(visitedViews.includes('tasks') || view === 'tasks') && (
-                <Box sx={{ display: view === 'tasks' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />
-                  </Suspense>
-                </Box>
-              )}
-              {(visitedViews.includes('usage') || view === 'usage') && (
-                <Box sx={{ display: view === 'usage' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />
-                  </Suspense>
-                </Box>
-              )}
-              {(visitedViews.includes('wiki') || view === 'wiki') && (
-                <Box sx={{ display: view === 'wiki' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <WikiView isMobile={isMobile} onError={onError} />
-                  </Suspense>
-                </Box>
-              )}
-              {(visitedViews.includes('tools') || view === 'tools') && (
-                <Box sx={{ display: view === 'tools' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />
-                  </Suspense>
-                </Box>
-              )}
-              {(visitedViews.includes('settings') || view === 'settings') && (
-                <Box sx={{ display: view === 'settings' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} />
-                  </Suspense>
-                </Box>
-              )}
-              {[...new Set([...visitedPlugins, ...(view === 'plugin' && pluginId ? [pluginId] : [])])].map((pid) => (
-                <Box key={pid} sx={{ display: view === 'plugin' && pluginId === pid ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
-                  <Suspense fallback={<ViewFallback />}>
-                    <PluginView
-                      pluginId={pid}
-                      plugin={plugins.find((p) => p.id === pid)}
-                      onStartChat={startPluginChat}
-                      onToast={setToast}
-                      onPalette={openPalette}
-                      onError={onError}
-                    />
-                  </Suspense>
-                </Box>
-              ))}
             </>
           )}
           {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
@@ -557,7 +610,7 @@ export function App() {
           <CommandPalette open={paletteOpen} commands={commands} sessions={sessions} currentId={view === 'chat' ? sessionId : null} onClose={() => setPaletteOpen(false)} onSelect={openSession} />
         </Suspense>
       )}
-      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={(n) => { setBell(null); markRead([n]); openSession(n.session_id); }} onDismiss={(n) => { dismissNotices([n]); setUndoNotice(n); }} onReadAll={() => markRead(notices)} onClose={() => setBell(null)} />
+      <NoticePanel anchor={bell} isMobile={isMobile} notices={notices} onOpen={handleOpenNotice} onDismiss={handleDismissNotice} onReadAll={handleReadAllNotices} onClose={handleCloseNotices} />
       <AuthDialog open={auth === 'locked'} onUnlocked={() => setAuth('ready')} />
       <ConfirmDialog open={Boolean(deleting)} title="Delete this session?" body={`“${deleting?.title}” and all of its messages are permanently deleted, and disappear from search.`} confirmLabel="Delete" onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
       <Dialog open={Boolean(renaming)} onClose={() => setRenaming(null)} maxWidth="xs" fullWidth>

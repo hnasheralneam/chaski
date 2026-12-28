@@ -48,7 +48,7 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
   const waits = (s: Session) => s.status === 'waiting' || asking.has(s.id);
 
   return (
-    <Stack sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
+    <Stack component="aside" aria-label="Sessions" sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
         <Typography variant="h5">Chaski</Typography>
         <Box sx={{ flex: 1 }} />
@@ -66,7 +66,7 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
 
       <List dense sx={{ flex: 1, overflow: 'auto', px: 1.25, pt: 0 }}>
         {loaded && sessions.length === 0 && (
-          <Typography variant="body2" color="text.secondary" sx={{ px: 1.5 }}>
+          <Typography component="li" variant="body2" color="text.secondary" sx={{ listStyle: 'none', px: 1.5 }}>
             No sessions yet. Send a message to start one.
           </Typography>
         )}

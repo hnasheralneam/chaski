@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Attachment, QueuedMessage, SessionDetail, SessionEvent } from '../types';
 
 /** A message on its way: shown at once, until the server's own copy takes its place. */
@@ -21,6 +21,12 @@ const same = (p: Pending, text: string) => text.trim() === p.text;
 
 export function usePending(sessionId: string | null, detail: SessionDetail | null) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const graceTimersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => () => {
+    for (const id of graceTimersRef.current) window.clearTimeout(id);
+    graceTimersRef.current.clear();
+  }, []);
 
   const begin = useCallback((text: string, attachments: Attachment[], after: number, queued: boolean) => {
     const event: SessionEvent = { id: -1, session_id: sessionId ?? '', seq: after + 1, kind: 'user/message', source: 'web', payload: { content: text, attachments }, created_at: new Date().toISOString() };
@@ -31,7 +37,13 @@ export function usePending(sessionId: string | null, detail: SessionDetail | nul
       /** The session now exists. */
       in: (id: string) => setPending((now) => (mine(now) ? { ...p, sessionId: id } : now)),
       /** The server took the message. */
-      taken: () => { window.setTimeout(() => setPending((now) => (mine(now) ? null : now)), GRACE_MS); },
+      taken: () => {
+        const timer = window.setTimeout(() => {
+          graceTimersRef.current.delete(timer);
+          setPending((now) => (mine(now) ? null : now));
+        }, GRACE_MS);
+        graceTimersRef.current.add(timer);
+      },
       failed: () => setPending((now) => (mine(now) ? null : now)),
     };
   }, [sessionId]);

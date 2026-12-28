@@ -6,6 +6,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import HistoryIcon from '@mui/icons-material/History';
 import ShareIcon from '@mui/icons-material/GroupAddOutlined';
 import { api } from '../api';
+import { useViewActive } from '../hooks/useViewActive';
 import { LruCache } from '../lib/cache';
 import type { PeerGrant, SharedPageInfo, SharedSpace } from '../types';
 import { m3Tokens, mono } from '../theme/m3';
@@ -21,6 +22,9 @@ interface Props {
 const toSlug = (s: string) => s.trim().toLowerCase().replace(/\.md$/, '').replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
 
 export function WikiView({ isMobile, onError }: Props) {
+  const viewActive = useViewActive();
+  const wasActiveRef = useRef(viewActive);
+  const openRef = useRef<(target: string) => Promise<void>>(async () => {});
   const [pages, setPages] = useState<string[] | null>(null);
   const [shared, setShared] = useState<SharedSpace[]>([]);
   /** Where a new page goes: a space, or '' for a personal page. */
@@ -30,6 +34,8 @@ export function WikiView({ isMobile, onError }: Props) {
   const [info, setInfo] = useState<SharedPageInfo | null>(null);
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
   const [slug, setSlug] = useState('');
+  const activeSlugRef = useRef(slug);
+  activeSlugRef.current = slug;
   const [saved, setSaved] = useState('');
   const [draft, setDraft] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
@@ -55,10 +61,10 @@ export function WikiView({ isMobile, onError }: Props) {
         if (target.includes('/')) {
           const [sp, pg] = target.split('/');
           if (r.shared?.some((s) => s.slug === sp && s.pages.includes(pg))) {
-            void open(target);
+            void openRef.current(target);
           }
         } else if (r.pages?.includes(target)) {
-          void open(target);
+          void openRef.current(target);
         } else if (r.shared?.some((s) => s.slug === target)) {
           setNewSpace(target);
           const heading = 'wiki-space-' + target;
@@ -72,6 +78,13 @@ export function WikiView({ isMobile, onError }: Props) {
   }, [onError]);
 
   useEffect(() => { loadList(); }, [loadList]);
+
+  // Refresh the page list when returning to the cached Wiki view so agent edits appear.
+  useEffect(() => {
+    const returned = viewActive && !wasActiveRef.current;
+    wasActiveRef.current = viewActive;
+    if (returned) void loadList();
+  }, [viewActive, loadList]);
 
   const pageCache = useRef(new LruCache<string, { content: string; info: SharedPageInfo | null }>(50));
   const opening = useRef('');
@@ -104,6 +117,7 @@ export function WikiView({ isMobile, onError }: Props) {
       if (!cached) onError(e);
     }
   }, [onError]);
+  openRef.current = open;
   const requestOpen = useCallback((target: string) => (dirty ? setLeaveTo(target) : open(target)), [dirty, open]);
 
   // Respond to #/wiki/... hash navigation while WikiView stays mounted.
@@ -141,13 +155,19 @@ export function WikiView({ isMobile, onError }: Props) {
 
   const save = async () => {
     if (draft === null) return;
+    const saveSlug = slug;
+    const saveDraft = draft;
     try {
-      const r = await api.wikiWrite(slug, draft, info?.version);
+      const r = await api.wikiWrite(saveSlug, saveDraft, info?.version);
       const nextInfo = r.version ? { version: r.version, updated_by: r.updated_by || '', updated_at: r.updated_at || '' } : null;
-      pageCache.current.set(slug, { content: draft, info: nextInfo });
+      pageCache.current.set(saveSlug, { content: saveDraft, info: nextInfo });
+      if (activeSlugRef.current !== saveSlug) {
+        loadList();
+        return;
+      }
       setInfo(nextInfo);
-      setSaved(draft);
-      setDraft((now) => (now === draft ? null : now)); // keep what was typed meanwhile
+      setSaved(saveDraft);
+      setDraft((now) => (now === saveDraft ? null : now)); // keep what was typed meanwhile
       loadList();
     } catch (e) {
       onError(e);
@@ -178,7 +198,7 @@ export function WikiView({ isMobile, onError }: Props) {
 
   const list = (
     <Stack sx={{ width: isMobile ? '100%' : 280, height: '100%', flexShrink: 0, bgcolor: m3Tokens.canvas }}>
-      <Stack justifyContent="center" sx={{ px: 2.5, height: 64, flexShrink: 0 }}><Typography variant="h5">Wiki</Typography></Stack>
+      <Stack justifyContent="center" sx={{ px: 2.5, height: 64, flexShrink: 0 }}><Typography component="h1" variant="h5">Wiki</Typography></Stack>
       <Stack direction="row" alignItems="center" sx={{ mx: 1.5, mb: 1, pl: 1.75, pr: 0.5, height: 44, borderRadius: '22px', bgcolor: m3Tokens.surface }}>
         <InputBase fullWidth placeholder="New page name" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} inputProps={{ 'aria-label': 'New page name' }} sx={{ fontSize: 14 }} />
         <IconButton size="small" aria-label="Create page" disabled={!toSlug(newName)} onClick={create}><AddIcon fontSize="small" /></IconButton>
@@ -197,7 +217,7 @@ export function WikiView({ isMobile, onError }: Props) {
           </ListItemButton>
         ))}
         {pages?.length === 0 && (
-          <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, pt: 1 }}>
+          <Typography component="li" variant="body2" color="text.secondary" sx={{ listStyle: 'none', px: 1.5, pt: 1 }}>
             No pages yet. Chaski lists page names in every new session, so facts you keep here carry over.
           </Typography>
         )}
@@ -224,7 +244,7 @@ export function WikiView({ isMobile, onError }: Props) {
           <Stack direction="row" alignItems="center" spacing={1} sx={{ height: { xs: 64, md: 76 }, flexShrink: 0, px: { xs: 1, md: 3 } }}>
             {isMobile && <IconButton aria-label="Back to pages" onClick={() => requestOpen('')}><BackIcon /></IconButton>}
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="h6" noWrap>{slug}</Typography>
+              <Typography component={isMobile ? 'h1' : 'h2'} variant="h6" noWrap>{slug}</Typography>
               {isShared && (
                 <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
                   {info ? `Shared · last saved by ${info.updated_by}, ${new Date(info.updated_at).toLocaleString()}` : 'Shared · visible to others once you save'}

@@ -40,20 +40,17 @@ function buildSrcDoc(code: string, kind: GraphicKind, id: string, scheme: Scheme
   const reporter = heightReporter(id);
 
   if (kind === 'svg') {
-    return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}<style>${css}
-${SVG_CSS}</style></head><body><div id="__chaski_root">${code}</div>${reporter}</body></html>`;
+    return `<!doctype html><meta charset="utf-8">${cspMeta}<style>${css}
+${SVG_CSS}</style><div id="__chaski_root">${code}</div>${reporter}`;
   }
 
+  // Always prepend CSP at byte 0 so incomplete HTML or comments cannot bypass it.
   if (/^\s*(<!doctype\s+html|<html[\s>])/i.test(code)) {
-    const headInject = `<meta charset="utf-8">${cspMeta}<style>${css}</style>`;
-    let doc = /<head[\s>]/i.test(code)
-      ? code.replace(/<head([^>]*)>/i, `<head$1>${headInject}`)
-      : code.replace(/<html([^>]*)>/i, `<html$1><head>${headInject}</head>`);
-    doc = /<\/body>/i.test(doc) ? doc.replace(/<\/body>/i, `${reporter}</body>`) : `${doc}${reporter}`;
-    return doc;
+    const stripped = code.replace(/^\s*<!doctype\s+html[^>]*>/i, '');
+    return `<!doctype html><meta charset="utf-8">${cspMeta}<style>${css}</style>${stripped}${reporter}`;
   }
 
-  return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}<style>${css}</style></head><body><div id="__chaski_root">${code}</div>${reporter}</body></html>`;
+  return `<!doctype html><meta charset="utf-8">${cspMeta}<style>${css}</style><div id="__chaski_root">${code}</div>${reporter}`;
 }
 
 /** The code with its workspace images embedded, or null while they load, and the paths that could not be loaded. */

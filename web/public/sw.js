@@ -26,6 +26,15 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+const MAX_ASSET_ENTRIES = 80;
+
+async function trimAssetCache(cache) {
+  const keys = await cache.keys();
+  const assets = keys.filter((req) => new URL(req.url).pathname.startsWith('/assets/'));
+  if (assets.length <= MAX_ASSET_ENTRIES) return;
+  await Promise.all(assets.slice(0, assets.length - MAX_ASSET_ENTRIES).map((req) => cache.delete(req)));
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -38,7 +47,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && (url.pathname === '/' || url.pathname === '/index.html')) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put('/', copy)).catch(() => {});
           }
@@ -57,11 +66,14 @@ self.addEventListener('fetch', (e) => {
           .then((res) => {
             if (res.ok) {
               const copy = res.clone();
-              caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+              caches.open(CACHE).then(async (c) => {
+                await c.put(req, copy);
+                if (url.pathname.startsWith('/assets/')) await trimAssetCache(c);
+              }).catch(() => {});
             }
             return res;
           })
-          .catch(() => cached);
+          .catch(() => cached || Response.error());
         return cached || fetched;
       }),
     );
@@ -72,8 +84,13 @@ const pages = () => self.clients.matchAll({ type: 'window', includeUncontrolled:
 
 // Browsers revoke a subscription that receives messages without showing them, so only a visible page is an excuse.
 self.addEventListener('push', (e) => {
-  const n = e.data?.json() ?? {};
   e.waitUntil((async () => {
+    let n = {};
+    try {
+      n = e.data?.json() ?? {};
+    } catch {
+      n = {};
+    }
     const looking = (await pages()).some((c) => c.visibilityState === 'visible' && c.focused);
     if (looking && n.tag !== 'test') return;
     await self.registration.showNotification(n.title || 'Chaski', {

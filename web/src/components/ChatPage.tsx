@@ -1,15 +1,17 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Stack, Typography, useMediaQuery } from '@mui/material';
 import { api, type NewSession } from '../api';
 import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
+import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
-import { NEW_SESSION, restoreDraft } from '../lib/drafts';
+import { NEW_SESSION, readDraft, restoreDraft, writeDraft } from '../lib/drafts';
+import type { Tip } from '../lib/tips';
 import type { Unsent } from '../lib/recovery';
 import { parseCommand } from '../lib/commands';
 import { activeEvents, currentTodos } from '../lib/turns';
 import { m3Tokens, segmented } from '../theme/m3';
-import type { Attachment, PluginSummary, Session, SessionEvent } from '../types';
+import type { Attachment, PluginSummary, Session, SessionDetail, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
 import type { AsideQuestion } from './AsideCard';
 import { CredentialCard } from './CredentialCard';
@@ -24,6 +26,7 @@ import type { SessionActions } from './SessionMenu';
 import { SessionOptions, type Options } from './SessionOptions';
 import { Emblem, Loader } from './Shapes';
 import { StartOverview } from './StartOverview';
+import { StartTips } from './StartTips';
 import { useAppearance } from '../theme/appearance';
 import { Backdrop } from './Backdrop';
 import type { ChatActions } from './TurnView';
@@ -63,6 +66,51 @@ interface Props {
 
 const loadChatView = () => import('./ChatView');
 const ChatView = lazy(() => loadChatView().then((m) => ({ default: m.ChatView })));
+
+const MAX_CACHED_SESSIONS = 4;
+const ACTIVE_CHAT_SX = { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 } as const;
+const HIDDEN_CHAT_SX = { display: 'none' } as const;
+
+interface CachedChat {
+  key: string;
+  sessionId: string;
+  focusSeq?: number;
+  detail: SessionDetail;
+  events: SessionEvent[];
+}
+
+interface CachedChatSlotProps {
+  active: boolean;
+  detail: SessionDetail;
+  events: SessionEvent[];
+  showThinking: boolean;
+  models: string[];
+  modelLabels: Record<string, string>;
+  actions: ChatActions;
+  pending?: SessionEvent;
+  loadingOlder: boolean;
+  children: React.ReactNode;
+}
+
+/** Keeps a recently viewed ChatView mounted while hidden, and skips re-rendering on return if nothing changed. */
+const CachedChatSlot = memo(
+  function CachedChatSlot({ children }: CachedChatSlotProps) {
+    return <>{children}</>;
+  },
+  (prev, next) => {
+    if (!next.active) return true;
+    return (
+      prev.detail === next.detail &&
+      prev.events === next.events &&
+      prev.showThinking === next.showThinking &&
+      prev.models === next.models &&
+      prev.modelLabels === next.modelLabels &&
+      prev.actions === next.actions &&
+      prev.pending === next.pending &&
+      prev.loadingOlder === next.loadingOlder
+    );
+  },
+);
 const AsideCard = lazy(() => import('./AsideCard').then((m) => ({ default: m.AsideCard })));
 const FilesPanel = lazy(() => import('./FilesPanel').then((m) => ({ default: m.FilesPanel })));
 const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m.UserMessage })));
@@ -79,6 +127,8 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const [aside, setAside] = useState<AsideQuestion | null>(null);
   const closeAside = useCallback(() => setAside(null), []);
+  // Incremented when a start-page tip fills the composer, so it takes the cursor.
+  const [focusTick, setFocusTick] = useState(0);
   const all = detail?.events;
   const events = useMemo(() => (all ? activeEvents(all) : NO_EVENTS), [all]);
   const desktop = useMemo(() => desktopUsage(events), [events]);
@@ -90,6 +140,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   useEffect(() => {
     setDesktopOpen(false);
+    setFilesOpen(false);
     lastSeenDesktopRef.current = { sessionId, seq: 0 };
   }, [sessionId]);
 
@@ -210,6 +261,12 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     await api.sendMessage(id, { text: 'Approved. Execute the plan.', mode: 'queue' });
   });
   const stop = (target: string) => attempt(() => api.stopSession(target));
+  // A tip puts its prompt in the draft, after anything already typed; the user reviews and sends.
+  const pickTip = (tip: Tip) => {
+    const draft = readDraft(NEW_SESSION);
+    writeDraft(NEW_SESSION, { ...draft, text: draft.text.trim() ? `${draft.text}\n${tip.prompt}` : tip.prompt });
+    setFocusTick((t) => t + 1);
+  };
   const recent = [...new Set([defaults.workspace_path, ...sessions.map((s) => s.workspace_path)])];
 
   const dock = (
@@ -283,6 +340,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           draftId={sessionId ?? NEW_SESSION}
           busy={busy}
           locked={!sessionId && Boolean(pending)}
+          focusTick={focusTick}
           onSend={send}
           onStop={() => sessionId && stop(sessionId)}
           onAside={ask}
@@ -300,6 +358,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         <Typography component="p" variant="h3" sx={{ textAlign: 'center', fontSize: { xs: 34, md: 46 } }}>What needs doing?</Typography>
       </Stack>
       {dock}
+      <StartTips onPick={pickTip} />
       <StartOverview sessions={sessions} approvals={asked} folder={options.workspace_path} onOpen={onOpen} onFolder={(workspace_path) => change({ workspace_path })} />
     </Stack>
   );
@@ -316,6 +375,27 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     </>
   );
 
+  const viewActive = useViewActive();
+  const cachedChatsRef = useRef<CachedChat[]>([]);
+  const cachedOrderRef = useRef<string[]>([]);
+  const activeChatKey = sessionId ? `${sessionId}-${focusSeq ?? ''}` : '';
+  const showingChat = Boolean(sessionId && detail && detail.session.id === sessionId);
+  if (showingChat && detail) {
+    const idx = cachedChatsRef.current.findIndex((c) => c.key === activeChatKey);
+    const entry: CachedChat = { key: activeChatKey, sessionId: sessionId!, focusSeq, detail, events };
+    if (idx >= 0) {
+      cachedChatsRef.current[idx] = entry;
+    } else {
+      cachedChatsRef.current = [...cachedChatsRef.current, entry];
+    }
+    const order = cachedOrderRef.current.filter((k) => k !== activeChatKey);
+    order.push(activeChatKey);
+    while (order.length > MAX_CACHED_SESSIONS) {
+      const oldest = order.shift()!;
+      cachedChatsRef.current = cachedChatsRef.current.filter((c) => c.key !== oldest);
+    }
+    cachedOrderRef.current = order;
+  }
   const desktopPanel = canShowDesktop && desktopPlugin ? (
     <DesktopPanel
       open={desktopOpen}
@@ -346,28 +426,67 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           desktopOpen={desktopOpen}
           desktopActive={desktop.active}
         />
-        {!detail && !loadError && opening ? opening : !sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : detail ? (
-          <>
-            {detail.header_outdated && (
-              <Box sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1, flexShrink: 0 }}>
-                <Stack role="status" direction="row" alignItems="center" spacing={2} sx={{ px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
-                  <Typography variant="body2" sx={{ flex: 1 }}>This session still uses an older prompt or tool set.</Typography>
-                  <Button size="small" color="inherit" onClick={() => actions.reloadTools(detail.session)}>Reload</Button>
-                </Stack>
-              </Box>
-            )}
-            <Suspense fallback={<Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>}>
-              <ChatView key={`${sessionId}-${focusSeq ?? ''}`} detail={detail} events={events} live={live.live} focusSeq={focusSeq} showThinking={showThinking} models={models} modelLabels={modelLabels} actions={chatActions} pending={pending && !pending.queued ? pending.event : undefined} loadingOlder={live.loadingOlder} onLoadOlder={live.loadOlder} />
-            </Suspense>
-            {dock}
-            {filesOpen && (
-              <Suspense fallback={null}><FilesPanel open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} /></Suspense>
-            )}
-          </>
-        ) : loadError ? (
-          <LoadError error={loadError} onRetry={refreshDetail} onNew={onNew} />
-        ) : (
+        {!showingChat && !loadError && opening ? opening : null}
+        {!sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : null}
+        {sessionId && !showingChat && !loadError && !opening ? (
           <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>
+        ) : null}
+        {sessionId && !showingChat && loadError ? (
+          <LoadError error={loadError} onRetry={refreshDetail} onNew={onNew} />
+        ) : null}
+        {showingChat && detail?.header_outdated && (
+          <Box sx={{ width: '100%', maxWidth: 848, mx: 'auto', px: { xs: 1.5, md: 3 }, pb: 1, flexShrink: 0 }}>
+            <Stack role="status" direction="row" alignItems="center" spacing={2} sx={{ px: 2, py: 1, borderRadius: 3, bgcolor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer }}>
+              <Typography variant="body2" sx={{ flex: 1 }}>This session still uses an older prompt or tool set.</Typography>
+              <Button size="small" color="inherit" onClick={() => actions.reloadTools(detail.session)}>Reload</Button>
+            </Stack>
+          </Box>
+        )}
+        <Box sx={showingChat ? ACTIVE_CHAT_SX : HIDDEN_CHAT_SX}>
+          {cachedChatsRef.current.map((entry) => {
+            const isCurrent = showingChat && entry.key === activeChatKey;
+            const d = isCurrent ? detail! : entry.detail;
+            const evs = isCurrent ? events : entry.events;
+            const curPending = isCurrent && pending && !pending.queued ? pending.event : undefined;
+            const curLoadingOlder = isCurrent ? live.loadingOlder : false;
+            return (
+              <Box key={entry.key} sx={isCurrent ? ACTIVE_CHAT_SX : HIDDEN_CHAT_SX}>
+                <ViewActiveContext.Provider value={viewActive && isCurrent}>
+                  <CachedChatSlot
+                    active={isCurrent}
+                    detail={d}
+                    events={evs}
+                    showThinking={showThinking}
+                    models={models}
+                    modelLabels={modelLabels}
+                    actions={chatActions}
+                    pending={curPending}
+                    loadingOlder={curLoadingOlder}
+                  >
+                    <Suspense fallback={<Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>}>
+                      <ChatView
+                        detail={d}
+                        events={evs}
+                        live={live.live}
+                        focusSeq={entry.focusSeq}
+                        showThinking={showThinking}
+                        models={models}
+                        modelLabels={modelLabels}
+                        actions={chatActions}
+                        pending={curPending}
+                        loadingOlder={curLoadingOlder}
+                        onLoadOlder={isCurrent ? live.loadOlder : undefined}
+                      />
+                    </Suspense>
+                  </CachedChatSlot>
+                </ViewActiveContext.Provider>
+              </Box>
+            );
+          })}
+        </Box>
+        {showingChat && dock}
+        {showingChat && detail && filesOpen && (
+          <Suspense fallback={null}><FilesPanel key={detail.session.id} open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} /></Suspense>
         )}
       </Stack>
       {desktopPanel}

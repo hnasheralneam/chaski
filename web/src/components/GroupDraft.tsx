@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SendIcon from '@mui/icons-material/Send';
@@ -13,9 +13,15 @@ export function GroupDraft({ events, managed, ask }: {
   managed: boolean;
   ask: () => void;
 }) {
-  const first = events.find((e) => e.kind === 'user/message')?.payload.content;
-  const match = typeof first === 'string' && /^(#\/groups\/([\w-]+)\/([\w%.-]+)\/\d+)\n\nFrom ([^\n]+)/.exec(first);
-  const answer = events.slice().reverse().find((e) => e.kind === 'assistant/message' && e.payload.content && !e.payload.tool_calls?.length);
+  const first = useMemo(() => events.find((e) => e.kind === 'user/message')?.payload.content, [events]);
+  const match = useMemo(() => (typeof first === 'string' ? /^(#\/groups\/([\w-]+)\/([\w%.-]+)\/\d+)\n\nFrom ([^\n]+)/.exec(first) : null), [first]);
+  const answer = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e.kind === 'assistant/message' && e.payload.content && !e.payload.tool_calls?.length) return e;
+    }
+    return undefined;
+  }, [events]);
   const [mode, setMode] = useState<'reply' | 'wiki'>();
   const [draft, setDraft] = useState('');
   const [channel, setChannel] = useState('');

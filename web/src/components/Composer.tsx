@@ -22,6 +22,8 @@ interface Props {
   busy: boolean;
   /** Nothing can be sent for the moment. */
   locked?: boolean;
+  /** Incremented to pull the cursor into the field, e.g. after a suggestion filled the draft. */
+  focusTick?: number;
   /** Pickers shown next to the attach button. */
   options: ReactNode;
   /** Takes over the message. One that cannot be sent goes back into the draft. */
@@ -32,7 +34,7 @@ interface Props {
   onError: (e: unknown) => void;
 }
 
-export function Composer({ draftId, busy, locked = false, options, onSend, onStop, onAside, onError }: Props) {
+export function Composer({ draftId, busy, locked = false, focusTick = 0, options, onSend, onStop, onAside, onError }: Props) {
   const { text, files } = useDraft(draftId);
   // Changes go through the kept draft, so an upload or a send that finishes after the user moved on still counts.
   const update = (change: (d: MessageDraft) => Partial<MessageDraft>) => {
@@ -47,6 +49,8 @@ export function Composer({ draftId, busy, locked = false, options, onSend, onSto
   const field = useRef<HTMLTextAreaElement>(null);
   // Continue a restored draft at its end.
   useEffect(() => { const end = field.current?.value.length ?? 0; field.current?.setSelectionRange(end, end); }, []);
+  // A suggestion that filled the draft hands the cursor over, so it can be edited or sent at once.
+  useEffect(() => { if (focusTick > 0) field.current?.focus(); }, [focusTick]);
 
   const command = parseCommand(text);
   const suggested = completions(text);

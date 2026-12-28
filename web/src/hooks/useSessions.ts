@@ -90,7 +90,17 @@ export function useSessions(
   const [lastPeerError, setLastPeerError] = useState<PeerErrorEvent | null>(null);
   const [peerTyping, setPeerTyping] = useState<Record<string, (PeerTypingEvent & { at: number })[]>>({});
   const typingPruneTimers = useRef<Map<string, number>>(new Map());
+  const sessionsRequestRef = useRef(0);
+  const detailRequestRef = useRef(0);
+  const loadOlderRequestRef = useRef(0);
+  const lastPeerEventAtRef = useRef(0);
   const [connected, setConnected] = useState(true);
+
+  const nextPeerEventAt = useCallback(() => {
+    const next = Math.max(Date.now(), lastPeerEventAtRef.current + 1);
+    lastPeerEventAtRef.current = next;
+    return next;
+  }, []);
 
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
@@ -106,6 +116,7 @@ export function useSessions(
   const detailCacheRef = useRef(new LruCache<string, SessionDetail>(20));
 
   const retryRef = useRef<number | undefined>(undefined);
+  const attemptedFocusRef = useRef<{ id: string; seq: number } | null>(null);
   // What the next delta fetch should ask the server to check, because the events that answer it arrived since.
   const checkRef = useRef(false);
   const childrenRef = useRef(false);
@@ -129,12 +140,15 @@ export function useSessions(
   };
 
   const refreshSessions = useCallback(async () => {
+    const req = ++sessionsRequestRef.current;
     try {
       const r = await api.listSessions(archivedRef.current);
+      if (req !== sessionsRequestRef.current) return;
       setSessions((r.sessions || []).sort(byRecent));
       setApprovals(r.approvals ?? []);
       setLoaded(true);
     } catch (e) {
+      if (req !== sessionsRequestRef.current) return;
       onError(e);
     }
   }, [onError]);
@@ -143,31 +157,62 @@ export function useSessions(
     clearTimeout(retryRef.current);
     const id = activeRef.current;
     if (!id) return;
+    const req = ++detailRequestRef.current;
     const committed = commitRef.current;
+    const wantCheck = checkRef.current;
+    const wantChildren = childrenRef.current;
+    checkRef.current = false;
+    childrenRef.current = false;
     try {
+      const fSeq = focusSeqRef.current ?? 0;
       const have = detailRef.current?.session.id === id ? detailRef.current : null;
-      const next = have
-        ? await api.getSession(id, have.events[have.events.length - 1]?.seq, have.session.request_header?.header_hash, 0, 0, { check: checkRef.current, children: childrenRef.current })
-        : await api.getSession(id, 0, '', 150, focusSeqRef.current ?? 0);
-      checkRef.current = false;
-      childrenRef.current = false;
-      if (activeRef.current !== id) return;
+      const focusTried = attemptedFocusRef.current?.id === id && attemptedFocusRef.current?.seq === fSeq;
+      const missingFocus = fSeq > 0 && !focusTried && (!have || !have.events.some((e) => e.seq === fSeq));
+      const next = have && !missingFocus
+        ? await api.getSession(id, have.events[have.events.length - 1]?.seq, have.session.request_header?.header_hash, 0, 0, { check: wantCheck, children: wantChildren })
+        : await api.getSession(id, 0, '', 150, fSeq);
+      if (activeRef.current !== id || req !== detailRequestRef.current) return;
+      if (fSeq > 0 && (!have || missingFocus)) {
+        attemptedFocusRef.current = { id, seq: fSeq };
+      }
       setLoadError(null);
       next.events = next.events || [];
       // Events are immutable, so keep existing objects and let memoized rows skip rendering.
       setDetail((prev) => {
-        const merged = prev?.session.id !== id
+        const merged = prev?.session.id !== id || missingFocus
           ? next
           : (() => {
               const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
+              const newEvents = next.events.filter((e) => e.seq > lastSeq);
+              const nextHeaderOutdated = next.header_outdated ?? prev.header_outdated;
+              const sameSession =
+                prev.session.status === next.session.status &&
+                prev.session.updated_at === next.session.updated_at &&
+                prev.session.seen_at === next.session.seen_at &&
+                prev.session.title === next.session.title &&
+                prev.session.last_seq === next.session.last_seq &&
+                prev.session.model_alias === next.session.model_alias &&
+                prev.session.effort === next.session.effort &&
+                prev.session.approval === next.session.approval;
+              if (
+                newEvents.length === 0 &&
+                sameSession &&
+                nextHeaderOutdated === prev.header_outdated &&
+                (prev.approvals?.length ?? 0) === (next.approvals?.length ?? 0) &&
+                (prev.queue?.length ?? 0) === (next.queue?.length ?? 0) &&
+                (prev.children?.length ?? 0) === (next.children?.length ?? 0) &&
+                (prev.jobs?.length ?? 0) === (next.jobs?.length ?? 0)
+              ) {
+                return prev;
+              }
               const session = { ...next.session, request_header: next.session.request_header ?? prev.session.request_header };
               return {
                 ...next,
                 session,
                 has_more: prev.has_more,
-                header_outdated: next.header_outdated ?? prev.header_outdated,
+                header_outdated: nextHeaderOutdated,
                 children: next.children ?? prev.children,
-                events: [...prev.events, ...next.events.filter((e) => e.seq > lastSeq)],
+                events: newEvents.length === 0 ? prev.events : [...prev.events, ...newEvents],
               };
             })();
         detailCacheRef.current.set(id, merged);
@@ -176,7 +221,13 @@ export function useSessions(
       // Opening the session marks it read in the list right away.
       if (next.session.seen_at) {
         const seenAt = next.session.seen_at;
-        setSessions((list) => list.map((s) => (s.id === id ? { ...s, seen_at: seenAt } : s)));
+        setSessions((list) => {
+          const i = list.findIndex((s) => s.id === id);
+          if (i < 0 || list[i].seen_at === seenAt) return list;
+          const copy = list.slice();
+          copy[i] = { ...copy[i], seen_at: seenAt };
+          return copy;
+        });
       }
       // Drop only the streamed prefix that is now persisted; newer deltas belong to the next step.
       if (committed) {
@@ -186,7 +237,9 @@ export function useSessions(
         commitRef.current = later === committed || !later ? null : { text: later.text.slice(committed.text.length), thinking: later.thinking.slice(committed.thinking.length) };
       }
     } catch (e) {
-      if (activeRef.current !== id) return;
+      if (activeRef.current !== id || req !== detailRequestRef.current) return;
+      checkRef.current = checkRef.current || wantCheck;
+      childrenRef.current = childrenRef.current || wantChildren;
       if (e instanceof UnauthorizedError) {
         onError(e);
         return;
@@ -229,11 +282,12 @@ export function useSessions(
     const id = activeRef.current;
     const firstSeq = cur?.events[0]?.seq;
     if (!id || !cur || cur.session.id !== id || !cur.has_more || !firstSeq || loadingOlderRef.current) return;
+    const req = ++loadOlderRequestRef.current;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
       const older = await api.getOlderEvents(id, firstSeq, 150);
-      if (activeRef.current !== id) return;
+      if (activeRef.current !== id || req !== loadOlderRequestRef.current) return;
       const incoming = older.events || [];
       setDetail((prev) => {
         if (prev?.session.id !== id) return prev;
@@ -243,17 +297,22 @@ export function useSessions(
         return merged;
       });
     } catch (e) {
+      if (activeRef.current !== id || req !== loadOlderRequestRef.current) return;
       onError(e);
     } finally {
-      loadingOlderRef.current = false;
-      setLoadingOlder(false);
+      if (activeRef.current === id && req === loadOlderRequestRef.current) {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      }
     }
   }, [onError]);
 
   useEffect(() => {
+    attemptedFocusRef.current = null;
     outputRef.current = {};
     setStream(NOTHING);
     commitRef.current = null;
+    loadOlderRequestRef.current++;
     loadingOlderRef.current = false;
     setLoadingOlder(false);
     setLoadError(null);
@@ -263,8 +322,10 @@ export function useSessions(
       setDetail(null);
     } else if (activeId) {
       const cached = detailCacheRef.current.get(activeId) ?? null;
-      detailRef.current = cached;
-      setDetail(cached);
+      const fSeq = focusSeqRef.current ?? 0;
+      const usable = cached && (!fSeq || cached.events.some((e) => e.seq === fSeq)) ? cached : null;
+      detailRef.current = usable;
+      setDetail(usable);
       refreshDetail();
     } else {
       detailRef.current = null;
@@ -275,7 +336,7 @@ export function useSessions(
       clearTimeout(drawRef.current);
       drawRef.current = undefined;
     };
-  }, [ready, activeId, refreshDetail]);
+  }, [ready, activeId, focusSeq, refreshDetail]);
 
   useEffect(() => {
     if (!ready) return;
@@ -368,7 +429,7 @@ export function useSessions(
         case 'peer_message': {
           const d = ev.data as { server_id?: string; channel_id?: string; message?: PeerMessage } | undefined;
           if (d?.server_id && d?.channel_id && d?.message) {
-            setLastPeerMessage({ server_id: d.server_id, channel_id: d.channel_id, message: d.message, at: Date.now() });
+            setLastPeerMessage({ server_id: d.server_id, channel_id: d.channel_id, message: d.message, at: nextPeerEventAt() });
           }
           setPeersVersion((v) => v + 1);
           return;
@@ -376,7 +437,7 @@ export function useSessions(
         case 'peer_error': {
           const d = ev.data as { server_id?: string; code?: string; error?: string } | undefined;
           if (d?.error) {
-            setLastPeerError({ server_id: d.server_id || '', code: d.code || '', error: d.error, at: Date.now() });
+            setLastPeerError({ server_id: d.server_id || '', code: d.code || '', error: d.error, at: nextPeerEventAt() });
           }
           return;
         }
@@ -407,13 +468,14 @@ export function useSessions(
           return;
         }
         case 'pg_event': {
-          const now = new Date().toISOString();
           // A persisted event makes the session unread again unless it is the one open.
-          setSessions((list) =>
-            list.map((s) => (s.id === ev.session_id && !active
-              ? { ...s, updated_at: now, seen_at: undefined }
-              : s)).sort(byRecent));
-          if (active) {
+          if (!active) {
+            const now = new Date().toISOString();
+            setSessions((list) =>
+              list.map((s) => (s.id === ev.session_id
+                ? { ...s, updated_at: now, seen_at: undefined }
+                : s)).sort(byRecent));
+          } else {
             if (ev.data?.kind === 'assistant/message' || ev.data?.kind === 'run/interrupted') {
               commitRef.current = streamRef.current;
             }
@@ -447,6 +509,7 @@ export function useSessions(
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
         setNoticesVersion((v) => v + 1);
+        setPeerStatusVersion((v) => v + 1);
         setPeersVersion((v) => v + 1);
         queueList.schedule();
         queueDetail.schedule();
@@ -458,8 +521,9 @@ export function useSessions(
       queueDetail.cancel();
       for (const timer of typingPruneTimers.current.values()) window.clearTimeout(timer);
       typingPruneTimers.current.clear();
+      setPeerTyping({});
     };
-  }, [ready, refreshDetail, refreshSessions]);
+  }, [ready, refreshDetail, refreshSessions, nextPeerEventAt]);
 
   return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
 }

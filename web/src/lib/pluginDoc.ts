@@ -4,8 +4,9 @@ import type { Scheme, Tokens } from '../theme/m3';
 const ORIGIN = /^(https?|wss?):\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 
 /** The policy of a plugin's page. Scripts may connect only to the approved addresses. */
-export function pluginPolicy(network: string[]): string {
-  const connect = network.filter((n) => ORIGIN.test(n)).join(' ') || "'none'";
+export function pluginPolicy(network: string[], extraOrigins: string[] = []): string {
+  const allowed = [...network, ...extraOrigins].filter((n) => ORIGIN.test(n));
+  const connect = Array.from(new Set(allowed)).join(' ') || "'none'";
   return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src ${connect}; frame-src 'none'; form-action 'none'; base-uri 'none'`;
 }
 
@@ -43,7 +44,7 @@ input,textarea,select{font:inherit;color:var(--fg);background:var(--surface);bor
 a{color:var(--primary);}`;
 }
 
-const bridge = (frameId: string, network: string[]) => `<script>(function(){
+const bridge = (frameId: string, network: string[], vncProxy = '') => `<script>(function(){
 var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null);
 function send(type,data){parent.postMessage(Object.assign({type:'chaski-plugin-'+type,frameId:frameId},data),'*');}
 window.addEventListener('message',function(e){
@@ -66,6 +67,7 @@ window.addEventListener('keydown',function(e){
 });
 window.chaski={
   network:${JSON.stringify(network.filter((n) => ORIGIN.test(n)))},
+  vncProxy:${JSON.stringify(vncProxy)},
   call:function(action,args){
     return new Promise(function(resolve,reject){
       var reqId=++seq;pending[reqId]={resolve:resolve,reject:reject};
@@ -82,6 +84,19 @@ window.chaski={
  * The document of a plugin's frame. The policy, theme, and bridge come before everything the plugin wrote, so nothing
  * in it can run ahead of them. The parser merges a later <html>, <head>, or <body> tag into the document.
  */
-export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = []): string {
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network)}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId, network)}${html}`;
+export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = ''): string {
+  let extraOrigins: string[] = [];
+  if (vncProxy) {
+    try {
+      const u = new URL(vncProxy);
+      if ((u.protocol === 'ws:' || u.protocol === 'wss:') && ORIGIN.test(u.origin.toLowerCase())) {
+        extraOrigins = [u.origin.toLowerCase()];
+      } else {
+        vncProxy = '';
+      }
+    } catch {
+      vncProxy = '';
+    }
+  }
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy)}${html}`;
 }

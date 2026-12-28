@@ -39,7 +39,7 @@ export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
       aria-label="Approval needed"
       onKeyDown={(e) => {
         if (busy || e.nativeEvent.isComposing) return;
-        if (e.key === 'Escape') decide('deny');
+        if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) decide('deny');
         if (e.key === 'Enter' && e.target === card.current) decide('allow');
       }}
       sx={{ mb: 1, overflow: 'hidden', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainer, border: `2px solid ${m3Tokens.accent}`, '&:focus': { outline: `3px solid ${tint(m3Tokens.accent, 40)}` } }}
@@ -50,7 +50,7 @@ export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
         {more > 0 && <Typography variant="caption">{more} more after this</Typography>}
       </Stack>
       <Box sx={{ px: 2.25, pt: 1.75 }}>
-        <Typography variant="h6">{approval.reason || `Allow ${approval.tool}?`}</Typography>
+        <Typography component="h2" variant="h6">{approval.reason || `Allow ${approval.tool}?`}</Typography>
         <Typography variant="body2" color="text.secondary">Chaski wants to use {approval.tool}{approval.subject ? ':' : ', without any arguments.'}</Typography>
         {approval.description && <Typography variant="body2" sx={{ mt: 1, mb: 1.25, overflowWrap: 'anywhere' }}>{approval.tool !== 'coding_agent' && 'Its server says: '}{approval.description}</Typography>}
         {approval.subject && <Box component="pre" tabIndex={0} aria-label="What will run" sx={{ my: 1.25, p: 1.75, maxHeight: 180, overflow: 'auto', borderRadius: 4, bgcolor: m3Tokens.surface, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

@@ -50,7 +50,9 @@ export function CredentialCard({ approval, more, asker, onSave, onDecline }: Pro
         e.preventDefault();
         if (complete) run(() => onSave(values));
       }}
-      onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) run(onDecline); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) run(onDecline);
+      }}
       sx={{ mb: 1, overflow: 'hidden', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainer, border: `2px solid ${m3Tokens.accent}`, '&:focus': { outline: `3px solid ${tint(m3Tokens.accent, 40)}` } }}
     >
       <Stack role="alert" direction="row" alignItems="center" spacing={1} sx={{ px: 2.25, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }}>

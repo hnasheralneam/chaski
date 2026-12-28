@@ -9,7 +9,9 @@ import { m3Tokens } from '../theme/m3';
 
 export function TeamWelcome({ team, model }: { team?: TeamStatus; model?: string }) {
   const key = 'welcome:' + team?.username;
-  const [closed, setClosed] = useState(() => localStorage.getItem(key) === 'done');
+  const [closed, setClosed] = useState(() => {
+    try { return localStorage.getItem(key) === 'done'; } catch { return false; }
+  });
   const [channels, setChannels] = useState<{ name: string; href: string }[]>([]);
   const [failed, setFailed] = useState(false);
 
@@ -68,7 +70,7 @@ export function TeamWelcome({ team, model }: { team?: TeamStatus; model?: string
           </Typography>
         </Box>
         <Tooltip title="Dismiss">
-          <IconButton size="small" aria-label="Dismiss" onClick={() => { localStorage.setItem(key, 'done'); setClosed(true); }}>
+          <IconButton size="small" aria-label="Dismiss" onClick={() => { try { localStorage.setItem(key, 'done'); } catch { /* ignore */ } setClosed(true); }}>
             <CloseIcon fontSize="small" />
           </IconButton>
         </Tooltip>

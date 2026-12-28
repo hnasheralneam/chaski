@@ -212,6 +212,7 @@ export const SETTINGS_SECTIONS = [
   'Credentials',
   'Compaction',
   'Web access',
+  'Backup',
   'System',
   'Server problems',
 ] as const;
@@ -230,6 +231,7 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   Credentials: 'logins commands secrets password api key token server',
   Compaction: 'summarize summary context limit start at threshold recent messages keep shorten tool results bytes prune',
   'Web access': 'searxng web_search firecrawl web_read address url',
+  Backup: 'export import zip download restore move transfer another machine computer',
   System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only',
   'Server problems': 'errors log logs recent crash restart',
 };

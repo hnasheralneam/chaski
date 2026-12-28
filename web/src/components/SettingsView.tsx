@@ -10,6 +10,7 @@ import type { PluginSummary } from '../types';
 import { AppearanceSetting } from './AppearanceSetting';
 import { AccessTokenSetting } from './AccessTokenSetting';
 import { ApprovalRules } from './ApprovalRules';
+import { BackupSetting } from './BackupSetting';
 import { CopyButton } from './CopyButton';
 import { CredentialsSetting } from './CredentialsSetting';
 import { DiscordSetting } from './DiscordSetting';
@@ -187,7 +188,7 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
     </Box>
   );
 
-  const availableSections = updates ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.slice(1);
+  const availableSections = SETTINGS_SECTIONS.filter((s) => (s !== 'Updates' || updates) && (s !== 'Backup' || !system.managed));
   const dynamicKeywords: Partial<Record<SettingsSectionTitle, string>> = {
     ...SETTINGS_SECTION_KEYWORDS,
     Models: [
@@ -418,6 +419,10 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
             {text('SearXNG address', 'searxng', 'Used by web_search.', 'url')}
             {text('Firecrawl address', 'firecrawl', 'Used by web_read.', 'url')}
           </Stack>
+        </Section>}
+
+        {show('Backup') && <Section title="Backup" hint="Everything in one zip file: sessions, settings, tools, plugins, wiki, and the workspace. Use it to move Chaski to another machine.">
+          <BackupSetting onError={onError} />
         </Section>}
 
         {show('System') && <Section title="System" hint="Access token changes apply immediately. Other settings are read-only — change them in config.yaml or .env, then restart Chaski.">

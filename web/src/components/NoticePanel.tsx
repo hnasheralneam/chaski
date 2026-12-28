@@ -57,6 +57,10 @@ function SwipeableRow({ notice: n, onOpen, onCommit }: { notice: Notice; onOpen:
   const trackRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const removingRef = useRef(false);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const noticeRef = useRef(n);
+  noticeRef.current = n;
 
   const commit = useCallback(async (direction: 'left' | 'right', rect?: DOMRect, rootRect?: DOMRect) => {
     if (removingRef.current) return;
@@ -65,7 +69,7 @@ function SwipeableRow({ notice: n, onOpen, onCommit }: { notice: Notice; onOpen:
     const content = contentRef.current;
     const track = trackRef.current;
     if (!item || !content || !track) {
-      onCommit(n);
+      onCommitRef.current(noticeRef.current);
       return;
     }
 
@@ -80,8 +84,8 @@ function SwipeableRow({ notice: n, onOpen, onCommit }: { notice: Notice; onOpen:
     item.animate([{ height: `${r.height}px` }, { height: '0px' }], opts);
     if (!reduce) content.animate([{ translate: `${translate}px` }], opts);
     await Promise.allSettled(item.getAnimations({ subtree: true }).map((a) => a.finished));
-    onCommit(n);
-  }, [n, onCommit]);
+    onCommitRef.current(noticeRef.current);
+  }, []);
 
   useEffect(() => {
     const item = itemRef.current;

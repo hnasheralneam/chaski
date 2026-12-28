@@ -80,7 +80,7 @@ export function QuestionCard({ approval, more, asker, onAnswer, onDismiss }: Pro
       aria-label="Question from Chaski"
       onKeyDown={(e) => {
         if (busy || e.nativeEvent.isComposing) return;
-        if (e.key === 'Escape') dismiss();
+        if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) dismiss();
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && answered(step)) {
           e.preventDefault();
           forward();
@@ -100,7 +100,7 @@ export function QuestionCard({ approval, more, asker, onAnswer, onDismiss }: Pro
       </Stack>
       <Box ref={body} sx={{ px: 2.25, pt: 1.75, pb: 1.25, maxHeight: 340, overflowY: 'auto' }}>
         <Stack aria-live="polite" direction="row" alignItems="baseline" spacing={1} sx={{ mb: 0.75 }}>
-          <Typography variant="subtitle1" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{p.question}</Typography>
+          <Typography component="h2" variant="subtitle1" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{p.question}</Typography>
           {p.multi_select && Boolean(p.choices?.length) && (
             <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
               Select one or more

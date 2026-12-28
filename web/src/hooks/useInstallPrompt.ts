@@ -37,8 +37,6 @@ export function useInstallPrompt() {
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferred(e as BeforeInstallPromptEvent);
-      setDismissed(false);
-      try { localStorage.removeItem(DISMISS_KEY); } catch { /* ignore */ }
     };
     const onInstalled = () => {
       setDeferred(null);
@@ -56,10 +54,15 @@ export function useInstallPrompt() {
 
   const promptInstall = useCallback(async () => {
     if (!deferred) return false;
-    await deferred.prompt();
-    const { outcome } = await deferred.userChoice;
-    setDeferred(null);
-    return outcome === 'accepted';
+    try {
+      await deferred.prompt();
+      const { outcome } = await deferred.userChoice;
+      return outcome === 'accepted';
+    } catch {
+      return false;
+    } finally {
+      setDeferred(null);
+    }
   }, [deferred]);
 
   const dismiss = useCallback(() => {

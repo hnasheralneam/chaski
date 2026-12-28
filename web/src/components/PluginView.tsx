@@ -55,7 +55,9 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
       if (turn !== loadRef.current) return;
       const id = newFrameId();
       setTitle(ui.name);
-      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network) });
+      const wsOrigin = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+      const vncProxy = pluginId === 'desktop' ? `${wsOrigin}/api/plugins/desktop/vnc` : '';
+      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network, vncProxy) });
     } catch (e) {
       if (turn !== loadRef.current) return;
       if (e instanceof UnauthorizedError) onError(e);

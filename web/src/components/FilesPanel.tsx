@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, ButtonBase, Collapse, Drawer, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
@@ -60,8 +60,16 @@ interface Props {
 /** Files the agent and its subagents changed with the write and edit tools. */
 export function FilesPanel({ open, session, onClose, onError }: Props) {
   const [changes, setChanges] = useState<FileChange[] | null>(null);
-  const load = useCallback(() => api.changes(session.id).then((r) => setChanges(r.changes)).catch(onError), [session.id, onError]);
-  useEffect(() => { if (open) load(); }, [open, load, session.last_seq]);
+  const reqRef = useRef(0);
+  const load = useCallback(() => {
+    const req = ++reqRef.current;
+    return api.changes(session.id).then((r) => {
+      if (req === reqRef.current) setChanges(r.changes);
+    }).catch((e) => {
+      if (req === reqRef.current) onError(e);
+    });
+  }, [session.id, onError]);
+  useEffect(() => { if (open) void load(); }, [open, load, session.last_seq]);
 
   const files = new Map<string, FileChange[]>();
   for (const c of changes ?? []) files.set(c.path, [...(files.get(c.path) ?? []), c]);

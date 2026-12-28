@@ -89,7 +89,7 @@ export function useCommands({ view, pluginId, plugins, session, actions, onNew, 
     if (t.mode !== (mode ?? 'system')) commands.push({ id: `theme-${t.mode}`, group: 'Theme', label: t.label, keywords: 'appearance mode color', Icon: t.Icon, run: () => setMode(t.mode) });
   }
   if (onOpenSetting) {
-    const sections = showUpdates ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.slice(1);
+    const sections = SETTINGS_SECTIONS.filter((s) => (s !== 'Updates' || showUpdates) && (s !== 'Backup' || !enterpriseUrl)); // managed instances have no backups
     for (const section of sections) {
       commands.push({
         id: `setting-${section}`,
