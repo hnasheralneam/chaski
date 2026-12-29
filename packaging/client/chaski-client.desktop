@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chaski
+Comment=Open your Chaski and let it use this computer
+Exec=/usr/bin/chaski-client
+Icon=chaski-client
+Terminal=false
+Categories=Utility;Development;
+Keywords=AI;agent;assistant;

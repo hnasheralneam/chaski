@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, CircularProgress, Fab, Stack, Typography } from '@mui/material';
+import { Box, Fab, Stack, Typography, Zoom } from '@mui/material';
 import DownIcon from '@mui/icons-material/ArrowDownward';
 import type { Live } from '../hooks/useSessions';
 import { useFeed, type Feed } from '../lib/feed';
 import { duration } from '../lib/format';
+import { useNow } from '../hooks/useNow';
 import { useViewActive } from '../hooks/useViewActive';
 import { buildTurns, type Turn } from '../lib/turns';
 import { waitingLabel } from '../lib/waiting';
-import { m3Tokens } from '../theme/m3';
-import type { SessionDetail, SessionEvent } from '../types';
+import { m3Tokens, tint } from '../theme/m3';
+import type { Session, SessionDetail, SessionEvent } from '../types';
 import { MarkdownSession } from './MarkdownImage';
 import { QuestionRail } from './QuestionRail';
 import { Loader } from './Shapes';
+import { SubagentsContext } from './SubagentStep';
 import { shimmer } from './ThinkingRow';
 import { TurnView, type ChatActions } from './TurnView';
 import { UserMessage } from './UserMessage';
@@ -36,20 +38,31 @@ interface Props {
 const PAGE = 30;
 /** Maximum number of turns kept mounted at once to bound DOM size in long sessions. */
 const MAX_TURNS = 60;
+/** How long the scroll to a picked question takes. */
+const GLIDE_MS = 500;
+
+/** Where a jump goes: a turn, or the end of the conversation. */
+interface Goal {
+  key: number | 'end';
+  /** Lands at once instead of scrolling there. */
+  instant?: boolean;
+  /** What lights up on arrival: only the message that started the turn, or all of it. */
+  mark?: 'question' | 'turn';
+}
+
+/** Lights up what a jump landed on for a moment. */
+function flash(el: Element, still: boolean) {
+  const on = { backgroundColor: tint(m3Tokens.accent, 22), boxShadow: `0 0 0 8px ${tint(m3Tokens.accent, 22)}`, borderRadius: '16px' };
+  const off = { backgroundColor: 'transparent', boxShadow: '0 0 0 8px transparent', borderRadius: '16px' };
+  el.animate(still ? [on, on] : [on, { ...on, offset: 0.4 }, off], { duration: 1400, easing: 'ease-out' });
+}
 
 const NO_OUTPUT: Record<string, string> = {};
+const NO_AGENTS: Session[] = [];
 
 /** Shows that the model is busy, with a clock once it takes a while. */
 function Working({ label, since }: { label: (waitedMs: number) => string; since: string }) {
-  const viewActive = useViewActive();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!viewActive) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [viewActive]);
-  const ms = now - Date.parse(since);
+  const ms = useNow() - Date.parse(since);
   return (
     <Stack direction="row" alignItems="center" spacing={1.25} role="status">
       <Loader size={24} />
@@ -90,14 +103,21 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
   const first = end === undefined ? Math.max(rawFirst, turns.length - MAX_TURNS) : rawFirst;
   const last = Math.min(endIndex, first + MAX_TURNS);
   const anchor = useRef<{ key: number; top: number } | undefined>(undefined);
-  const goal = useRef<number | undefined>(undefined);
+  const goal = useRef<Goal | undefined>(undefined);
   const questions = useMemo(() => turns.filter((t) => t.user?.source === 'web' || t.user?.source === 'discord'), [turns]);
   const running = detail.session.status === 'running' || detail.session.status === 'waiting';
   const lastTurn = turns[turns.length - 1];
   const hasOpenStep = lastTurn?.work.some((w) => w.type === 'tool' && !w.result);
   const thinking = running && !hasOpenStep && (Boolean(streaming.writing) || (!streaming.text && !(showThinking && streaming.thinking)));
 
+  const glideRaf = useRef(0);
+  const stopGlide = () => {
+    cancelAnimationFrame(glideRaf.current);
+    glideRaf.current = 0;
+  };
+
   const toBottom = () => {
+    stopGlide();
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
@@ -168,7 +188,20 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     prevEnd.current = end;
     if (!el || el.clientHeight === 0) return;
     if (goal.current !== undefined) {
-      el.querySelector(`[data-turn="${goal.current}"]`)?.scrollIntoView({ block: 'start' });
+      const { key } = goal.current;
+      const target = el.querySelector(`[data-turn="${key}"]`);
+      const left = anchor.current && el.querySelector(`[data-turn="${anchor.current.key}"]`);
+      if (left && anchor.current) {
+        el.scrollTop += left.getBoundingClientRect().top - anchor.current.top;
+      } else if (key === 'end') {
+        el.scrollTop = el.scrollHeight - 2 * el.clientHeight;
+      } else if (target) {
+        // The turns being read are no longer drawn, so come in from a screen away on their side.
+        const side = (anchor.current?.key ?? 0) > key ? -1 : 1;
+        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - side * el.clientHeight;
+      }
+      anchor.current = undefined;
+      glideTo(goal.current);
       goal.current = undefined;
     } else if (endChanged && end === undefined && pinned.current) {
       anchor.current = undefined;
@@ -189,10 +222,13 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     if (!el || el.clientHeight === 0) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distanceFromBottom < 60 && lastRef.current >= built.current.length;
-    pinned.current = atBottom;
+    const gliding = glideRaf.current !== 0;
+    if (!gliding) pinned.current = atBottom;
     setShowJump(!atBottom);
-    // The turn being read is the last one to start in the upper third, or the last of all at the bottom.
-    if (el.scrollTop < 600 && !anchor.current) {
+    // Turns are not swapped during a glide, which could drop the one it is heading for.
+    if (gliding) {
+      // The glide measures again when it lands.
+    } else if (el.scrollTop < 600 && !anchor.current) {
       if (firstRef.current > 0) {
         reveal(Math.max(0, firstRef.current - PAGE));
       } else if (hasMoreRef.current && !loadingOlderRef.current && onLoadOlderRef.current) {
@@ -210,6 +246,7 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     } else if (distanceFromBottom < 600 && !anchor.current && lastRef.current < built.current.length) {
       revealDown();
     }
+    // The turn being read is the last one to start in the upper third, or the last of all at the bottom.
     const line = el.getBoundingClientRect().top + el.clientHeight / 3;
     const shown = [...el.querySelectorAll<HTMLElement>('[data-turn]')];
     const turn = shown.filter((t) => atBottom || t.getBoundingClientRect().top <= line).at(-1) ?? shown[0];
@@ -222,22 +259,84 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     if (!scrollRaf.current) scrollRaf.current = requestAnimationFrame(measureScroll);
   }, [measureScroll]);
 
-  useEffect(() => () => { if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current); }, []);
+  useEffect(() => () => {
+    if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
+    cancelAnimationFrame(glideRaf.current);
+  }, []);
 
-  const jumpTo = useCallback((key: number) => {
+  /** Scrolls smoothly to a drawn turn or the end. It re-aims on every frame, as turns can change height or load on the way. */
+  const glideTo = ({ key, instant, mark }: Goal) => {
+    stopGlide();
+    pinned.current = false;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let start: number | undefined;
+    let done = 0;
+    const step = (now: number) => {
+      const el = scroller.current;
+      const turn = el?.querySelector(`[data-turn="${key}"]`);
+      if (!el || (!turn && key !== 'end') || el.clientHeight === 0) {
+        glideRaf.current = 0;
+        return;
+      }
+      start ??= now;
+      const t = still || instant ? 1 : Math.min(1, (now - start) / GLIDE_MS);
+      const eased = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      const gap = turn ? parseFloat(getComputedStyle(turn).scrollMarginTop) || 0 : 0;
+      const end = el.scrollHeight - el.clientHeight;
+      const top = turn ? Math.min(el.scrollTop + turn.getBoundingClientRect().top - el.getBoundingClientRect().top - gap, end) : end;
+      el.scrollTop += t === 1 ? top - el.scrollTop : (top - el.scrollTop) * ((eased - done) / (1 - done));
+      done = eased;
+      if (t < 1) {
+        glideRaf.current = requestAnimationFrame(step);
+      } else {
+        glideRaf.current = 0;
+        measureScroll();
+        const marked = mark === 'question' ? turn?.firstElementChild : mark && turn;
+        if (marked) flash(marked, still);
+      }
+    };
+    if (still || instant) step(performance.now());
+    else glideRaf.current = requestAnimationFrame(step);
+  };
+
+  // The reader's own scrolling takes over from a glide.
+  const interruptGlide = () => {
+    if (!glideRaf.current) return;
+    stopGlide();
+    onScroll();
+  };
+
+  const jumpTo = useCallback((to: Goal) => {
+    const { key } = to;
     const list = built.current;
+    if (key === 'end') {
+      if (lastRef.current < list.length) {
+        stopGlide();
+        saveAnchor();
+        goal.current = to;
+        setWindowState({ from: list[Math.max(0, list.length - MAX_TURNS)].key, end: undefined });
+      } else {
+        glideTo(to);
+      }
+      return;
+    }
     const index = list.findIndex((t) => t.key === key);
     if (index >= 0 && (index < firstRef.current || index >= lastRef.current)) {
+      stopGlide();
       pinned.current = false;
-      goal.current = key;
+      saveAnchor();
+      goal.current = to;
       const nextFirst = Math.max(0, index - 5);
       const nextEnd = list.length - nextFirst > MAX_TURNS ? list[nextFirst + MAX_TURNS - 1]?.key : undefined;
       setWindowState({ from: list[nextFirst].key, end: nextEnd });
       return;
     }
-    scroller.current?.querySelector(`[data-turn="${key}"]`)?.scrollIntoView({ block: 'start' });
-    measureScroll();
-  }, [measureScroll]);
+    glideTo(to);
+    // Everything these use is in refs, so the first render's copies stay good.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const jumpToQuestion = useCallback((key: number) => jumpTo({ key, mark: 'question' }), [jumpTo]);
 
   // Follow new output only while the reader is already at the bottom.
   useLayoutEffect(() => {
@@ -269,26 +368,34 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
     return () => vv.removeEventListener('resize', onResize);
   }, []);
 
-  useEffect(() => {
-    if (!focusSeq) return;
+  // A search result scrolls into view in the chat on screen, and a chat that it opens starts there. Its turn may still
+  // have to load. Each choice jumps once, not again on every later event.
+  const focused = useRef<{ seq: number; instant: boolean; done: boolean } | undefined>(undefined);
+  const wasActive = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusSeq) {
+      focused.current = undefined;
+      return;
+    }
+    if (focused.current?.seq !== focusSeq) focused.current = { seq: focusSeq, instant: !wasActive.current, done: false };
+    if (focused.current.done) return;
     const turn = turns.find((t) => t.key <= focusSeq && focusSeq <= t.endSeq);
     if (!turn) return;
-    pinned.current = false;
-    scroller.current?.querySelector(`[data-turn="${turn.key}"]`)?.scrollIntoView({ block: 'start' });
-    // Jump once per search selection, not on every later event.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusSeq]);
+    focused.current.done = true;
+    jumpTo({ key: turn.key, instant: focused.current.instant, mark: turn.user?.seq === focusSeq ? 'question' : 'turn' });
+  }, [focusSeq, turns, jumpTo]);
+  useLayoutEffect(() => { wasActive.current = viewActive; }, [viewActive]);
 
   return (
     <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
-      <Box ref={scroller} onScroll={onScroll} sx={{ height: '100%', overflow: 'auto', scrollbarColor: `${m3Tokens.outline} transparent` }}>
+      <Box ref={scroller} onScroll={onScroll} onWheel={interruptGlide} onTouchStart={interruptGlide} onPointerDown={interruptGlide} onKeyDown={interruptGlide} sx={{ height: '100%', overflow: 'auto', scrollbarColor: `${m3Tokens.outline} transparent` }}>
         <Stack ref={content} spacing={4} sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, sm: 3 }, pt: 2, pb: 4 }}>
           {loadingOlder && (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
-              <CircularProgress size={20} aria-label="Loading earlier messages" />
+              <Loader size={24} label="Loading earlier messages" />
             </Box>
           )}
-          <MarkdownSession value={detail.session.id}>{turns.slice(first, last).map((t) => {
+          <SubagentsContext.Provider value={detail.children ?? NO_AGENTS}><MarkdownSession value={detail.session.id}>{turns.slice(first, last).map((t) => {
             const isLast = t === lastTurn;
             return (
               <TurnView
@@ -306,28 +413,26 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
                 actions={actions}
               />
             );
-          })}</MarkdownSession>
+          })}</MarkdownSession></SubagentsContext.Provider>
           {pending && <UserMessage event={pending} sending />}
           {(thinking || detail.session.status === 'compacting') && (
             <Working label={(waited) => (detail.session.status === 'compacting' ? 'Summarizing earlier messages…' : waitingLabel(streaming, waited, detail.token_stats.total_tokens))} since={events[events.length - 1]?.created_at ?? detail.session.updated_at} />
           )}
         </Stack>
       </Box>
-      <QuestionRail questions={questions} current={current} onJump={jumpTo} />
-      {showJump && (
-        <Fab
-          size="small"
-          aria-label="Jump to latest"
-          onClick={() => {
-            pinned.current = true;
-            setWindowState((prev) => (prev.end === undefined ? prev : { from: built.current[Math.max(0, built.current.length - PAGE)]?.key ?? 0, end: undefined }));
-            toBottom();
-          }}
-          sx={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', width: 56, borderRadius: '20px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer }, '&:active': { borderRadius: '10px' } }}
-        >
-          <DownIcon fontSize="small" />
-        </Fab>
-      )}
+      <QuestionRail questions={questions} current={current} onJump={jumpToQuestion} />
+      <Box sx={{ position: 'absolute', bottom: 12, left: 0, right: 0, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+        <Zoom in={showJump} unmountOnExit>
+          <Fab
+            size="small"
+            aria-label="Jump to latest"
+            onClick={() => jumpTo({ key: 'end' })}
+            sx={{ pointerEvents: showJump ? 'auto' : 'none', width: 56, borderRadius: '20px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer }, '&:active': { borderRadius: '10px' } }}
+          >
+            <DownIcon fontSize="small" />
+          </Fab>
+        </Zoom>
+      </Box>
     </Box>
   );
 }

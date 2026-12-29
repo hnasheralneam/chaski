@@ -124,6 +124,7 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		_ = m.SendFrame(srv.ID, proto.Frame{Type: proto.FrameTyping, ChannelID: ch.RemoteID, SenderType: "agent", Active: false})
 	}()
 
+	saved := map[string]bool{} // sites whose files were saved before this turn changed them
 	for step := 0; step < 5; step++ {
 		resp, err := m.llm.StreamChat(ctx, llm.ChatRequest{
 			Endpoint:     model.Endpoint,
@@ -145,6 +146,9 @@ func (m *Manager) RunPeerTurn(ctx context.Context, srv store.PeerServer, ch stor
 		}
 		wire = append(wire, store.WireMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls})
 		for _, tc := range resp.ToolCalls {
+			if err := m.saveSite(ctx, ch, editSites, tc, saved); err != nil {
+				log.Printf("peer runner (%s/%s): save a site version: %v", srv.Name, ch.Name, err)
+			}
 			result, stop := m.execPeerTool(ctx, srv, ch, trigger, granted, editSites, tc)
 			if stop {
 				silent = true

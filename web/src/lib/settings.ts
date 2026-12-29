@@ -251,7 +251,7 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   Compaction: 'summarize summary context limit start at threshold recent messages keep shorten tool results bytes prune',
   'Web access': 'searxng web_search firecrawl web_read address url',
   Backup: 'export import zip download restore move transfer another machine computer',
-  System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only',
+  System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only desktop app download connect computer',
   'Server stats': 'ram memory cpu load disk storage swap uptime process heap rss goroutines gc hostname os arch go version usage health monitor',
   'Server problems': 'errors log logs recent crash restart investigate',
 };

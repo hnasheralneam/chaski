@@ -130,50 +130,54 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
         }}
         sx={{ px: 1.25, py: 0.5, fontSize: 16 }}
       />
-      <Stack direction="row" alignItems="center" spacing={0.25} sx={{ mt: 0.5 }}>
-        <Tooltip title="Attach images or files (or paste, or drop)">
-          <IconButton size="small" aria-label="Attach files" loading={uploading > 0} onClick={() => input.current?.click()} sx={{ color: 'text.secondary' }}><AttachIcon sx={{ fontSize: 21 }} /></IconButton>
-        </Tooltip>
-        <input ref={input} type="file" multiple hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
-        {options}
-        <Box sx={{ flex: 1 }} />
-        {busy && canSend && !command && (
-          <Tooltip title="Stop the current run and send this now">
-            <Button size="small" color="error" onClick={() => submit('interrupt')}>Stop &amp; send now</Button>
+      {/* The pickers give way to the buttons: long labels are cut short, and on a phone the buttons get a row of their own. */}
+      <Stack direction="row" alignItems="center" sx={{ mt: 0.5, columnGap: 0.25, rowGap: 0.5, flexWrap: { xs: 'wrap', md: 'nowrap' } }}>
+        <Stack direction="row" alignItems="center" spacing={0.25} sx={{ minWidth: 0 }}>
+          <Tooltip title="Attach images or files (or paste, or drop)">
+            <IconButton size="small" aria-label="Attach files" loading={uploading > 0} onClick={() => input.current?.click()} sx={{ color: 'text.secondary' }}><AttachIcon sx={{ fontSize: 21 }} /></IconButton>
           </Tooltip>
-        )}
-        {busy && (
-          <Tooltip title="Stop">
-            <IconButton aria-label="Stop" onClick={onStop} sx={{ width: 44, height: 40, borderRadius: '14px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer } }}><StopIcon fontSize="small" /></IconButton>
-          </Tooltip>
-        )}
-        {(!busy || canSend) && (
-          <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue message for when Chaski finishes (Enter)' : 'Send (Enter)'}>
-            <span>
-              {busy && !command ? (
-                <Button
-                  variant="contained"
-                  aria-label="Queue message"
-                  disabled={!canSend}
-                  onClick={() => submit('queue')}
-                  endIcon={<SendIcon fontSize="small" />}
-                  sx={{ ml: 0.5, height: 40, px: 1.75, borderRadius: '20px', bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
-                >
-                  Queue
-                </Button>
-              ) : (
-                <IconButton
-                  aria-label={sendLabel ? sendLabel : 'Send message'}
-                  disabled={!canSend}
-                  onClick={() => submit('queue')}
-                  sx={{ ml: 0.5, width: 56, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&:hover svg': { transform: 'translateY(-2px)' }, '& svg': { transition: `transform ${motion.fast}` }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
-                >
-                  <SendIcon fontSize="small" />
-                </IconButton>
-              )}
-            </span>
-          </Tooltip>
-        )}
+          <input ref={input} type="file" multiple hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          {options}
+        </Stack>
+        <Stack direction="row" alignItems="center" spacing={0.25} sx={{ ml: 'auto', flexShrink: 0 }}>
+          {busy && canSend && !command && (
+            <Tooltip title="Stop the current run and send this now">
+              <Button size="small" color="error" sx={{ whiteSpace: 'nowrap' }} onClick={() => submit('interrupt')}>Stop &amp; send now</Button>
+            </Tooltip>
+          )}
+          {busy && (
+            <Tooltip title="Stop">
+              <IconButton aria-label="Stop" onClick={onStop} sx={{ width: 44, height: 40, borderRadius: '14px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer } }}><StopIcon fontSize="small" /></IconButton>
+            </Tooltip>
+          )}
+          {(!busy || canSend) && (
+            <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue message for when Chaski finishes (Enter)' : 'Send (Enter)'}>
+              <span>
+                {busy && !command ? (
+                  <Button
+                    variant="contained"
+                    aria-label="Queue message"
+                    disabled={!canSend}
+                    onClick={() => submit('queue')}
+                    endIcon={<SendIcon fontSize="small" />}
+                    sx={{ ml: 0.5, height: 40, px: 1.75, borderRadius: '20px', bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
+                  >
+                    Queue
+                  </Button>
+                ) : (
+                  <IconButton
+                    aria-label={sendLabel ? sendLabel : 'Send message'}
+                    disabled={!canSend}
+                    onClick={() => submit('queue')}
+                    sx={{ ml: 0.5, width: 56, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&:hover svg': { transform: 'translateY(-2px)' }, '& svg': { transition: `transform ${motion.fast}` }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
+                  >
+                    <SendIcon fontSize="small" />
+                  </IconButton>
+                )}
+              </span>
+            </Tooltip>
+          )}
+        </Stack>
       </Stack>
     </Paper>
   );

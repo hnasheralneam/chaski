@@ -3,7 +3,7 @@ import { Box, ButtonBase, Stack, Typography } from '@mui/material';
 import ApprovalIcon from '@mui/icons-material/FrontHandOutlined';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import { ago } from '../lib/format';
-import { folderName, recentProjects } from '../lib/projects';
+import { isWorking, folderName, recentProjects } from '../lib/projects';
 import { m3Tokens, rounded } from '../theme/m3';
 import type { PendingApproval, Session } from '../types';
 import { Loader } from './Shapes';
@@ -42,7 +42,7 @@ function Row({ icon, title, detail, end, onClick }: { icon: ReactNode; title: st
 /** What is going on, below the start page's composer: requests, running sessions, and projects to start in. */
 export function StartOverview({ sessions, approvals, folder, onOpen, onFolder }: Props) {
   const asking = new Set(approvals.map((a) => a.root_id));
-  const running = sessions.filter((s) => s.status !== 'idle' && !asking.has(s.id));
+  const running = sessions.filter((s) => isWorking(s) && !asking.has(s.id));
   const projects = recentProjects(sessions);
   if (!approvals.length && !running.length && projects.length < 2) return null;
 

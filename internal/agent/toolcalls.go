@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -82,7 +83,7 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 }
 
 func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
-	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+	spec, args, _, err := a.resolveCall(sess, tc)
 	if err != nil {
 		return runsAlone
 	}
@@ -93,10 +94,37 @@ func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) bat
 	if tc.Function.Name == "subagent" || tc.Function.Name == "coding_agent" {
 		return delegated
 	}
-	if reads := spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly; !reads {
+	if !onlyReads(spec) {
 		return runsAlone
 	}
 	return readsOnly
+}
+
+func onlyReads(spec config.ToolSpec) bool {
+	return spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly
+}
+
+// kindOf tells the loop guard what to expect of a call. One that failed did nothing.
+func kindOf(spec config.ToolSpec, err error) callKind {
+	switch {
+	case err != nil || onlyReads(spec):
+		return looksUp
+	case spec.Handler == "builtin" && spec.Name == "execute":
+		return runsCommand
+	}
+	return acts
+}
+
+// resolveCall returns the tool a call really runs, its arguments, and the model's sentence for the user, which may be
+// next to a gateway's own arguments or among those of the tool it runs.
+func (a *SessionActor) resolveCall(sess *store.Session, tc store.WireToolCall) (spec config.ToolSpec, args json.RawMessage, why string, err error) {
+	outer, why := config.TakeApprovalReason(json.RawMessage(tc.Function.Arguments))
+	spec, args, err = a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, outer)
+	if err != nil {
+		return spec, args, why, err
+	}
+	args, inner := config.TakeApprovalReason(args)
+	return spec, args, cmp.Or(why, inner), nil
 }
 
 func (a *SessionActor) recordCall(tc store.WireToolCall) {
@@ -136,9 +164,9 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 		OnOutput:  func(chunk string) { show(shown.Next(chunk)) },
 	}
 	var res tools.Result
-	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+	spec, args, why, err := a.resolveCall(sess, tc)
 	if err == nil {
-		err = a.authorize(ctx, sess, tc.ID, spec, args)
+		err = a.authorize(ctx, sess, tc.ID, spec, args, why)
 	}
 	if err == nil {
 		res, err = a.mgr.tools.Execute(ctx, ec, spec, args)
@@ -156,7 +184,11 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	case err != nil:
 		text = strings.TrimSpace(text + "\nError: " + a.mgr.cfg.Redact(err.Error()))
 	}
-	text += a.repeats.note(tc, text, res)
+	// Rewording the reason does not make it another call.
+	same := tc
+	bare, _ := config.TakeApprovalReason(json.RawMessage(tc.Function.Arguments))
+	same.Function.Arguments = string(bare)
+	text += a.repeats.note(same, kindOf(spec, err), text, res)
 	payload := map[string]any{
 		"tool_call_id": tc.ID,
 		"name":         tc.Function.Name,
@@ -174,6 +206,9 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	}
 	if res.Change != nil {
 		payload["change"] = res.Change
+	}
+	if res.Shown != "" {
+		payload["shown"] = res.Shown
 	}
 	return store.EventInput{Kind: store.KindToolResult, Source: "system", Payload: payload, SearchText: text}
 }

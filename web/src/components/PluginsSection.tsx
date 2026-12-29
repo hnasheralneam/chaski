@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -20,17 +19,40 @@ import DownloadIcon from '@mui/icons-material/Download';
 import OpenIcon from '@mui/icons-material/OpenInNew';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api } from '../api';
+import { plural } from '../lib/format';
 import { pluginIcon } from '../lib/pluginIcons';
 import { mono, segmented } from '../theme/m3';
 import type { PluginCatalog, PluginCatalogEntry, PluginSummary } from '../types';
 import { PluginAccessDialog } from './PluginAccessDialog';
-import { sectionProps } from './SectionedPage';
+import { ActionRow, Section, SettingGroup, SettingRow } from './SettingRows';
+import { Loader, ShapeIcon, type Tone } from './Shapes';
 
 interface Props {
   plugins: PluginSummary[];
   onUpdated: (plugins: PluginSummary[]) => void;
   onOpen: (id: string) => void;
   onError: (e: unknown) => void;
+}
+
+/** For a label that can be longer than a phone is wide. */
+const WRAPPING = { height: 'auto', minHeight: 24, maxWidth: '100%', '& .MuiChip-label': { py: 0.25, whiteSpace: 'normal', overflowWrap: 'anywhere' } } as const;
+
+/** A plugin's icon, colored while the plugin is in use. */
+function PluginBadge({ icon, tone }: { icon?: string; tone: Tone }) {
+  const Icon = pluginIcon(icon);
+  return <ShapeIcon size={44} tone={tone}><Icon /></ShapeIcon>;
+}
+
+/** What a plugin brings along, as labels. */
+function Brings({ plugin }: { plugin: Pick<PluginSummary, 'has_ui' | 'has_skill' | 'tools' | 'actions'> }) {
+  const count = plugin.tools.length + plugin.actions.length;
+  return (
+    <>
+      {plugin.has_ui && <Chip size="small" label="Page" variant="outlined" />}
+      {plugin.has_skill && <Chip size="small" label="Skill" variant="outlined" />}
+      {count > 0 && <Chip size="small" label={plural(count, 'tool')} variant="outlined" />}
+    </>
+  );
 }
 
 function CatalogDialog({
@@ -46,10 +68,12 @@ function CatalogDialog({
   const [loading, setLoading] = useState(true);
   const [installing, setInstalling] = useState('');
   const [error, setError] = useState('');
+  const [done, setDone] = useState('');
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError('');
+    setDone('');
     try {
       setCatalog(await api.pluginCatalog(refresh));
     } catch (e) {
@@ -66,9 +90,13 @@ function CatalogDialog({
   const install = async (entry: PluginCatalogEntry) => {
     setInstalling(entry.id);
     setError('');
+    setDone('');
     try {
       const res = await api.installPlugin(entry.id);
       onInstalled(res.plugins, entry.id);
+      const version = res.plugins.find((p) => p.id === entry.id)?.version;
+      await load();
+      setDone(`${entry.name}${version ? ` ${version}` : ''} is installed.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : `Could not install ${entry.name}`);
     } finally {
@@ -106,9 +134,10 @@ function CatalogDialog({
             {error}
           </Typography>
         )}
+        <Typography role="status" variant="body2" color="text.secondary" sx={{ mb: done ? 1.5 : 0 }}>{done}</Typography>
         {loading && !catalog ? (
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ py: 3 }}>
-            <CircularProgress size={18} />
+            <Loader size={24} />
             <Typography variant="body2" color="text.secondary">Loading official plugins from GitHub…</Typography>
           </Stack>
         ) : catalog && catalog.plugins.length === 0 ? (
@@ -119,39 +148,29 @@ function CatalogDialog({
         ) : catalog ? (
           <Box sx={segmented}>
             {catalog.plugins.map((entry) => {
-              const Icon = pluginIcon(entry.icon);
               const isInstalled = installedIds.has(entry.id);
-              const toolCount = entry.tools.length + entry.actions.length;
               return (
-                <Stack key={entry.id} direction="row" alignItems="center" spacing={1.5} sx={{ px: 2, py: 1.5 }}>
-                  <Icon sx={{ fontSize: 20, color: isInstalled ? 'primary.main' : 'text.secondary', flexShrink: 0 }} />
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Typography variant="body2" fontWeight={600}>{entry.name}</Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontFamily: mono }}>{entry.id}</Typography>
-                      {entry.has_ui && <Chip size="small" label="UI" variant="outlined" />}
-                      {entry.has_skill && <Chip size="small" label="skill" variant="outlined" />}
-                      {toolCount > 0 && <Chip size="small" label={`${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`} variant="outlined" />}
-                      {entry.env.length > 0 && (
-                        <Chip size="small" variant="outlined" label={`env: ${entry.env.join(', ')}`} />
-                      )}
-                    </Stack>
-                    {entry.description && (
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>
-                        {entry.description}
-                      </Typography>
+                <SettingRow
+                  key={entry.id} title={entry.name} hint={entry.description} leading={<PluginBadge icon={entry.icon} tone={isInstalled ? 'secondary' : 'neutral'} />}
+                  wide control={(
+                    <Button
+                      variant={!isInstalled || entry.update_available ? 'contained' : 'text'}
+                      loading={installing === entry.id}
+                      disabled={Boolean(installing) && installing !== entry.id}
+                      onClick={() => void install(entry)}
+                    >
+                      {!isInstalled ? 'Install' : entry.update_available ? 'Update' : 'Reinstall'}
+                    </Button>
+                  )}
+                >
+                  <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>
+                    {entry.version && (
+                      <Chip size="small" variant="outlined" label={isInstalled && entry.update_available ? `${entry.installed_version || 'no version'} → ${entry.version}` : isInstalled ? entry.installed_version : entry.version} />
                     )}
-                  </Box>
-                  <Button
-                    size="small"
-                    variant={isInstalled ? 'outlined' : 'contained'}
-                    loading={installing === entry.id}
-                    disabled={Boolean(installing) && installing !== entry.id}
-                    onClick={() => void install(entry)}
-                  >
-                    {isInstalled ? 'Update' : 'Install'}
-                  </Button>
-                </Stack>
+                    <Brings plugin={entry} />
+                    {entry.env.length > 0 && <Chip size="small" variant="outlined" label={`env: ${entry.env.join(', ')}`} sx={WRAPPING} />}
+                  </Stack>
+                </SettingRow>
               );
             })}
           </Box>
@@ -169,6 +188,8 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
   const [removing, setRemoving] = useState<PluginSummary | null>(null);
   const [busyRemove, setBusyRemove] = useState(false);
   const [asking, setAsking] = useState('');
+  const [updates, setUpdates] = useState<Record<string, string>>({});
+  const [updating, setUpdating] = useState('');
   const asked = plugins.find((p) => p.id === asking);
 
   /** Shows what a plugin asks for, if it waits for an answer. */
@@ -183,6 +204,30 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
       askAbout(list, p.id);
     } catch (e) {
       onError(e);
+    }
+  };
+
+  // Asked again when an installed version changes, and after the dialog, which may have fetched a newer list.
+  const versions = plugins.map((p) => `${p.id}@${p.version ?? ''}`).join(' ');
+  useEffect(() => {
+    if (catalogOpen) return;
+    let stale = false;
+    // Nobody asked for this check, so being offline is not worth an error. The dialog shows one.
+    api.pluginUpdates().then((r) => { if (!stale) setUpdates(r.updates); }, () => undefined);
+    return () => { stale = true; };
+  }, [versions, catalogOpen]);
+
+  const update = async (p: PluginSummary) => {
+    setUpdating(p.id);
+    try {
+      const list = (await api.installPlugin(p.id)).plugins;
+      setUpdates(({ [p.id]: _, ...rest }) => rest);
+      onUpdated(list);
+      askAbout(list, p.id);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setUpdating('');
     }
   };
 
@@ -210,68 +255,53 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
   const installedIds = new Set(plugins.map((p) => p.id));
 
   return (
-    <Box {...sectionProps('Plugins')} sx={{ mt: 4 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-        <Typography component="h2" variant="subtitle2">Plugins</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-          {plugins.length} installed in plugins/
-        </Typography>
-        <Button size="small" startIcon={<DownloadIcon fontSize="small" />} onClick={() => setCatalogOpen(true)}>
-          Official plugins
-        </Button>
-        <Tooltip title="Rescan plugins directory">
-          <IconButton size="small" aria-label="Rescan plugins" onClick={() => void reload()}>
-            <RefreshIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      </Stack>
-
-      {plugins.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">
-          No plugins installed yet. Install one from Official plugins, or drop a folder with{' '}
-          <Box component="span" sx={{ fontFamily: mono, fontSize: 12.5 }}>plugin.json</Box> into{' '}
-          <Box component="span" sx={{ fontFamily: mono, fontSize: 12.5 }}>plugins/</Box> and rescan.
-        </Typography>
-      ) : (
-        <Box sx={segmented}>
-          {plugins.map((p) => {
-            const Icon = pluginIcon(p.icon);
-            const toolCount = p.tools.length + p.actions.length;
-            return (
-              <Stack key={p.id} direction="row" alignItems="center" spacing={1.5} sx={{ flexWrap: { xs: 'wrap', sm: 'nowrap' }, justifyContent: 'flex-end', px: 2, py: 1.5 }}>
-                <Icon sx={{ fontSize: 20, color: p.enabled ? 'primary.main' : 'text.secondary', flexShrink: 0 }} />
-                <Box sx={{ flex: { xs: '1 1 calc(100% - 48px)', sm: 1 }, minWidth: 0 }}>
-                  <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-                    <Typography variant="body2" fontWeight={600}>{p.name}</Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ fontFamily: mono }}>{p.id}</Typography>
-                    {p.has_ui && <Chip size="small" label="UI" variant="outlined" />}
-                    {p.has_skill && <Chip size="small" label="skill" variant="outlined" />}
-                    {toolCount > 0 && <Chip size="small" label={`${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`} variant="outlined" />}
-                    {p.missing_env.length > 0 && (
-                      <Chip size="small" color="warning" variant="outlined" label={`missing ${p.missing_env.join(', ')}`} />
-                    )}
-                    {p.access?.pending && <Chip size="small" color="warning" label="Needs approval" onClick={() => setAsking(p.id)} />}
-                  </Stack>
-                  {p.description && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.description}</Typography>}
-                  {p.warning && <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.warning}</Typography>}
-                  {p.error && <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.error}</Typography>}
-                  {p.enabled && p.access?.mcp_state && <Typography variant="caption" color={p.access.mcp_state === 'failed' ? 'error' : 'text.secondary'} sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>{p.access.mcp_state === 'ready' ? 'MCP server connected' : p.access.mcp_state === 'failed' ? `MCP server: ${p.access.mcp_problem ?? 'failed'}` : 'Connecting to its MCP server…'}</Typography>}
-                </Box>
-                {p.access && !p.error && <Button size="small" onClick={() => setAsking(p.id)}>Access</Button>}
-                {p.has_ui && p.enabled && (
-                  <Button size="small" endIcon={<OpenIcon sx={{ fontSize: 14 }} />} onClick={() => onOpen(p.id)}>Open</Button>
+    <Section title="Plugins" hint="Pages, skills, and tools that extend Chaski. They live in the plugins/ folder.">
+      <SettingGroup>
+        {plugins.length === 0 && (
+          <SettingRow
+            title="No plugins installed yet" leading={<PluginBadge tone="neutral" />}
+            hint={<>Install one from Official plugins, or drop a folder with <Box component="span" sx={{ fontFamily: mono, fontSize: 12.5 }}>plugin.json</Box> into <Box component="span" sx={{ fontFamily: mono, fontSize: 12.5 }}>plugins/</Box> and rescan.</>}
+          />
+        )}
+        {plugins.map((p) => {
+          const mcp = p.enabled ? p.access?.mcp_state : undefined;
+          const notes: [string, string][] = [
+            ...(p.warning ? [['warning.main', p.warning] as [string, string]] : []),
+            ...(p.error ? [['error', p.error] as [string, string]] : []),
+            ...(mcp ? [[mcp === 'failed' ? 'error' : 'text.secondary', mcp === 'ready' ? 'MCP server connected' : mcp === 'failed' ? `MCP server: ${p.access?.mcp_problem ?? 'failed'}` : 'Connecting to its MCP server…'] as [string, string]] : []),
+          ];
+          return (
+            <SettingRow
+              key={p.id} heading="h3" title={p.name} hint={p.description} leading={<PluginBadge icon={p.icon} tone={p.error ? 'error' : p.enabled ? 'secondary' : 'neutral'} />}
+              control={<Switch checked={p.enabled} disabled={Boolean(p.error)} slotProps={{ input: { 'aria-label': `Enable ${p.name}` } }} onChange={() => void toggle(p)} sx={{ my: 0, mr: 0 }} />}
+            >
+              {notes.map(([color, text]) => <Typography key={text} variant="body2" color={color} sx={{ pl: { sm: 7.5 }, mb: 1, overflowWrap: 'anywhere' }}>{text}</Typography>)}
+              <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ pl: { sm: 7.5 } }}>
+                <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75} sx={{ flex: { xs: '1 1 100%', sm: 1 } }}>
+                  {p.version && <Chip size="small" label={p.version} variant="outlined" />}
+                  <Brings plugin={p} />
+                  {p.missing_env.length > 0 && <Chip size="small" color="warning" variant="outlined" label={`missing ${p.missing_env.join(', ')}`} sx={WRAPPING} />}
+                  {p.access?.pending && <Chip size="small" color="warning" label="Needs approval" onClick={() => setAsking(p.id)} />}
+                </Stack>
+                {updates[p.id] && (
+                  <Button variant="contained" loading={updating === p.id} disabled={Boolean(updating) && updating !== p.id} onClick={() => void update(p)}>
+                    Update to {updates[p.id]}
+                  </Button>
                 )}
+                {p.has_ui && p.enabled && <Button variant="tonal" endIcon={<OpenIcon />} onClick={() => onOpen(p.id)}>Open</Button>}
+                {p.access && !p.error && <Button onClick={() => setAsking(p.id)}>Access</Button>}
                 <Tooltip title={`Remove ${p.name}`}>
-                  <IconButton size="small" aria-label={`Remove ${p.name}`} onClick={() => setRemoving(p)}>
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                  <IconButton aria-label={`Remove ${p.name}`} onClick={() => setRemoving(p)}><DeleteIcon sx={{ fontSize: 20 }} /></IconButton>
                 </Tooltip>
-                <Switch size="small" checked={p.enabled} disabled={Boolean(p.error)} slotProps={{ input: { 'aria-label': `Enable ${p.name}` } }} onChange={() => void toggle(p)} />
               </Stack>
-            );
-          })}
-        </Box>
-      )}
+            </SettingRow>
+          );
+        })}
+        <ActionRow>
+          <Button variant="tonal" startIcon={<DownloadIcon />} onClick={() => setCatalogOpen(true)}>Official plugins</Button>
+          <Button startIcon={<RefreshIcon />} onClick={() => void reload()}>Rescan folder</Button>
+        </ActionRow>
+      </SettingGroup>
 
       {catalogOpen && (
         <CatalogDialog
@@ -295,6 +325,6 @@ export function PluginsSection({ plugins, onUpdated, onOpen, onError }: Props) {
           <Button color="error" variant="contained" loading={busyRemove} onClick={() => void confirmRemove()}>Remove</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </Section>
   );
 }

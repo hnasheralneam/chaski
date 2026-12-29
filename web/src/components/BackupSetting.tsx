@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, CircularProgress, Stack, Typography } from '@mui/material';
+import { Button, Stack, Typography } from '@mui/material';
+import ExportIcon from '@mui/icons-material/FileDownloadOutlined';
+import ImportIcon from '@mui/icons-material/FileUploadOutlined';
 import { api, backupURL, type ImportResult, UnauthorizedError } from '../api';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SettingGroup, SettingRow } from './SettingRows';
+import { Loader, ShapeIcon } from './Shapes';
 
 /** Waits for the restarted server to report an import other than the previous one. */
 async function importDone(previous: string | undefined): Promise<ImportResult> {
@@ -45,23 +49,28 @@ export function BackupSetting({ onError }: { onError: (e: unknown) => void }) {
   };
 
   return (
-    <Stack spacing={1.5} alignItems="flex-start">
-      <Stack direction="row" spacing={1}>
-        <Button variant="contained" size="small" component="a" href={backupURL} download disabled={Boolean(stage)}>Export zip</Button>
-        <Button variant="outlined" size="small" disabled={Boolean(stage)} onClick={() => input.current?.click()}>Import zip…</Button>
-        <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
-      </Stack>
-      {stage && <Stack direction="row" spacing={1} alignItems="center" role="status"><CircularProgress size={16} /><Typography variant="body2">{stage}</Typography></Stack>}
-      {!stage && last && (
-        <Typography variant="body2" color={last.error ? 'error' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>
-          {last.error
-            ? `The import on ${new Date(last.at).toLocaleString()} failed: ${last.error}`
-            : `Last import: ${new Date(last.at).toLocaleString()}. What was here before is in ${last.before}.`}
-        </Typography>
-      )}
-      <Typography variant="caption" color="text.secondary">
-        The file contains your API keys and saved logins, so keep it private. Project folders outside the workspace are not included. If two copies run at once, both run your scheduled tasks and answer on Discord.
-      </Typography>
+    <>
+      <SettingGroup>
+        <SettingRow
+          title="Export" leading={<ShapeIcon size={40}><ExportIcon /></ShapeIcon>} wide
+          hint="The file contains your API keys and saved logins, so keep it private. It includes the workspace with all uploads, and the project and site folders elsewhere that sessions, schedules, and sites use, so it can be large."
+          control={<Button variant="contained" component="a" href={backupURL} download disabled={Boolean(stage)}>Export zip</Button>}
+        />
+        <SettingRow
+          title="Import" leading={<ShapeIcon size={40}><ImportIcon /></ShapeIcon>} wide
+          hint="Replaces what is here. A project folder that is already on this machine is never changed; missing ones are put in the workspace. If two copies run at once, both run your scheduled tasks and answer on Discord."
+          control={<Button variant="tonal" disabled={Boolean(stage)} onClick={() => input.current?.click()}>Import zip…</Button>}
+        >
+          {stage ? <Stack direction="row" spacing={1.5} alignItems="center" role="status"><Loader size={24} /><Typography variant="body2">{stage}</Typography></Stack> : last && (
+            <Typography variant="body2" color={last.error ? 'error' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>
+              {last.error
+                ? `The import on ${new Date(last.at).toLocaleString()} failed: ${last.error}`
+                : `Last import: ${new Date(last.at).toLocaleString()}. What was here before is in ${last.before}.`}
+            </Typography>
+          )}
+        </SettingRow>
+      </SettingGroup>
+      <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
       <ConfirmDialog
         open={Boolean(file)}
         title="Replace everything with this backup?"
@@ -70,6 +79,6 @@ export function BackupSetting({ onError }: { onError: (e: unknown) => void }) {
         onConfirm={() => { if (file) void run(file); }}
         onClose={() => setFile(null)}
       />
-    </Stack>
+    </>
   );
 }

@@ -4,7 +4,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import BackIcon from '@mui/icons-material/ChevronLeft';
 import ForwardIcon from '@mui/icons-material/ChevronRight';
 import QuestionIcon from '@mui/icons-material/HelpOutlineOutlined';
-import { m3Tokens, tint } from '../theme/m3';
+import { m3Tokens, riseIn, tint } from '../theme/m3';
 import type { Approval, QuestionAnswer } from '../types';
 
 interface Props {
@@ -89,7 +89,7 @@ export function QuestionCard({ approval, more, asker, onAnswer, onDismiss }: Pro
         if (e.key === 'ArrowLeft') go(step - 1);
         if (e.key === 'ArrowRight') go(step + 1);
       }}
-      sx={{ mb: 1, overflow: 'hidden', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainer, border: `2px solid ${m3Tokens.accent}`, '&:focus': { outline: `3px solid ${tint(m3Tokens.accent, 40)}` } }}
+      sx={{ ...riseIn, mb: 1, overflow: 'hidden', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainer, border: `2px solid ${m3Tokens.accent}`, '&:focus': { outline: `3px solid ${tint(m3Tokens.accent, 40)}` } }}
     >
       <Stack role="alert" direction="row" alignItems="center" spacing={1} sx={{ px: 2.25, height: 40, bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }}>
         <QuestionIcon sx={{ fontSize: 18 }} />

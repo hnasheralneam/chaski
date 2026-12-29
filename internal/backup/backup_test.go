@@ -274,3 +274,89 @@ func TestRecoverAfterCrash(t *testing.T) {
 		})
 	}
 }
+
+func TestFoldersOutsideTheWorkspace(t *testing.T) {
+	ctx := context.Background()
+	oldStore, newStore := storetest.New(t), storetest.New(t)
+	project := filepath.Join(t.TempDir(), "app") // like a checkout that also holds Chaski's home
+	kept := filepath.Join(t.TempDir(), "kept")
+	home := filepath.Join(project, "data")
+	write(t, filepath.Join(home, "config.yaml"), "server:\n  auth_token: a\n", 0o600)
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := cfg.Workspace.Path
+	write(t, filepath.Join(ws, ".chaski", "uploads", "0123456789ab", "report.pdf"), "upload", 0o600)
+	write(t, filepath.Join(ws, "site", "index.html"), "in", 0o600)
+	write(t, filepath.Join(project, "sub", "main.go"), "code", 0o600)
+	write(t, filepath.Join(project, "secret"), "x", 0o000)
+	write(t, filepath.Join(kept, "f"), "old", 0o600)
+	user, _ := os.UserHomeDir()
+	ids := map[string]*store.Session{}
+	for _, dir := range []string{project, filepath.Join(project, "sub"), kept, filepath.Join(ws, "site"), user, "/nowhere/at/all"} {
+		s, err := oldStore.CreateSession(ctx, store.NewSession{Title: dir, WorkspacePath: dir, Header: &config.RequestHeader{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[dir] = s
+	}
+	for id, dir := range map[string]string{"inside": filepath.Join(ws, "site"), "outside": filepath.Join(project, "sub")} {
+		if _, err := oldStore.UpsertSite(ctx, store.Site{ID: id, Title: id, Kind: "static", RootDir: dir, Visibility: "private"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(project, "backup.zip") // must not pack itself
+	if err := ExportFile(ctx, file, cfg, oldStore, home, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.OpenReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	m, err := readManifest(&z.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Folders) != 3 || !strings.Contains(strings.Join(m.Skipped, "\n"), "/nowhere/at/all") || !strings.Contains(strings.Join(m.Skipped, "\n"), user) {
+		t.Errorf("folders %v, skipped %v", m.Folders, m.Skipped)
+	}
+	for _, f := range z.File {
+		if strings.HasPrefix(f.Name, "folders/") && (strings.Contains(f.Name, "backup.zip") || strings.Contains(f.Name, "/data/")) {
+			t.Errorf("packed %s", f.Name)
+		}
+	}
+
+	write(t, filepath.Join(kept, "f"), "mine", 0o600)
+	if err := os.Rename(project, project+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	newHomeDir, newCfg := newHome(t, "new", "")
+	if _, err := Import(ctx, filepath.Join(project+"-gone", "backup.zip"), newCfg, newStore, newHomeDir, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	nws := newCfg.Workspace.Path
+	folderOf := func(dir string) string {
+		s, err := newStore.GetSession(ctx, ids[dir].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.WorkspacePath
+	}
+	moved := folderOf(project)
+	if filepath.Dir(moved) != filepath.Join(nws, m.unpackDir()) || folderOf(filepath.Join(project, "sub")) != filepath.Join(moved, "sub") {
+		t.Errorf("project is at %s, sub at %s", moved, folderOf(filepath.Join(project, "sub")))
+	}
+	if read(t, filepath.Join(moved, "sub", "main.go")) != "code" || read(t, filepath.Join(nws, ".chaski", "uploads", "0123456789ab", "report.pdf")) != "upload" {
+		t.Error("wrong contents")
+	}
+	if folderOf(kept) != kept || read(t, filepath.Join(kept, "f")) != "mine" {
+		t.Error("a folder that was there changed")
+	}
+	for id, want := range map[string]string{"inside": filepath.Join(nws, "site"), "outside": filepath.Join(moved, "sub")} {
+		if s, err := newStore.GetSite(ctx, id); err != nil || s.RootDir != want {
+			t.Errorf("site %s: %+v, %v", id, s, err)
+		}
+	}
+}

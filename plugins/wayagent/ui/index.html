@@ -1,40 +1,46 @@
 <style>
+  :root { --sel: var(--secondary-container, var(--primary-container)); --on-sel: var(--on-secondary-container, var(--on-primary-container)); --err: var(--error-container, var(--surface-high)); --on-err: var(--on-error-container, var(--error)); }
+  h1, h2, h3, h4, button, summary { font-variation-settings: "ROND" 100; }
+  [hidden] { display: none !important; }
   .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-  .header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .header-title { flex: 1; min-width: 180px; }
-  .header-title h2 { margin: 0; font-size: 16px; font-weight: 600; }
-  .sub { font-size: 12.5px; color: var(--muted); }
-  .mono { font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
-  .pill.running { color: var(--primary); border-color: var(--primary); background: var(--primary-container); color: var(--on-primary-container); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex-shrink: 0; }
-  .dot.running { background: #2e9d5b; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
-  .form-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
-  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
-  .preset { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: var(--surface-high); border: 1px solid var(--border); cursor: pointer; }
-  .row { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); }
-  .row:first-child { border-top: 0; }
+  .header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .header-title { flex: 1; min-width: 220px; }
+  .header-title h2 { margin: 0; font-size: 24px; }
+  .sub { font-size: 14px; color: var(--muted); }
+  .mono { font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--surface-high); color: var(--muted); }
+  .pill.running { background: var(--sel); color: var(--on-sel); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--outline); flex-shrink: 0; }
+  .dot.running { background: var(--accent); }
+  .form-card { padding: 24px; border-radius: 28px; background: var(--surface); display: flex; flex-direction: column; gap: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .field input { min-height: 48px; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .preset { min-height: 32px; font-size: 13px; padding: 2px 12px; border-radius: 10px; }
+  .preset:active { border-radius: 16px; }
+  #list { display: grid; gap: 2px; border-radius: 20px; overflow: hidden; }
+  .row { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; border-radius: 6px; background: var(--surface); }
   .row-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-  .row-info { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
-  .row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; }
-  .meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+  .row-info { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 6px; }
+  .row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; font-weight: 600; }
+  .meta { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
   .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  button.danger { color: var(--error); border-color: var(--error); background: transparent; }
-  button.small { padding: 4px 11px; font-size: 12.5px; }
-  .logs { margin: 0; padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-  .error-box { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--error); color: var(--error); background: var(--surface); font-size: 13px; }
-  .empty { padding: 32px 20px; text-align: center; color: var(--muted); }
-  .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; user-select: none; }
+  button.danger { background: none; color: var(--error); }
+  button.danger:hover { background: var(--err); color: var(--on-err); }
+  button.small { min-height: 36px; padding: 4px 14px; border-radius: 18px; }
+  button.small:active { border-radius: 8px; }
+  .logs { margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--bg); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .error-box { padding: 12px 18px; border-radius: 16px; background: var(--err); color: var(--on-err); }
+  .empty { padding: 56px 24px; text-align: center; font-size: 15px; color: var(--muted); background: var(--surface); }
+  .check { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; }
 </style>
 
 <div class="wrap">
   <div class="header">
     <div class="header-title">
-      <h2>Wayagent testing containers</h2>
+      <h2>Testing containers</h2>
       <div class="sub" id="summary">Loading containers…</div>
     </div>
     <button class="primary" id="btn-toggle-new">New container</button>
@@ -44,7 +50,7 @@
 
   <div id="error" class="error-box" hidden></div>
 
-  <form id="new-form" class="card form-card" hidden>
+  <form id="new-form" class="form-card" hidden>
     <div class="grid">
       <div class="field">
         <label for="f-image">Image</label>
@@ -80,7 +86,7 @@
     </div>
   </form>
 
-  <div id="list" class="card">
+  <div id="list">
     <div class="empty">Loading…</div>
   </div>
 </div>
@@ -219,7 +225,7 @@
     var act = btn.getAttribute('data-act');
 
     if (act === 'chat') {
-      window.chaski.openChat(
+      (window.chaski.draft || window.chaski.openChat)(
         'Use the running wayagent container "' + name + '" (via wayagent_exec / wayagent_logs) to ',
         'Wayagent: ' + name
       );

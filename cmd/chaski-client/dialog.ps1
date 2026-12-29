@@ -16,16 +16,10 @@ $label.Text = $request.prompt
 $label.UseMnemonic = $false
 $label.SetBounds(18,18,444,135)
 $form.Controls.Add($label)
-$field = New-Object System.Windows.Forms.TextBox
-if ($request.kind -in 'entry','password') {
-    $field.UseSystemPasswordChar = $request.kind -eq 'password'
-    $field.SetBounds(18,155,444,28)
-    $form.Controls.Add($field)
-}
 $ok = New-Object System.Windows.Forms.Button
 $ok.Text = if ($request.kind -eq 'question') { 'Allow' } else { 'OK' }
 $script:accepted = $false
-$ok.Add_Click({ $script:answer = $field.Text; $script:accepted = $true; $form.Close() })
+$ok.Add_Click({ $script:accepted = $true; $form.Close() })
 $ok.SetBounds(362,194,100,32)
 $form.Controls.Add($ok)
 $form.AcceptButton = $ok
@@ -43,4 +37,4 @@ if ($request.kind -ne 'info') {
 }
 [System.Windows.Forms.Application]::Run($form)
 if (!$script:accepted) { exit 1 }
-[Console]::Write((ConvertTo-Json -InputObject $script:answer -Compress))
+[Console]::Write('""')

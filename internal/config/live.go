@@ -215,7 +215,8 @@ func (c *Config) ChangeSettings(change func(Settings) (Settings, error)) error {
 func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, next Settings, err error) {
 	c.sessionsMu.Lock()
 	old = c.settingsLocked()
-	if next, err = change(old); err == nil {
+	// change gets its own copy: decoding into the one compared against would hide what changed.
+	if next, err = change(c.settingsLocked()); err == nil {
 		next.adoptModels(old)
 		if len(next.Models) == 0 && len(old.Models) > 0 {
 			err = errors.New("at least one model must stay")

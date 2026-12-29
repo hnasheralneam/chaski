@@ -52,6 +52,23 @@ if f"{ASSET}-$OS-$ARCH" not in installer:
 if "SHA256SUMS" not in installer:
     fail("install.sh does not verify SHA256SUMS")
 
+# The web UI offers the installers of the desktop app by name.
+links = set(re.findall(r"RELEASE \+ '([^']+)'", read("web/src/lib/desktopApp.ts")))
+linux = read("packaging/client/linux.sh")
+built = set()
+if "$out/Chaski-linux-$ARCH.$kind" in linux:
+    arches, kinds = (re.search(rf"for {name} in ([^;]+); do", linux) for name in ("ARCH", "kind"))
+    if arches and kinds:
+        built = {f"Chaski-linux-{arch}.{kind}" for arch in arches.group(1).split() for kind in kinds.group(1).split()}
+if "$out/Chaski.dmg" in read("packaging/client/macos.sh"):
+    built.add("Chaski.dmg")
+if "OutputBaseFilename=Chaski-Setup\n" in read("packaging/client/chaski.iss"):
+    built.add("Chaski-Setup.exe")
+if links != built:
+    fail(f"the web UI links to {sorted(links)}, but the packaging builds {sorted(built)}")
+if "uses: ./.github/workflows/client.yml" not in workflow or "pattern: installers-*" not in workflow:
+    fail("the release workflow does not publish the desktop app")
+
 for target in sorted(targets):
     os_name, arch = target.split("/")
     asset = f"{ASSET}-{os_name}-{arch}"

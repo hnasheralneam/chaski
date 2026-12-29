@@ -21,6 +21,7 @@ import (
 const (
 	DecisionAllow   = "allow"
 	DecisionSession = "session" // allow, and stop asking for this reason in this session
+	DecisionAlways  = "always"  // allow, and save a rule for it
 	DecisionDeny    = "deny"
 	DecisionAnswer  = "answer" // answered a question, or gave a credential
 )
@@ -55,13 +56,20 @@ type Approval struct {
 	CallID    string    `json:"tool_call_id"`
 	Tool      string    `json:"tool"`
 	// Description is what an MCP server says about the tool.
-	Description string           `json:"description,omitempty"`
-	Subject     string           `json:"subject"`
-	Reason      string           `json:"reason"`
+	Description string `json:"description,omitempty"`
+	Subject     string `json:"subject"`
+	Reason      string `json:"reason"`
+	// Explanation is the model's own sentence on why it needs the call. Reason is the rule's.
+	Explanation string           `json:"explanation,omitempty"`
 	Questions   []QuestionPrompt `json:"questions,omitempty"`
 	// Credential asks for values to save instead of a decision.
 	Credential *CredentialRequest `json:"credential,omitempty"`
-	CreatedAt  time.Time          `json:"created_at"`
+	// CanAlways says that DecisionAlways is possible: there is a rule for the call, and all of it is shown.
+	CanAlways bool      `json:"can_always,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	spec config.ToolSpec
+	args json.RawMessage
 
 	answer chan approvalAnswer
 	saving bool
@@ -83,7 +91,8 @@ func rootOf(sess *store.Session) uuid.UUID {
 }
 
 // authorize applies the approval rules to a resolved call and waits for a person when they say so. A nil error means go ahead.
-func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callID string, spec config.ToolSpec, args json.RawMessage) error {
+// why is the model's sentence for that person. A call without one goes back to the model once.
+func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callID string, spec config.ToolSpec, args json.RawMessage, why string) error {
 	action, reason := a.mgr.cfg.CheckApproval(spec, args)
 	rootID := rootOf(sess)
 	target := ""
@@ -119,6 +128,12 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 		return nil
 	}
 
+	if why != "" {
+		a.askedReason.Store(false)
+	} else if !a.askedReason.Swap(true) {
+		return fmt.Errorf("not run yet: this call needs the user's approval. Make the same call again and add %q: one plain sentence telling the user what you need it for", config.ApprovalReasonArg)
+	}
+
 	description, subject := reviewText(spec, args)
 	if target != "" {
 		subject = target + "\n" + subject
@@ -135,11 +150,13 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	}
 	req := &Approval{
 		ID: uuid.New(), SessionID: a.sessionID, RootID: rootID, CallID: callID, Tool: spec.Name,
-		Description: a.mgr.cfg.Redact(description), Subject: a.mgr.cfg.Redact(store.Truncate(subject, 4000)), Reason: reason, CreatedAt: time.Now(),
-		answer: make(chan approvalAnswer, 1),
+		Description: a.mgr.cfg.Redact(description), Subject: a.mgr.cfg.Redact(store.Truncate(subject, 4000)), Reason: reason,
+		Explanation: a.mgr.cfg.Redact(store.Truncate(why, 300)), CreatedAt: time.Now(),
+		spec: spec, args: args, answer: make(chan approvalAnswer, 1),
 	}
+	req.CanAlways = a.mgr.cfg.CanAlwaysAllow(spec, args) && (spec.Handler == "mcp" || req.Subject == subject)
 	a.record(store.EventInput{Kind: store.KindApprovalRequest, Source: "system", Payload: map[string]any{
-		"approval_id": req.ID, "tool_call_id": callID, "name": req.Tool, "reason": reason,
+		"approval_id": req.ID, "tool_call_id": callID, "name": req.Tool, "reason": reason, "explanation": req.Explanation,
 	}})
 	a.mgr.addApproval(req)
 	a.setStatus("waiting")
@@ -163,7 +180,7 @@ func (a *SessionActor) authorize(ctx context.Context, sess *store.Session, callI
 	a.mgr.broadcastApproval(req, answer.decision)
 
 	switch answer.decision {
-	case DecisionAllow:
+	case DecisionAllow, DecisionAlways:
 		return nil
 	case DecisionSession:
 		a.mgr.grant(rootID, req.Tool, reason)
@@ -239,7 +256,7 @@ func (m *Manager) approvalsWhere(match func(*Approval) bool) []*Approval {
 // Decide answers a waiting approval. The first answer wins.
 func (m *Manager) Decide(id uuid.UUID, decision, note, source string) error {
 	switch decision {
-	case DecisionAllow, DecisionSession, DecisionDeny:
+	case DecisionAllow, DecisionSession, DecisionAlways, DecisionDeny:
 	default:
 		return fmt.Errorf("unknown decision %q", decision)
 	}
@@ -248,6 +265,18 @@ func (m *Manager) Decide(id uuid.UUID, decision, note, source string) error {
 	if req != nil && decision != DecisionDeny && (req.IsQuestion() || req.Credential != nil) {
 		m.approvalMu.Unlock()
 		return errors.New("this request needs an answer, not permission")
+	}
+	if req != nil && decision == DecisionAlways {
+		// Saved first, so that the request stays open if that fails. Without the lock, since saving tells all clients.
+		m.approvalMu.Unlock()
+		if !req.CanAlways {
+			return errors.New("this call cannot be allowed for good; allow it once instead")
+		}
+		if err := m.cfg.AlwaysAllow(req.spec, req.args); err != nil {
+			return err
+		}
+		m.approvalMu.Lock()
+		req = m.approvals[id]
 	}
 	delete(m.approvals, id)
 	m.approvalMu.Unlock()

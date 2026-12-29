@@ -16,7 +16,7 @@ func TestGatewayCallsAreApprovedPerTool(t *testing.T) {
 		if r.last().Role == "tool" {
 			return text("done: " + r.last().Content)
 		}
-		return call("mcp__demo", `{"tool":"`+r.last().Content[len(r.last().Content)-4:]+`","arguments":{"to":"x"}}`)
+		return call("mcp__demo", `{"tool":"`+r.last().Content[len(r.last().Content)-4:]+`","arguments":{"to":"x"},"approval_reason":"I need this."}`)
 	})
 	h.mgr.tools.ResolveMCP = func(spec config.ToolSpec, raw json.RawMessage) (config.ToolSpec, json.RawMessage, error) {
 		var a struct {

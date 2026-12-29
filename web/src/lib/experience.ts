@@ -39,7 +39,7 @@ export function setExperienceProfile(next: ExperienceProfile) {
 
 /** Reactive preference for General vs. Developer UI density and telemetry. */
 export function useExperience() {
-  const profile = useSyncExternalStore(subscribe, getExperienceProfile, () => 'general');
+  const profile = useSyncExternalStore(subscribe, getExperienceProfile, (): ExperienceProfile => 'general');
   return {
     profile,
     isDeveloper: profile === 'developer',

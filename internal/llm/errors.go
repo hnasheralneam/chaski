@@ -45,6 +45,8 @@ func Explain(err error) (code, message string) {
 			return "gateway", "The model gateway had a problem. This is usually temporary."
 		}
 		return "rejected", "The model gateway did not accept the request. Another model may."
+	case errors.Is(err, ErrRunaway):
+		return "runaway", "The model kept writing the same text."
 	case errors.Is(err, errStalled):
 		return "stalled", "The model stopped responding."
 	case isUnreachable(err):
@@ -120,7 +122,7 @@ func errorCode(raw json.RawMessage) int {
 
 // isTransient reports whether a retry could succeed: rate limits, gateway failures, and dropped connections.
 func isTransient(ctx context.Context, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, ErrContextOverflow) {
+	if ctx.Err() != nil || errors.Is(err, ErrContextOverflow) || errors.Is(err, ErrRunaway) {
 		return false
 	}
 	var api *APIError

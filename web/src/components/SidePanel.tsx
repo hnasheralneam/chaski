@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Box, Drawer, Stack } from '@mui/material';
-import { m3Tokens } from '../theme/m3';
+import { m3Tokens, slideIn } from '../theme/m3';
 
 interface Props {
   open: boolean;
@@ -32,7 +32,7 @@ export function SidePanel({ open, isMobile, docked, label, wide, onClose, childr
   if (docked) {
     if (!open) return null;
     return (
-      <Stack component="aside" aria-label={label} sx={{ width: wide ? 'clamp(420px, 52%, 960px)' : 'clamp(360px, 44%, 640px)', minWidth: 0, flexShrink: 0, minHeight: 0, borderLeft: `1px solid ${m3Tokens.outlineVariant}`, bgcolor: m3Tokens.surface }}>
+      <Stack component="aside" aria-label={label} sx={{ ...slideIn, width: wide ? 'clamp(420px, 52%, 960px)' : 'clamp(360px, 44%, 640px)', minWidth: 0, flexShrink: 0, minHeight: 0, borderLeft: `1px solid ${m3Tokens.outlineVariant}`, bgcolor: m3Tokens.surface }}>
         {children}
       </Stack>
     );

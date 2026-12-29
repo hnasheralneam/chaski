@@ -40,9 +40,10 @@ go build ./...
 go vet ./...
 
 step "Check shell, Python syntax & release assets"
-for f in install.sh scripts/*.sh desktop/start.sh; do sh -n "$f"; done
+for f in install.sh scripts/*.sh desktop/start.sh packaging/client/*.sh; do sh -n "$f"; done
 python3 -m py_compile test/*.py test/team/*.py test/browser/*.py test/relaypair/*.py scripts/*.py
 python3 scripts/check-release.py
+python3 scripts/check-plugin-versions.py origin/main
 
 if command -v actionlint >/dev/null 2>&1; then
   step "Lint GitHub workflows"

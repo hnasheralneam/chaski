@@ -28,10 +28,11 @@ export function linkedPath(href: string | undefined): string {
   }
 }
 
-/** The file the agent changed last that can be shown, and the sequence number of that change. */
+/** The file the agent last showed or changed that a plugin can show, and the sequence number of that event. */
 export function lastDocument(events: SessionEvent[], plugins: PluginSummary[]): { path: string; seq: number } | null {
   for (let i = events.length - 1; i >= 0; i--) {
-    const path = events[i].kind === 'tool/result' ? events[i].payload?.change?.path : undefined;
+    const result = events[i].kind === 'tool/result' ? events[i].payload : undefined;
+    const path = result?.shown ?? result?.change?.path;
     if (typeof path === 'string' && openerFor(plugins, path)) return { path, seq: events[i].seq };
   }
   return null;

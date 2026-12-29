@@ -8,6 +8,7 @@ import AskIcon from '@mui/icons-material/ShieldOutlined';
 import FullIcon from '@mui/icons-material/GppMaybeOutlined';
 import { m3Tokens } from '../theme/m3';
 import type { ApprovalMode } from '../types';
+import { ConnectComputerDialog, thisSystem } from './ConnectComputerDialog';
 import { FolderPicker } from './FolderPicker';
 import { ModelPicker } from './ModelPicker';
 import { PickerButton } from './PickerButton';
@@ -38,17 +39,17 @@ function nearestEffort(want: string, offered: Choice[]): string {
 }
 
 const APPROVALS: Choice[] = [
-  { value: 'ask', label: 'Ask first', hint: 'Commits, deletions, secrets and more need your approval' },
+  { value: 'ask', label: 'Ask first', hint: 'Pushes, deletions, secrets and more need your approval' },
   { value: 'plan', label: 'Plan mode', hint: 'Read-only exploration; writes and commands stay off until you approve a plan' },
   { value: 'full', label: 'Full access', hint: 'Nothing is asked; rules that deny still apply' },
 ];
 
-function Picker({ name, icon, prefix = '', value, choices, warn, onPick }: { name: string; icon: ReactNode; prefix?: string; value: string; choices: Choice[]; warn?: boolean; onPick: (v: string) => void }) {
+function Picker({ name, icon, prefix = '', value, choices, warn, yields, onPick }: { name: string; icon: ReactNode; prefix?: string; value: string; choices: Choice[]; warn?: boolean; yields?: 'first' | 'last'; onPick: (v: string) => void }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const current = choices.find((c) => c.value === value);
   return (
     <>
-      <PickerButton name={name} icon={icon} prefix={prefix} label={current?.label ?? value} popup="menu" warn={warn} onOpen={setAnchor} />
+      <PickerButton name={name} icon={icon} prefix={prefix} label={current?.label ?? value} popup="menu" warn={warn} yields={yields} onOpen={setAnchor} />
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'left' }} transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
         {choices.map((c) => (
           <MenuItem key={c.value} selected={c.value === value} onClick={() => { setAnchor(null); onPick(c.value); }} sx={{ maxWidth: 320 }}>
@@ -62,8 +63,10 @@ function Picker({ name, icon, prefix = '', value, choices, warn, onPick }: { nam
 
 interface Computer { id: string; name: string; machine: string }
 
-function ComputerAccess({ sessionId }: { sessionId: string }) {
-  const [computers, setComputers] = useState<Computer[]>([]);
+function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: boolean }) {
+  // Null until the first answer, so that the offer does not flash by.
+  const [computers, setComputers] = useState<Computer[] | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/devices';
@@ -95,7 +98,7 @@ function ComputerAccess({ sessionId }: { sessionId: string }) {
   }, [url, pending]);
 
   async function toggle(id: string) {
-    const computer = computers.find((c) => c.id === id);
+    const computer = computers?.find((c) => c.id === id);
     if (!computer || pending) return;
     setError('');
     setPending(id);
@@ -112,11 +115,17 @@ function ComputerAccess({ sessionId }: { sessionId: string }) {
     }
   }
 
-  if (!computers.length) return null;
+  if (!computers?.length) {
+    if (!computers || !offerApp || !thisSystem()) return null;
+    return <>
+      <PickerButton yields="first" name="Computer access" icon={<ComputerIcon />} label="Connect a computer" popup="dialog" onOpen={() => setConnecting(true)} />
+      <ConnectComputerDialog open={connecting} onClose={() => setConnecting(false)} />
+    </>;
+  }
   const active = computers.filter((c) => c.machine);
   const label = pending ? 'Check computer…' : active.map((c) => c.name).join(', ') || 'Computer access';
   return <>
-    <Picker name="Computer access" icon={<ComputerIcon />} warn={!!active.length} value={label}
+    <Picker yields="first" name="Computer access" icon={<ComputerIcon />} warn={!!active.length} value={label}
       choices={computers.map((c) => ({ value: c.id, label: c.name, hint: c.machine ? 'Disconnect from this session' : 'Request shell access for this session' }))}
       onPick={(id) => void toggle(id)} />
     {error && <span role="alert">{error}</span>}
@@ -125,6 +134,8 @@ function ComputerAccess({ sessionId }: { sessionId: string }) {
 
 interface Props {
   sessionId?: string | null;
+  /** Offers the desktop app while no computer is connected. */
+  offerComputerApp?: boolean;
   options: Options;
   models: string[];
   modelLabels?: Record<string, string>;
@@ -137,7 +148,7 @@ interface Props {
   onChange: (change: Partial<Options>) => void;
 }
 
-export function SessionOptions({ sessionId, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
+export function SessionOptions({ sessionId, offerComputerApp = false, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
   const [browsing, setBrowsing] = useState(false);
   const known = [...new Set([options.workspace_path, ...(folders ?? [])])].filter(Boolean).slice(0, 8);
   const efforts = effortLevels ? EFFORTS.filter((e) => !e.value || effortLevels.includes(e.value)) : EFFORTS;
@@ -158,9 +169,9 @@ export function SessionOptions({ sessionId, options, models, modelLabels = {}, m
         />
       )}
       <ModelPicker value={selectedModel} choices={modelChoices} onPick={(model_alias) => onChange({ model_alias })} />
-      <Picker name="Thinking" icon={<EffortIcon />} prefix="Thinking: " value={effort} choices={efforts} onPick={(v) => onChange({ effort: v })} />
-      <Picker name="Permissions" icon={options.approval === 'full' ? <FullIcon /> : options.approval === 'plan' ? <PlanIcon /> : <AskIcon />} warn={options.approval === 'full'} value={options.approval} choices={APPROVALS} onPick={(v) => onChange({ approval: v as ApprovalMode })} />
-      {sessionId && <ComputerAccess key={sessionId} sessionId={sessionId} />}
+      <Picker yields="last" name="Thinking" icon={<EffortIcon />} prefix="Thinking: " value={effort} choices={efforts} onPick={(v) => onChange({ effort: v })} />
+      <Picker yields="last" name="Permissions" icon={options.approval === 'full' ? <FullIcon /> : options.approval === 'plan' ? <PlanIcon /> : <AskIcon />} warn={options.approval === 'full'} value={options.approval} choices={APPROVALS} onPick={(v) => onChange({ approval: v as ApprovalMode })} />
+      {sessionId && <ComputerAccess key={sessionId} sessionId={sessionId} offerApp={offerComputerApp} />}
       <FolderPicker open={browsing} initial={options.workspace_path} onClose={() => setBrowsing(false)} onPick={(workspace_path) => { setBrowsing(false); onChange({ workspace_path }); }} />
     </>
   );

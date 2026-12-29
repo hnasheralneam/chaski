@@ -39,6 +39,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.agent.MarkSubagentsWorking(sessions)
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "approvals": s.pendingApprovals(r, sessions)})
 }
 

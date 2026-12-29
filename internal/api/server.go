@@ -25,6 +25,7 @@ import (
 	"chaski/internal/plugins"
 	"chaski/internal/providers"
 	"chaski/internal/schedule"
+	"chaski/internal/sites"
 	"chaski/internal/store"
 	"chaski/internal/team"
 	"chaski/internal/updates"
@@ -43,6 +44,7 @@ type Deps struct {
 	Wiki      *wiki.Manager
 	Team      *team.Client
 	Blobs     *blobs.Store
+	Sites     *sites.Versions
 	Push      *notify.Service
 	Schedules *schedule.Service
 	MCP       *mcp.Manager
@@ -65,6 +67,7 @@ type Server struct {
 	wiki      *wiki.Manager
 	team      *team.Client
 	blobs     *blobs.Store
+	sites     *sites.Versions
 	push      *notify.Service
 	schedules *schedule.Service
 	mcp       *mcp.Manager
@@ -104,7 +107,7 @@ func (m *routeMux) HandleFunc(pattern string, handler http.HandlerFunc) {
 func NewServer(ctx context.Context, d Deps) *Server {
 	s := &Server{
 		updates: d.Updates,
-		cfg:     d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs,
+		cfg:     d.Config, store: d.Store, agent: d.Agent, wiki: d.Wiki, team: d.Team, blobs: d.Blobs, sites: d.Sites,
 		push: d.Push, schedules: d.Schedules, mcp: d.MCP, plugins: d.Plugins, peers: d.Peers, discord: d.Discord, logs: d.Logs, ws: NewWSHub(), webFS: d.Web,
 		backdrops: backdrop.New(), providers: &providers.List{}, loginLimiter: newIPLimiter(loginPerMinute, loginBurst),
 		home: d.Home, version: d.Version, restart: d.Restart,
@@ -225,6 +228,8 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("GET /api/sites/{id}", s.handleGetSite)
 	mux.HandleFunc("PATCH /api/sites/{id}", s.handleUpdateSite)
 	mux.HandleFunc("DELETE /api/sites/{id}", s.handleDeleteSite)
+	mux.HandleFunc("GET /api/sites/{id}/versions", s.handleListSiteVersions)
+	mux.HandleFunc("POST /api/sites/{id}/versions/{number}/restore", s.handleRestoreSiteVersion)
 	mux.HandleFunc("POST /api/sites/{id}/share-peer", s.handleShareSitePeer)
 	mux.HandleFunc("DELETE /api/sites/{id}/grants/{grantId}", s.handleDeleteSiteGrant)
 	mux.HandleFunc("/s/{id}", s.handleSitePreview)
@@ -263,6 +268,7 @@ func (s *Server) routes(mux *routeMux) {
 	if s.plugins != nil {
 		mux.HandleFunc("GET /api/plugins", s.handlePluginList)
 		mux.HandleFunc("GET /api/plugins/catalog", s.handlePluginCatalog)
+		mux.HandleFunc("GET /api/plugins/updates", s.handlePluginUpdates)
 		mux.HandleFunc("POST /api/plugins/install", s.handlePluginInstall)
 		mux.HandleFunc("PUT /api/plugins/{id}", s.handlePluginUpdate)
 		mux.HandleFunc("DELETE /api/plugins/{id}", s.handlePluginUninstall)

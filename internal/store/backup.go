@@ -15,7 +15,7 @@ import (
 var backupTables = []string{
 	"sessions", "session_events", "session_blobs", "schedules", "schedule_runs", "push_subscriptions", "app_state",
 	"notices", "peer_servers", "peer_channels", "peer_messages", "peer_grants", "peer_requests",
-	"sites", "site_peer_grants",
+	"sites", "site_peer_grants", "site_versions",
 }
 
 // ErrNewerBackup means that a backup has a database layout this version does not know.
@@ -80,10 +80,26 @@ func (s *Store) Dump(ctx context.Context, create func(table string) (io.Writer, 
 	return d, err
 }
 
+// folderColumns are the columns that name a folder on this machine.
+var folderColumns = [][2]string{{"sessions", "workspace_path"}, {"schedules", "workspace_path"}, {"sites", "root_dir"}}
+
+// UsedFolders returns every folder that a session, schedule, or site works in.
+func (s *Store) UsedFolders(ctx context.Context) ([]string, error) {
+	var parts []string
+	for _, c := range folderColumns {
+		parts = append(parts, "SELECT "+c[1]+" AS dir FROM "+c[0]+" WHERE "+c[1]+" <> ''")
+	}
+	return queryStrings(ctx, s.pool, strings.Join(parts, " UNION ")+" ORDER BY dir")
+}
+
+// Move says that a folder of a backup is at another path now.
+type Move struct{ From, To string }
+
 // Restore replaces the whole database with a dump. The tables are built as they were when it was made, and migrated
-// after they are filled, so that the migrations also reach the old rows. Folders under oldWorkspace move to newWorkspace.
+// after they are filled, so that the migrations also reach the old rows. The folders that
+// sessions, schedules, and sites use follow moves; the longest match counts.
 // beforeCommit runs last; if it fails, the database stays as it was.
-func (s *Store) Restore(ctx context.Context, d Dump, open func(table string) (io.ReadCloser, error), oldWorkspace, newWorkspace string, beforeCommit func() error) error {
+func (s *Store) Restore(ctx context.Context, d Dump, open func(table string) (io.ReadCloser, error), moves []Move, beforeCommit func() error) error {
 	if err := CheckDump(d); err != nil {
 		return err
 	}
@@ -111,12 +127,16 @@ func (s *Store) Restore(ctx context.Context, d Dump, open func(table string) (io
 		if err := migrate(ctx, tx, names); err != nil {
 			return err
 		}
-		if oldWorkspace != "" && oldWorkspace != newWorkspace {
-			for _, table := range []string{"sessions", "schedules"} {
-				if _, err := tx.Exec(ctx, `UPDATE `+table+` SET workspace_path = $2::text || substr(workspace_path, length($1::text) + 1)
-					WHERE workspace_path = $1 OR starts_with(workspace_path, $1 || '/')`, oldWorkspace, newWorkspace); err != nil {
-					return err
-				}
+		from, to := make([]string, len(moves)), make([]string, len(moves))
+		for i, m := range moves {
+			from[i], to[i] = m.From, m.To
+		}
+		for _, c := range folderColumns {
+			if _, err := tx.Exec(ctx, `UPDATE `+c[0]+` t SET `+c[1]+` = (
+					SELECT m.new || substr(t.`+c[1]+`, length(m.old) + 1) FROM unnest($1::text[], $2::text[]) AS m(old, new)
+					WHERE t.`+c[1]+` = m.old OR starts_with(t.`+c[1]+`, m.old || '/') ORDER BY length(m.old) DESC LIMIT 1)
+				WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS old WHERE t.`+c[1]+` = old OR starts_with(t.`+c[1]+`, old || '/'))`, from, to); err != nil {
+				return err
 			}
 		}
 		return beforeCommit()

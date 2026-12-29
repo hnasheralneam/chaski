@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Button } from '@mui/material';
+import KeyIcon from '@mui/icons-material/KeyOutlined';
 import { api } from '../api';
-import { mono } from '../theme/m3';
 import type { SavedCredential } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SettingGroup, SettingRow } from './SettingRows';
+import { ShapeIcon } from './Shapes';
 
 /** Lists saved credentials without their values, and removes them. */
 export function CredentialsSetting({ version, onError }: { version: number; onError: (e: unknown) => void }) {
@@ -26,18 +28,18 @@ export function CredentialsSetting({ version, onError }: { version: number; onEr
     }
   };
 
+  const key = <ShapeIcon size={40} tone={list?.length ? 'secondary' : 'neutral'}><KeyIcon /></ShapeIcon>;
   return (
-    <Stack spacing={1.5}>
-      {list?.length === 0 && <Typography variant="body2" color="text.secondary">None saved. Chaski asks for one when a task needs it.</Typography>}
-      {list?.map((c) => (
-        <Stack key={c.name} direction="row" alignItems="center" spacing={2}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="body2" fontWeight={600}>{c.name}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: mono, overflowWrap: 'anywhere' }}>{c.fields.join(', ')}</Typography>
-          </Box>
-          <Button size="small" color="error" aria-label={`Remove ${c.name}`} onClick={() => setRemoving(c.name)}>Remove</Button>
-        </Stack>
-      ))}
+    <>
+      <SettingGroup>
+        {list?.length === 0 && <SettingRow leading={key} title="None saved" hint="Chaski asks for one when a task needs it." />}
+        {list?.map((c) => (
+          <SettingRow
+            key={c.name} leading={key} title={c.name} hint={c.fields.join(', ')}
+            control={<Button color="error" aria-label={`Remove ${c.name}`} onClick={() => setRemoving(c.name)}>Remove</Button>}
+          />
+        ))}
+      </SettingGroup>
       <ConfirmDialog
         open={Boolean(removing)}
         title={`Remove ${removing}?`}
@@ -46,6 +48,6 @@ export function CredentialsSetting({ version, onError }: { version: number; onEr
         onConfirm={() => remove(removing)}
         onClose={() => setRemoving('')}
       />
-    </Stack>
+    </>
   );
 }

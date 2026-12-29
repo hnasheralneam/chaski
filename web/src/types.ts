@@ -44,6 +44,10 @@ export interface Session {
   /** Set on subagent sessions. */
   parent_id?: string;
   parent_call_id?: string;
+  /** How many turns a subagent has taken; only set in a session's `children`, while the subagent works. */
+  turns?: number;
+  /** Background subagents work for the session, which may itself be idle; only set in the session list. */
+  subagents_working?: boolean;
   archived_at?: string;
   /** Set the last time the session was opened; events after it are unread. */
   seen_at?: string;
@@ -89,7 +93,7 @@ export interface QueuedMessage {
   attachments?: Attachment[];
 }
 
-/** An image is shown to the model; any other file is saved at path for the agent to open. */
+/** An image (width > 0) is shown to the model; every upload is also saved at path for the agent to open. */
 export interface Attachment {
   sha256: string;
   mime: string;
@@ -136,8 +140,12 @@ export interface Approval {
   /** The command, path, or arguments; empty for an MCP call without arguments. */
   subject: string;
   reason: string;
+  /** The model's own sentence on why it needs the call. */
+  explanation?: string;
   questions?: QuestionPrompt[];
   credential?: CredentialRequest;
+  /** Whether a rule can be saved that allows this from now on. */
+  can_always?: boolean;
   created_at: string;
 }
 
@@ -342,6 +350,7 @@ export interface PluginSummary {
   id: string;
   name: string;
   description: string;
+  version?: string;
   icon: string;
   nav: string;
   has_ui: boolean;
@@ -364,6 +373,8 @@ export interface PluginCatalogEntry {
   id: string;
   name: string;
   description: string;
+  /** The published version. */
+  version?: string;
   icon: string;
   nav: string;
   has_ui: boolean;
@@ -372,6 +383,8 @@ export interface PluginCatalogEntry {
   actions: string[];
   env: string[];
   installed: boolean;
+  installed_version?: string;
+  update_available: boolean;
 }
 
 export interface PluginCatalog {
@@ -596,6 +609,15 @@ export interface Site {
   cloud_plan?: string;
   status: 'ready' | 'missing' | 'running' | 'stopped';
   grants?: SitePeerGrant[];
+}
+
+export interface SiteVersion {
+  number: number;
+  /** What changed, if the publisher said so. */
+  note: string;
+  file_count: number;
+  byte_size: number;
+  created_at: string;
 }
 
 export interface SiteListResponse {

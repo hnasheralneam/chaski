@@ -5,12 +5,14 @@ import BackIcon from '@mui/icons-material/ArrowBack';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import HistoryIcon from '@mui/icons-material/History';
 import ShareIcon from '@mui/icons-material/GroupAddOutlined';
+import WikiIcon from '@mui/icons-material/MenuBook';
 import { api } from '../api';
 import { useViewActive } from '../hooks/useViewActive';
 import { LruCache } from '../lib/cache';
 import type { PeerGrant, SharedPageInfo, SharedSpace } from '../types';
 import { m3Tokens, mono } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
+import { EmptyState } from './EmptyState';
 import { Markdown } from './Markdown';
 import { WikiHistory } from './WikiHistory';
 
@@ -301,7 +303,7 @@ export function WikiView({ isMobile, onError }: Props) {
         </Stack>
       ) : !isMobile && (
         <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', ...pane }}>
-          <Typography color="text.secondary">Pick a page, or name a new one to start writing.</Typography>
+          <EmptyState plain icon={<WikiIcon />} title="Your wiki">Pick a page, or name a new one to start writing.</EmptyState>
         </Box>
       )}
       <Menu anchorEl={shareAnchor} open={!!shareAnchor} onClose={() => setShareAnchor(null)}>

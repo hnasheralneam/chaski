@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,5 +191,55 @@ func TestSitePreviewTicket(t *testing.T) {
 		} else if r.Header.Get("Access-Control-Allow-Origin") != "" {
 			t.Errorf("%s without a valid ticket can be read by other origins", path)
 		}
+	}
+}
+
+func TestSiteVersionsPreviewAndRestore(t *testing.T) {
+	s := newSite(t, "")
+	dir := t.TempDir()
+	publish := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<head></head>"+text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s.do("POST", "/api/sites", fmt.Sprintf(`{"id":"demo","title":"Demo","kind":"static","root_dir":%q}`, dir), 201)
+	}
+	publish("FIRST")
+	publish("SECOND")
+
+	var got struct {
+		Versions []store.SiteVersion `json:"versions"`
+		Current  int                 `json:"current"`
+	}
+	if err := json.Unmarshal([]byte(s.do("GET", "/api/sites/demo/versions", "", 200)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Versions) != 2 || got.Current != 2 {
+		t.Fatalf("versions: %+v", got)
+	}
+
+	resp, err := s.cl.Get(s.url + "/s/demo@1/some/route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	page, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(page), "FIRST") || !strings.Contains(string(page), `<base href="/s/demo@1/~`) {
+		t.Fatalf("the preview of version 1 is %q", page)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Security-Policy"), "sandbox ") || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("headers of the preview: %v", resp.Header)
+	}
+	s.do("GET", "/s/demo@9/", "", 404)
+	s.do("GET", "/s/demo@x/", "", 404)
+	if live := s.do("GET", "/s/demo/", "", 200); !strings.Contains(live, "SECOND") {
+		t.Fatalf("the site itself is %q", live)
+	}
+
+	s.do("POST", "/api/sites/demo/versions/9/restore", "", 404)
+	s.do("POST", "/api/sites/none/versions/1/restore", "", 404)
+	s.do("POST", "/api/sites/demo/versions/1/restore", "", 200)
+	if live := s.do("GET", "/s/demo/", "", 200); !strings.Contains(live, "FIRST") {
+		t.Fatalf("after going back the site is %q", live)
 	}
 }

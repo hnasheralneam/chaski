@@ -21,12 +21,15 @@ def test_pr_smoke_chat_approval_question_settings_reload(browser, stacks):
     # The scripted model asks permission to remove a file, which matches the default approval rule.
     approval = page.get_by_role("group", name="Approval needed")
     expect(approval).to_be_visible(timeout=20000)
+    expect(approval).to_have_css("animation-name", "riseIn")
+    expect(approval).to_contain_text("I need to clear a leftover test file.")
     assert_accessible(page, "approval card")
     approval.get_by_role("button", name="Allow once").click()
 
     # After the approved tool runs, the next scripted step asks a structured question.
     question = page.get_by_role("group", name="Question from Chaski")
     expect(question).to_be_visible(timeout=20000)
+    expect(question).to_have_css("animation-name", "riseIn")
     assert_accessible(page, "question card")
     question.get_by_text("Blue", exact=True).click()
     question.get_by_role("button", name="Send answer").click()

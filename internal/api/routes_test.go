@@ -71,7 +71,8 @@ func newSite(t *testing.T, token string) *site {
 	cfg.Workspace = config.WorkspaceConfig{Path: ws, ConfigDir: "../defaults/files"}
 	cfg.LiteLLM = config.LiteLLMConfig{BaseURL: model.URL, DefaultAlias: "main", Models: map[string]config.ModelConfig{"main": {Model: "m", ContextWindow: 9000}}}
 	client := llm.NewClient(model.URL, "")
-	mgr := agent.NewManager(cfg, st, client, tools.NewRegistry(cfg, st, w, bl), w)
+	reg := tools.NewRegistry(cfg, st, w, bl)
+	mgr := agent.NewManager(cfg, st, client, reg, w)
 	mgr.SetCompactor(compaction.New(cfg, st, client))
 	t.Cleanup(mgr.Shutdown)
 	push, err := notify.New(ctx, st)
@@ -79,7 +80,7 @@ func newSite(t *testing.T, token string) *site {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(NewServer(ctx, Deps{
-		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Push: push, Schedules: schedule.New(ctx, cfg, st, mgr),
+		Config: cfg, Store: st, Agent: mgr, Wiki: w, Blobs: bl, Sites: reg.Sites, Push: push, Schedules: schedule.New(ctx, cfg, st, mgr),
 		MCP: mcp.New(ctx, filepath.Join(ws, "mcp.json"), ws, bl),
 		Web: fstest.MapFS{"index.html": {Data: []byte("<title>Chaski")}, "assets/app-1.js": {Data: []byte("1")}},
 	}).Handler())

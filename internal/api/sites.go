@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -13,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"chaski/internal/agent"
+	"chaski/internal/sites"
 	"chaski/internal/store"
 
 	"github.com/google/uuid"
@@ -257,6 +260,11 @@ func (s *Server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if site.Kind == "static" {
+		if _, err := s.sites.Save(r.Context(), site, ""); err != nil {
+			log.Printf("save a version of site %s: %v", site.ID, err)
+		}
+	}
 	s.sitesChanged()
 	cc := s.getSiteCloudConfig(r.Context())
 	writeJSON(w, http.StatusCreated, s.buildSiteResponse(r.Context(), site, cc, true))
@@ -297,6 +305,7 @@ func (s *Server) handleDeleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.sites.Clean(r.Context())
 	s.sitesChanged()
 	writeOK(w)
 }
@@ -414,7 +423,8 @@ func (s *Server) handleDeleteSiteGrant(w http.ResponseWriter, r *http.Request) {
 	writeOK(w)
 }
 
-// handleSitePreview serves an authenticated, sandboxed creator preview under /s/{id}/*.
+// handleSitePreview serves an authenticated, sandboxed creator preview under /s/{id}/*, and one of an earlier version
+// under /s/{id}@{number}/*.
 func (s *Server) handleSitePreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	rest := r.PathValue("rest")
@@ -427,7 +437,8 @@ func (s *Server) handleSitePreview(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 		return
 	}
-	site, err := s.store.GetSite(r.Context(), id)
+	siteID, number, versioned := strings.Cut(id, "@")
+	site, err := s.store.GetSite(r.Context(), siteID)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -450,7 +461,58 @@ func (s *Server) handleSitePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	baseHref := "/s/" + id + "/~" + ticket + "/"
+	if versioned {
+		n, _ := strconv.Atoi(number)
+		version, err := s.store.SiteVersion(r.Context(), siteID, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveSiteFiles(w, r, site, path, baseHref, func(name string) (*os.File, string, error) { return s.sites.Open(version, name) })
+		return
+	}
 	s.serveSiteRuntime(w, r, site, path, baseHref)
+}
+
+func (s *Server) handleListSiteVersions(w http.ResponseWriter, r *http.Request) {
+	site, err := s.store.GetSite(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrSiteNotFound) {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	versions, current, err := s.sites.List(r.Context(), site)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"versions": versions, "current": current})
+}
+
+func (s *Server) handleRestoreSiteVersion(w http.ResponseWriter, r *http.Request) {
+	number, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid version number"))
+		return
+	}
+	site, err := s.store.GetSite(r.Context(), r.PathValue("id"))
+	if err == nil {
+		_, err = s.sites.Restore(r.Context(), site, number)
+		s.sitesChanged() // also after a failure, which may have saved a version
+	}
+	switch {
+	case errors.Is(err, store.ErrSiteNotFound), errors.Is(err, store.ErrSiteVersionNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, sites.ErrNotStatic):
+		writeErr(w, http.StatusBadRequest, err)
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err)
+	default:
+		s.handleGetSite(w, r)
+	}
 }
 
 // handlePublicSite serves a published site to chaski-cloud (sites.mychaski.dev) via Bearer AppToken.
@@ -492,7 +554,22 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 		return
 	}
 	defer root.Close()
+	serveSiteFiles(w, r, site, rest, baseHref, func(name string) (*os.File, string, error) {
+		f, err := root.Open(name)
+		if err == nil {
+			if fi, stErr := f.Stat(); stErr == nil && fi.IsDir() {
+				_ = f.Close()
+				name = strings.TrimSuffix(name, "/") + "/index.html"
+				f, err = root.Open(name)
+			}
+		}
+		return f, name, err
+	})
+}
 
+// serveSiteFiles answers with a file of a static site. open also returns the path of the file it found, which is the
+// index.html of a folder.
+func serveSiteFiles(w http.ResponseWriter, r *http.Request, site store.Site, rest, baseHref string, open func(name string) (*os.File, string, error)) {
 	clean := strings.TrimPrefix(rest, "/")
 	if clean == "" {
 		clean = "index.html"
@@ -501,17 +578,9 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 		http.NotFound(w, r)
 		return
 	}
-	f, err := root.Open(clean)
-	if err == nil {
-		if fi, stErr := f.Stat(); stErr == nil && fi.IsDir() {
-			_ = f.Close()
-			clean = strings.TrimSuffix(clean, "/") + "/index.html"
-			f, err = root.Open(clean)
-		}
-	}
-	if err != nil && site.SPAFallback && !strings.Contains(filepath.Base(clean), ".") {
-		clean = "index.html"
-		f, err = root.Open(clean)
+	f, served, err := open(clean)
+	if err != nil && site.SPAFallback && !strings.Contains(filepath.Base(served), ".") {
+		f, served, err = open("index.html")
 	}
 	if err != nil {
 		http.NotFound(w, r)
@@ -529,7 +598,7 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 
 	// Inject <base href="..."> into HTML files without an existing <base> tag so
 	// relative assets resolve cleanly under both /s/{id}/ and sites.mychaski.dev/{uid}/{id}/.
-	if baseHref != "" && strings.HasSuffix(strings.ToLower(clean), ".html") && fi.Size() <= maxHTMLInject {
+	if baseHref != "" && strings.HasSuffix(strings.ToLower(served), ".html") && fi.Size() <= maxHTMLInject {
 		raw, err := io.ReadAll(io.LimitReader(f, maxHTMLInject+1))
 		if err == nil && int64(len(raw)) <= maxHTMLInject {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -537,7 +606,7 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 			return
 		}
 	}
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+	http.ServeContent(w, r, filepath.Base(served), fi.ModTime(), f)
 }
 
 func injectBaseTag(html []byte, baseHref string) []byte {

@@ -145,9 +145,9 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	err = s.cfg.ChangeSettings(func(cur config.Settings) (config.Settings, error) {
 		next := cur
-		models := cur.Models
-		// Decoding merges into an existing map, which would make removed aliases reappear.
-		next.Models = nil
+		// Decoding merges into an existing map or list, which would make removed aliases reappear and give new rules
+		// the fields of old ones.
+		next.Models, next.Approvals = nil, nil
 		patch := struct {
 			*config.Settings
 			Alias *string `json:"coding_agent_model_alias"`
@@ -156,7 +156,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			return config.Settings{}, err
 		}
 		if next.Models == nil {
-			next.Models = models
+			next.Models = cur.Models
+		}
+		if next.Approvals == nil {
+			next.Approvals = cur.Approvals
 		}
 		if patch.Alias != nil {
 			next.CodingAgentModelAlias = *patch.Alias

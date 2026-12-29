@@ -31,10 +31,40 @@ type ApprovalRule struct {
 
 const secretFiles = `(^|[\s/"'=:])(\.env($|[^.\w-]|\.(local|prod|production|dev|development|staging|test)\b)|(mcp|endpoints|credentials)\.json\b|id_(rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b)`
 
+// gitVerb is Git up to its subcommand, with any options in between. Anchoring it there keeps words in a commit message
+// from counting as subcommands.
+const gitVerb = `\bgit(?:(?:[ \t]|\\\n)+-(?:"[^"]*"|'[^']*'|[^\s"'|;&])+(?:(?:[ \t]|\\\n)+(?:"[^"]*"|'[^']*'|[^\s"'|;&-])(?:"[^"]*"|'[^']*'|[^\s"'|;&])*)?)*(?:[ \t]|\\\n)+`
+
+// buildOutput is a command that does nothing but delete folders tools can make again, by relative paths without "..".
+const buildOutput = `^[ \t]*rm(?:[ \t]+-[rRfv]+)+(?:[ \t]+(?:\./)?(?:[\w@][\w@.-]*/)*(?:node_modules|dist|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.turbo|\.vite|\.parcel-cache|\.nyc_output)/?)+\s*\z`
+
+// gitAndCleanupRules let commits, new tags, and deleting build output through. Each reason covers one kind of risk,
+// because allowing a reason for a session allows everything that shares it.
+func gitAndCleanupRules() []ApprovalRule {
+	return []ApprovalRule{
+		{ActionAsk, "execute", gitVerb + `push\b[^|;&\n]*\s(--force|--delete\b|--mirror\b|--prune\b|-[a-zA-Z]*[fd][a-zA-Z]*\b|\+\S|:\S)`, "Overwrites or deletes work on the Git remote"},
+		{ActionAsk, "execute", gitVerb + `push([^\w-]|\z)`, "Pushes to the Git remote"},
+		{ActionAsk, "execute", gitVerb + `(reset\b[^|;&\n]*\s--hard\b|clean\b|checkout\s+--\s|restore\b|stash\s+(drop|clear)\b|branch\s+-D\b|tag\b[^|;&\n]*\s(-[a-zA-Z]*[df][a-zA-Z]*\b|--delete\b|--force\b))`, "Discards work in Git"},
+		{ActionAsk, "execute", gitVerb + `((rebase|merge|filter-branch)([^\w-]|\z)|commit\b[^|;&\n]*\s--amend\b)`, "Merges or rewrites Git history"},
+		{ActionAllow, "execute", buildOutput, "Deletes build output"},
+	}
+}
+
+// oldGitRule was a default until it was split up. Saving any approval rule used to save it along.
+var oldGitRule = ApprovalRule{ActionAsk, "execute", `\bgit\b[^|;&\n]*\s(commit|push|rebase|merge|tag|clean|filter-branch)\b|\bgit\b[^|;&\n]*\s(reset\s+--hard|checkout\s+--|restore|branch\s+-D|stash\s+(drop|clear))`, "Changes Git history or discards work"}
+
+// upgradeApprovals puts the present defaults in place of the old Git rule in a saved list, if the user left it as it was.
+func upgradeApprovals(rules []ApprovalRule) []ApprovalRule {
+	i := slices.Index(rules, oldGitRule)
+	if i < 0 {
+		return rules
+	}
+	return slices.Concat(rules[:i], gitAndCleanupRules(), rules[i+1:])
+}
+
 // DefaultApprovals apply when config.yaml has no approvals list.
 func DefaultApprovals() []ApprovalRule {
-	return []ApprovalRule{
-		{ActionAsk, "execute", `\bgit\b[^|;&\n]*\s(commit|push|rebase|merge|tag|clean|filter-branch)\b|\bgit\b[^|;&\n]*\s(reset\s+--hard|checkout\s+--|restore|branch\s+-D|stash\s+(drop|clear))`, "Changes Git history or discards work"},
+	return append(gitAndCleanupRules(), []ApprovalRule{
 		{ActionAsk, "execute", `(^|[\s;&|(])(rm|rmdir|shred|unlink|truncate|mkfs\S*|dd)\s|\s-delete\b`, "Deletes or destroys files"},
 		{ActionAsk, "execute", `(^|[\s;&|(])(sudo|doas|su|pkexec)\s`, "Runs with administrator rights"},
 		{ActionAsk, "execute", `(^|[\s;&|(])(kill|pkill|killall|shutdown|reboot|systemctl\s+(stop|restart|disable|mask))\b`, "Stops programs or services"},
@@ -47,7 +77,7 @@ func DefaultApprovals() []ApprovalRule {
 		{ActionAsk, "grep", secretFiles, "Reads secrets"},
 		{ActionAsk, "browser", secretFiles, "Reads secrets"},
 		{ActionAsk, "coding_agent", "", "The coding agent runs its own commands without asking"},
-	}
+	}...)
 }
 
 // Validate checks that a rule has a valid action, tool glob, and pattern.
@@ -240,4 +270,60 @@ func (c *Config) approvalsLocked() []ApprovalRule {
 		return DefaultApprovals()
 	}
 	return slices.Clone(*c.Approvals)
+}
+
+// alwaysRule returns the rule that would let a call through from now on, and its place in rules: before the one that
+// asks. For a command it covers exactly that command, and for an MCP tool every call. There is none for other tools, for
+// calls that always ask, or when it would go around a rule about certain arguments of an MCP tool.
+func alwaysRule(rules []ApprovalRule, spec ToolSpec, args json.RawMessage) (rule ApprovalRule, at int, ok bool) {
+	subject := CallSubject(args)
+	at = slices.IndexFunc(rules, func(r ApprovalRule) bool { return r.matches(spec.Name, subject) })
+	if at >= 0 && rules[at].Action == ActionDeny {
+		return rule, 0, false
+	}
+	rule = ApprovalRule{Action: ActionAllow, Tool: spec.Name}
+	switch {
+	case spec.Handler == "mcp":
+		if at >= 0 && rules[at].Pattern != "" {
+			return rule, 0, false
+		}
+	case spec.Name == "execute" && spec.Handler == "builtin":
+		var a struct {
+			Command string `json:"command"`
+			Machine string `json:"machine"`
+		}
+		if json.Unmarshal(args, &a) != nil || strings.TrimSpace(a.Command) == "" || a.Machine != "" || len(usedCredentials(spec, args)) > 0 {
+			return rule, 0, false
+		}
+		// Loading config.yaml would expand a $.
+		rule.Pattern = `\A` + strings.ReplaceAll(regexp.QuoteMeta(a.Command), `\$`, `\x24`) + `\z`
+	default:
+		return rule, 0, false
+	}
+	if at < 0 {
+		at = len(rules)
+	}
+	return rule, at, rule.Validate() == nil && rule.matches(spec.Name, subject)
+}
+
+// CanAlwaysAllow reports whether AlwaysAllow has a rule for a call.
+func (c *Config) CanAlwaysAllow(spec ToolSpec, args json.RawMessage) bool {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	_, _, ok := alwaysRule(c.approvalsLocked(), spec, args)
+	return ok && c.path != ""
+}
+
+// AlwaysAllow saves a rule that lets this call through from now on.
+func (c *Config) AlwaysAllow(spec ToolSpec, args json.RawMessage) error {
+	return c.ChangeSettings(func(s Settings) (Settings, error) {
+		rule, at, ok := alwaysRule(s.Approvals, spec, args)
+		if !ok {
+			return s, errors.New("this call cannot be allowed for good; allow it once instead")
+		}
+		if !slices.Contains(s.Approvals, rule) {
+			s.Approvals = slices.Insert(slices.Clone(s.Approvals), at, rule)
+		}
+		return s, nil
+	})
 }

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaski</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%230F1416'/%3E%3Cpath d='M344 188a110 110 0 1 0 0 136' fill='none' stroke='%23F0BF5A' stroke-width='44' stroke-linecap='round'/%3E%3Ccircle cx='372' cy='256' r='26' fill='%237FD0C8'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark; --canvas: #DCEAE6; --surface: #F9FDFB; --low: #EDF6F3; --high: #DBE8E4; --text: #181D1C; --soft: #3F4947; --primary: #6A4D00; --accent: #FFCA5A; --on-accent: #402D00; --teal: #006A64; --error: #BA1A1A; --line: #6F7977; }
+@media (prefers-color-scheme: dark) { :root { --canvas: #07100E; --surface: #101A18; --low: #182421; --high: #263431; --text: #DFE3E2; --soft: #BEC9C6; --primary: #FFCA5A; --teal: #73D7CE; --error: #FFB4AB; --line: #89938F; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--canvas); color: var(--text); font: 16px/1.5 "Google Sans Flex", system-ui, sans-serif; }
+main { width: 100%; max-width: 560px; padding: 40px; border-radius: 32px; background: var(--surface); }
+.mark { width: 52px; height: 52px; border-radius: 16px; display: block; margin-bottom: 20px; }
+h1 { margin: 0 0 6px; font-size: 1.75rem; line-height: 1.2; font-weight: 600; }
+h1:focus { outline: none; }
+p { margin: 0 0 20px; color: var(--soft); }
+.choice { width: 100%; display: block; text-align: left; margin-top: 12px; padding: 18px 20px; border: 0; border-radius: 20px; background: var(--low); color: inherit; font: inherit; cursor: pointer; }
+.choice:hover:not(:disabled) { background: var(--high); }
+.choice:disabled { cursor: default; color: var(--soft); }
+.choice b { font-weight: 600; }
+.choice small { display: block; font-size: .9rem; color: var(--soft); }
+.tag { float: right; font-size: .8rem; padding: 2px 10px; border-radius: 99px; background: var(--high); }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+label { display: block; margin-bottom: 16px; font-size: .9rem; color: var(--soft); }
+input { width: 100%; display: block; margin-top: 6px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--text); font: inherit; }
+input[aria-invalid=true] { border-color: var(--error); }
+.error { color: var(--error); margin: 0 0 16px; }
+.row { display: flex; gap: 10px; align-items: center; margin-top: 24px; }
+.go, .quiet { padding: 11px 22px; border: 0; border-radius: 99px; font: inherit; font-weight: 600; cursor: pointer; }
+.go { background: var(--accent); color: var(--on-accent); }
+.quiet { background: none; color: var(--primary); }
+.go:disabled, .quiet:disabled { opacity: .55; cursor: default; }
+ol, ul { margin: 0 0 20px; padding-left: 22px; } li { margin: 6px 0; user-select: text; }
+a { color: var(--primary); }
+progress { width: 100%; height: 6px; accent-color: var(--teal); }
+@media (max-width: 480px) { main { padding: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" fill="#0F1416"/><path d="M344 188a110 110 0 1 0 0 136" fill="none" stroke="#F0BF5A" stroke-width="44" stroke-linecap="round"/><circle cx="372" cy="256" r="26" fill="#7FD0C8"/></svg>
+
+  <section id="loading"><h1 tabindex="-1">Opening Chaski…</h1><progress aria-label="Loading"></progress></section>
+
+  <section id="choose" hidden>
+    <h1 tabindex="-1">Where is your Chaski?</h1>
+    <p>Chaski runs on a server, on your own or on this computer.</p>
+    <div class="error" id="missing" role="alert" hidden></div>
+    <button class="choice" id="pick-server"><b>Connect to my server</b><small>You have its address and sign-in token.</small></button>
+    <button class="choice" disabled><span class="tag">Coming soon</span><b>Use Chaski Cloud</b><small>We run it for you. Nothing to set up.</small></button>
+    <button class="choice" id="pick-local"><b id="local-title">Install Chaski on this computer</b><small id="local-hint">Free. You bring a model account or your own model server.</small></button>
+  </section>
+
+  <section id="server" hidden>
+    <h1 tabindex="-1">Connect to your server</h1>
+    <p>The installer printed both of these when it finished.</p>
+    <form id="form" novalidate>
+      <label>Address<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://chaski.example.com" aria-describedby="server-error"></label>
+      <label>Sign-in token<input id="token" name="token" type="password" autocomplete="off" aria-describedby="server-error"></label>
+      <div class="error" id="server-error" role="alert"></div>
+      <div class="row"><button class="go" id="connect">Connect</button><button class="quiet" type="button" data-back>Back</button></div>
+    </form>
+  </section>
+
+  <section id="blocked" hidden>
+    <h1 tabindex="-1" id="blocked-title"></h1>
+    <p>Chaski needs this to run on your computer.</p>
+    <ol id="blocked-steps"></ol>
+    <p><a id="blocked-link" target="_blank" rel="noopener noreferrer">Open the instructions</a></p>
+    <div class="row"><button class="go" id="recheck">Check again</button><button class="quiet" type="button" data-back>Back</button></div>
+  </section>
+
+  <section id="install" hidden>
+    <h1 tabindex="-1">Install Chaski on this computer</h1>
+    <p>A terminal window opens and does the work. This can take several minutes.</p>
+    <ul>
+      <li>Chaski runs in a container, apart from the rest of your computer.</li>
+      <li>Missing programs are installed. You may be asked for your computer’s password.</li>
+      <li>Only this computer can open it.</li>
+    </ul>
+    <div class="error" id="install-error" role="alert"></div>
+    <div class="row"><button class="go" id="start-install">Install</button><button class="quiet" type="button" data-back>Back</button></div>
+  </section>
+
+  <section id="installing" hidden>
+    <h1 tabindex="-1">Installing Chaski…</h1>
+    <p>Follow along in the terminal window, and answer there if it asks for something. Chaski opens here when it is done.</p>
+    <progress aria-label="Installing"></progress>
+  </section>
+
+  <section id="local" hidden>
+    <h1 tabindex="-1">Chaski is on this computer</h1>
+    <p id="local-dir"></p>
+    <div class="error" id="local-error" role="alert"></div>
+    <div class="row"><button class="go" id="open-local">Open Chaski</button><button class="quiet" type="button" data-back>Use a different one</button></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let state = {};
+
+function show(id) {
+  for (const s of document.querySelectorAll('section')) s.hidden = s.id !== id;
+  const first = id === 'server' ? $($('url').value ? 'token' : 'url') : $(id).querySelector('h1');
+  first.focus();
+}
+async function call(path, body) {
+  try {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.ok) return await r.json();
+  } catch { /* the app has ended */ }
+  return { error: 'Something went wrong. Close this window and open Chaski again.' };
+}
+async function load() {
+  state = await call('/state');
+  const problem = state.missing || state.error || '';
+  $('missing').textContent = problem;
+  $('missing').hidden = !problem;
+  $('local-title').textContent = state.local ? 'Open Chaski on this computer' : 'Install Chaski on this computer';
+  $('local-hint').textContent = state.local ? 'Installed in ' + state.local : 'Free. You bring a model account or your own model server.';
+  $('local-dir').textContent = state.local ? 'Installed in ' + state.local : '';
+}
+function goLocal() {
+  if (state.local) return show('local');
+  if (state.blocker) {
+    $('blocked-title').textContent = state.blocker.title;
+    $('blocked-steps').replaceChildren(...state.blocker.steps.map((s) => Object.assign(document.createElement('li'), { textContent: s })));
+    $('blocked-link').href = state.blocker.link;
+    return show('blocked');
+  }
+  $('install-error').textContent = state.problem || '';
+  show('install');
+}
+async function openLocal() {
+  const button = $('open-local');
+  button.disabled = true; button.textContent = 'Opening…'; $('local-error').textContent = '';
+  const a = await call('/local', {});
+  if (a.go) return location.replace(a.go);
+  button.disabled = false; button.textContent = 'Open Chaski';
+  if (a.field === 'token') { // it was changed in Chaski's settings, which are out of reach here
+    $('url').value = a.url;
+    $('server-error').textContent = 'The access token was changed in Chaski. Enter the new one.';
+    return show('server');
+  }
+  $('local-error').textContent = a.error;
+}
+async function watchInstall() {
+  show('installing');
+  do {
+    await new Promise((r) => setTimeout(r, 1500));
+    await load();
+  } while (state.installing);
+  if (state.installed && state.local) { show('local'); return openLocal(); }
+  if (state.error) return show('choose');
+  goLocal();
+}
+
+$('pick-server').onclick = () => show('server');
+$('pick-local').onclick = goLocal;
+for (const b of document.querySelectorAll('[data-back]')) b.onclick = () => show('choose');
+$('open-local').onclick = openLocal;
+$('recheck').onclick = async () => {
+  $('recheck').disabled = true; $('recheck').textContent = 'Checking…';
+  await load();
+  $('recheck').disabled = false; $('recheck').textContent = 'Check again';
+  goLocal();
+};
+$('start-install').onclick = async () => {
+  const a = await call('/install', {});
+  if (a.error) { $('install-error').textContent = a.error; return; }
+  watchInstall();
+};
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const button = $('connect');
+  button.disabled = true; button.textContent = 'Connecting…'; $('server-error').textContent = '';
+  for (const f of ['url', 'token']) $(f).removeAttribute('aria-invalid');
+  const a = await call('/connect', { url: $('url').value, token: $('token').value.trim() });
+  if (a.go) return location.replace(a.go);
+  button.disabled = false; button.textContent = 'Connect';
+  $('server-error').textContent = a.error;
+  if (a.field) { $(a.field).setAttribute('aria-invalid', 'true'); $(a.field).focus(); }
+};
+
+load().then(() => {
+  const last = state.last || {};
+  if (last.choice === 'server') $('url').value = last.url;
+  if (state.installing) watchInstall();
+  else if (state.missing || state.error) show('choose');
+  else if (last.choice === 'server') show('server');
+  else if (last.choice === 'local' && state.local) show('local');
+  else show('choose');
+});
+</script>
+</body>
+</html>

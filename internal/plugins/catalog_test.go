@@ -199,6 +199,9 @@ func TestOfficialPluginsInRepoAreValid(t *testing.T) {
 		}
 		count++
 		p := loadPlugin(e.Name(), dir, nil)
+		if _, ok := parseVersion(p.manifest.Version); !ok {
+			t.Errorf("official plugin %q needs a version such as 1.0.0, not %q", e.Name(), p.manifest.Version)
+		}
 		if p.err != "" {
 			t.Errorf("official plugin %q failed validation: %s", e.Name(), p.err)
 		}

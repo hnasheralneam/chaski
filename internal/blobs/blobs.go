@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -171,8 +172,9 @@ func (s *Store) Receive(ctx context.Context, data []byte, name string) (store.At
 	return s.ReceiveFrom(ctx, bytes.NewReader(data), name)
 }
 
-// ReceiveFrom stores a file the user sent. Images become part of the conversation; anything else is saved under its
-// own name in the uploads folder, where the agent can open it. Large files never have to fit in memory.
+// ReceiveFrom stores a file the user sent. Images become part of the conversation and also keep the original upload on
+// disk; anything else is saved under its own name in the uploads folder, where the agent can open it. Large files never
+// have to fit in memory.
 func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (store.Attachment, error) {
 	name = filepath.Base(filepath.Clean("/" + name))
 	if name == "/" || name == "." {
@@ -191,7 +193,15 @@ func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (stor
 	if len(head) <= maxImageUpload {
 		img, err := s.PutImage(ctx, head, name)
 		if !errors.Is(err, ErrNotImage) {
-			return img, err
+			if err != nil {
+				return store.Attachment{}, err
+			}
+			// The picture is stored scaled down for the model; the upload itself stays as it arrived, so the agent can
+			// open the file it is told about.
+			if img.Path, err = s.saveOriginal(ctx, head, name); err != nil {
+				return store.Attachment{}, err
+			}
+			return img, nil
 		}
 	}
 	s.files.RLock()
@@ -222,4 +232,32 @@ func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (stor
 		return store.Attachment{}, err
 	}
 	return store.Attachment{SHA256: sha, Mime: kind, Name: name, Path: path}, nil
+}
+
+// saveOriginal keeps an upload as it arrived, under the uploads folder, so that the path the agent is told about is a
+// real file with its own name.
+func (s *Store) saveOriginal(ctx context.Context, data []byte, name string) (string, error) {
+	s.files.RLock()
+	defer s.files.RUnlock()
+	sha := Hash(data)
+	path := filepath.Join(s.uploadDir(sha), name)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		tmp, err := os.CreateTemp(dir, ".receiving-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		_, werr := tmp.Write(data)
+		if err := errors.Join(werr, tmp.Close()); err != nil {
+			return "", err
+		}
+		if err := os.Rename(tmp.Name(), path); err != nil {
+			return "", err
+		}
+	}
+	return path, s.db.PutBlob(ctx, sha, http.DetectContentType(data), int64(len(data)), path)
 }

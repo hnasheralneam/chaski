@@ -1,4 +1,4 @@
-import type { Session } from '../types';
+import type { PendingApproval, Session } from '../types';
 import { dayGroup } from './format.ts';
 
 export type Grouping = 'day' | 'project';
@@ -16,6 +16,15 @@ export const folderName = (path: string) => path.split('/').filter(Boolean).pop(
 /** An instant as a number. Times arrive with different precisions, from the server and from this browser, so they are
  *  compared as numbers and never as text. */
 export const instant = (iso: string) => Date.parse(iso);
+
+/** Tells which sessions wait for the user. A subagent's request leaves its main session running, so the status alone does not tell. */
+export function waitingOnUser(approvals: PendingApproval[]): (s: Session) => boolean {
+  const asking = new Set(approvals.map((a) => a.root_id));
+  return (s) => s.status === 'waiting' || asking.has(s.id);
+}
+
+/** A session is at work during its own turn, and while subagents it started in the background are not done. */
+export const isWorking = (s: Session) => s.status !== 'idle' || Boolean(s.subagents_working);
 
 /** A session is unread when it has events after the moment it was last opened. */
 export function isUnread(s: Session): boolean {

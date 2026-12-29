@@ -3,9 +3,10 @@ import { findDesktopPlugin } from './lib/desktop';
 import { GroupDraft } from './components/GroupDraft';
 import { TeamWelcome } from './components/TeamWelcome';
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Snackbar, Stack, TextField, Typography, useMediaQuery } from '@mui/material';
 import { api, type BootstrapResponse, type UpdateStatus, UnauthorizedError } from './api';
 import { modelChoices } from './lib/models';
+import { waitingOnUser } from './lib/projects';
 import type { SettingsResponse, SettingsSectionTitle } from './lib/settings';
 import { NEW_SESSION, appendDraft, clearDraft } from './lib/drafts';
 import { applyServerAppearance, setAppearanceSaver, toServerAppearance, useColors } from './theme/appearance';
@@ -15,6 +16,7 @@ import { useSessions } from './hooks/useSessions';
 import { useAttention } from './hooks/useAttention';
 import { useNotices } from './hooks/useNotices';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
+import { acceptsComputers, signInToken } from './lib/desktopApp';
 import { ViewActiveContext } from './hooks/useViewActive';
 import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
@@ -25,6 +27,7 @@ import { ChatPage } from './components/ChatPage';
 import { NoticePanel } from './components/NoticePanel';
 import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { Loader } from './components/Shapes';
 
 const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
 const PeersView = lazy(() => import('./components/PeersView').then((m) => ({ default: m.PeersView })));
@@ -41,7 +44,7 @@ const CommandPalette = lazy(() => import('./components/CommandPalette').then((m)
 function ViewFallback() {
   return (
     <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}>
-      <CircularProgress size={28} />
+      <Loader size={48} />
     </Box>
   );
 }
@@ -75,6 +78,12 @@ function ViewSlot({ active, freezeOnHide, children }: { active: boolean; freezeO
     </Box>
   );
 }
+
+// The desktop app opens Chaski with the token in the address. It must not stay there.
+const appToken = signInToken(location.hash);
+if (appToken) history.replaceState(null, '', location.pathname);
+// If the token is wrong, the usual sign-in follows.
+const appSignIn: Promise<unknown> = appToken ? api.login(appToken).catch(() => undefined) : Promise.resolve();
 
 export function App() {
   const isMobile = useMediaQuery('(max-width:900px)');
@@ -147,6 +156,8 @@ export function App() {
       ? (activePlugin?.nav || activePlugin?.name || 'Plugin')
       : (DESTINATIONS.find((d) => d.view === view)?.label ?? '');
   useAttention(approvals, loaded, place, unread);
+  // Approvals also cover sessions that are not listed, such as archived ones.
+  const needsAttention = approvals.length > 0 || sessions.some(waitingOnUser(approvals));
   const [bell, setBell] = useState<HTMLElement | null>(null);
   const openNotices = (anchor: HTMLElement) => {
     setBell(anchor);
@@ -156,7 +167,7 @@ export function App() {
   useEffect(() => {
     let timer: number | undefined;
     let closed = false;
-    const check = () => api.bootstrap().then(
+    const check = () => appSignIn.then(() => api.bootstrap()).then(
       (b) => {
         if (closed) return;
         setAuthRequired(b.auth.required);
@@ -485,7 +496,7 @@ export function App() {
   return (
     <>
       <Stack direction="row" sx={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas, ...(isMobile && { pt: 'env(safe-area-inset-top, 0px)' }) }}>
-        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
         {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
@@ -539,6 +550,7 @@ export function App() {
                   autoContinue={config?.settings.auto_continue ?? true}
                   focusSeq={focusSeq}
                   siteFocus={siteFocus}
+                  offerComputerApp={Boolean(config) && !config?.system.managed && acceptsComputers(location.hostname)}
                   isMobile={isMobile}
                   actions={actions}
                   onOpen={openChat}
@@ -634,6 +646,7 @@ export function App() {
                           pluginId={pid}
                           plugin={plugins.find((p) => p.id === pid)}
                           onStartChat={startPluginChat}
+                          onDraft={draftChat}
                           onToast={setToast}
                           onPalette={openPalette}
                           onError={onError}
@@ -645,7 +658,7 @@ export function App() {
               )}
             </>
           )}
-          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 

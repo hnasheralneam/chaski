@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"chaski/internal/config"
@@ -63,6 +64,20 @@ func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePluginUpdates lists newer versions of installed plugins. The Tools page asks by itself, so it honors the setting
+// that turns off update checks.
+func (s *Server) handlePluginUpdates(w http.ResponseWriter, r *http.Request) {
+	found := map[string]string{}
+	if os.Getenv("CHASKI_UPDATE_CHECKS") != "no" {
+		var err error
+		if found, err = s.plugins.Updates(r.Context()); err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updates": found})
 }
 
 func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {

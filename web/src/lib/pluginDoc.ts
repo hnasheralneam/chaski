@@ -24,23 +24,52 @@ export function themeVars(c: Tokens): Record<string, string> {
     '--primary-container': c.primaryContainer,
     '--on-primary-container': c.onPrimaryContainer,
     '--accent': c.tertiary,
+    '--action': c.accent,
+    '--on-action': c.onAccent,
+    '--secondary-container': c.secondaryContainer,
+    '--on-secondary-container': c.onSecondaryContainer,
+    '--error-container': c.errorContainer,
+    '--on-error-container': c.onErrorContainer,
+    '--warning': c.warning,
     '--error': c.error,
     '--border': c.outlineVariant,
     '--outline': c.outline,
   };
 }
 
+/** An M3 cookie shape and a check mark, for use as CSS masks. */
+const COOKIE = `M${Array.from({ length: 144 }, (_, i) => {
+  const a = (i / 144) * 2 * Math.PI, r = 48 * (0.945 + 0.055 * Math.cos(9 * a));
+  return `${(50 + r * Math.sin(a)).toFixed(1)} ${(50 - r * Math.cos(a)).toFixed(1)}`;
+}).join('L')}Z`;
+const mask = (size: number, path: string) => `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${size} ${size}'%3E%3Cpath d='${path}'/%3E%3C/svg%3E")`;
+
+/** Only elements are styled, so that a page can override everything with its own classes. */
 function baseCss(scheme: Scheme, c: Tokens): string {
   const vars = Object.entries(themeVars(c)).map(([k, v]) => `${k}:${v};`).join('');
-  return `:root{color-scheme:${scheme};${vars}}
-*{box-sizing:border-box;}
+  return `:root{color-scheme:${scheme};${vars}--shape-cookie:${mask(100, COOKIE)};--icon-check:${mask(24, 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z')};--spring:350ms cubic-bezier(.42,1.67,.21,.9);--fade:150ms cubic-bezier(.31,.94,.34,1);}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--surface-highest) transparent;}
+[hidden]{display:none!important;}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"Google Sans Flex","Roboto",system-ui,sans-serif;font-size:14px;line-height:1.5;}
-body{padding:16px 20px;}
-button{font:inherit;color:inherit;background:var(--surface-high);border:1px solid var(--border);border-radius:999px;padding:6px 14px;cursor:pointer;}
-button.primary{background:var(--primary);color:var(--on-primary);border-color:transparent;}
-button:hover{filter:brightness(1.06);}
-button:disabled{opacity:.5;cursor:default;}
-input,textarea,select{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 12px;}
+body{padding:8px 24px 24px;}
+h1,h2,h3{font-weight:650;line-height:1.25;font-variation-settings:"ROND" 100;}
+button{font:inherit;font-weight:600;font-variation-settings:"ROND" 100;min-height:40px;padding:6px 20px;border:0;border-radius:20px;color:var(--fg);background:var(--surface-high);cursor:pointer;transition:border-radius var(--spring),background-color var(--fade),color var(--fade);}
+button:hover{background:var(--surface-highest);}
+button:active{border-radius:10px;}
+button.primary{background:var(--action);color:var(--on-action);}
+button.primary:hover{background:color-mix(in srgb,var(--action) 90%,var(--on-action));}
+button:disabled{opacity:.45;cursor:default;}
+input,textarea,select{font:inherit;color:var(--fg);background-color:transparent;border:1px solid var(--outline);border-radius:14px;padding:8px 14px;min-height:40px;}
+:is(input,textarea)::placeholder{color:var(--muted);opacity:.85;}
+select{appearance:none;padding-right:36px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-size:5px 5px;background-position:right 19px center,right 14px center;background-repeat:no-repeat;}
+option{color:var(--fg);background:var(--surface-high);}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+:is(input,textarea,select):focus-visible{outline-offset:-2px;}
+input[type="checkbox"]{appearance:none;flex-shrink:0;position:relative;width:18px;height:18px;min-height:0;margin:0;padding:0;border:2px solid var(--muted);border-radius:4px;cursor:pointer;transition:background-color var(--fade),border-color var(--fade);}
+input[type="checkbox"]:checked{background:var(--accent);border-color:var(--accent);}
+input[type="checkbox"]:checked::after{content:"";position:absolute;inset:-1px;background:var(--bg);-webkit-mask:var(--icon-check) center/contain no-repeat;mask:var(--icon-check) center/contain no-repeat;}
+input[type="checkbox"]:focus-visible{outline-offset:2px;}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 a{color:var(--primary);}`;
 }
 
@@ -87,6 +116,7 @@ window.chaski={
     return request('call',{action:String(action),args:args===undefined?{}:args});
   },
   openChat:function(prompt,title){send('chat',{prompt:String(prompt||''),title:title?String(title):''});},
+  draft:function(text){send('draft',{text:String(text||'')});},
   toast:function(message){send('toast',{message:String(message||'')});},
   reload:function(){send('reload');}
 };
@@ -96,7 +126,7 @@ window.chaski={
  * The document of a plugin's frame. The policy, theme, and bridge come before everything the plugin wrote, so nothing
  * in it can run ahead of them. The parser merges a later <html>, <head>, or <body> tag into the document.
  */
-export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = '', file: PluginFile | null = null): string {
+export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = '', file: PluginFile | null = null, fonts = ''): string {
   let extraOrigins: string[] = [];
   if (vncProxy) {
     try {
@@ -110,5 +140,5 @@ export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors:
       vncProxy = '';
     }
   }
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy, file)}${html}`;
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${fonts}${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy, file)}${html}`;
 }

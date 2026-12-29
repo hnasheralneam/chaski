@@ -67,10 +67,13 @@ func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subag
 
 	if a.RunInBackground {
 		done := m.helpers.startBackground(parent.ID)
+		m.childChanged(parent.ID)
 		go func() {
-			defer done()
+			defer func() {
+				done()
+				m.childChanged(parent.ID)
+			}()
 			res := run(context.Background())
-			m.childChanged(parent.ID)
 			m.wake(parent.ID, newMessage("[Subagent \""+child.Title+"\" finished]\n"+subagentReport(res), SourceSubagent, nil))
 		}()
 		return tools.Output{Text: "Subagent started in the background. Its report arrives as a message when it is done; do not wait for it."}, nil
@@ -93,7 +96,7 @@ func subagentReport(r TurnResult) string {
 		return "The user stopped this subagent before it finished. Its last message: " + last
 	case TurnPaused:
 		if r.Looped {
-			return "The subagent was stopped because it kept repeating the same calls. Its last message: " + last
+			return "The subagent was stopped because it kept repeating itself. Its last message: " + last
 		}
 		return "The subagent reached its step limit without a final report. Its last message: " + last
 	case TurnFailed:
@@ -102,7 +105,14 @@ func subagentReport(r TurnResult) string {
 	return last
 }
 
-// childChanged tells clients showing a session that one of its subagents started or ended.
+// MarkSubagentsWorking sets SubagentsWorking on the sessions that have background subagents at work or waiting for a slot.
+func (m *Manager) MarkSubagentsWorking(sessions []store.Session) {
+	for i := range sessions {
+		sessions[i].SubagentsWorking = m.helpers.inBackground(sessions[i].ID)
+	}
+}
+
+// childChanged tells clients that one of a session's subagents started or ended.
 func (m *Manager) childChanged(parentID uuid.UUID) {
 	m.Broadcast(StreamEvent{Type: "children_updated", SessionID: parentID.String()})
 }

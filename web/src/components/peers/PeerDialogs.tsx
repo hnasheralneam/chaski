@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControlLabel, List, ListItemButton,
   ListItemText, MenuItem, Stack, Switch, TextField, Typography,
 } from '@mui/material';
@@ -9,6 +9,7 @@ import { api } from '../../api';
 import { m3Tokens } from '../../theme/m3';
 import type { PeerChannel, PeerMember, PeerMessage, PeerServer } from '../../types';
 import { slugifyChannel } from './helpers';
+import { Loader } from '../Shapes';
 
 interface DiscussProps {
   origin?: PeerMessage;
@@ -196,7 +197,7 @@ export function StartDMDialog({ open, activeServer, sortedMembers, dmBusy, onClo
                 }
                 secondary={m.online ? 'Online' : 'Offline'}
               />
-              {dmBusy === m.id && <CircularProgress size={16} />}
+              {dmBusy === m.id && <Loader size={20} />}
             </ListItemButton>
           ))}
           {others.length === 0 && (

@@ -1,6 +1,7 @@
 {
   "name": "QA Tester",
   "description": "File chaski bug reports after a task finishes",
+  "version": "1.0.0",
   "icon": "bug_report",
   "nav": "QA Reports",
   "ui": "ui/index.html",

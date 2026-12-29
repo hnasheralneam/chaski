@@ -82,6 +82,21 @@ async function read(args) {
   throw new Error(`.${type} files cannot be read with this tool`);
 }
 
+const known = (what, o, names) => {
+  const odd = Object.keys(o).filter((k) => !names.includes(k));
+  if (odd.length) throw new Error(`${what} has no "${odd.join('", "')}"; it takes ${names.join(', ')}`);
+};
+
+/** Checks a request, so that nothing in it is quietly left out, and gives its sheet to the parts that name none. */
+function sheetRequest({ sheet, ...args }) {
+  known('sheet_edit', args, ['path', 'edits', 'append_rows', 'add_sheets']);
+  for (const e of args.edits ?? []) known('an edit', e, ['sheet', 'cell', 'value', 'formula', 'format', 'bold']);
+  for (const a of args.append_rows ?? []) known('append_rows', a, ['sheet', 'rows']);
+  if (!sheet) return args;
+  const on = (list) => list?.map((x) => ({ ...x, sheet: x.sheet ?? sheet }));
+  return { ...args, edits: on(args.edits), append_rows: on(args.append_rows) };
+}
+
 async function editSheet(args) {
   const path = full(args.path), type = ext(path);
   if (!WRITABLE.includes(type)) throw new Error(`.${type} files cannot be edited; use office_export to make an .xlsx copy first`);
@@ -162,6 +177,14 @@ async function exportAs({ input, path: p }) {
   return `+${basename(path)}: made from ${basename(from)}`;
 }
 
+/** Chaski opens the file that this names; here it is only checked. */
+async function show({ path: p }) {
+  const path = full(p), info = await stat(path).catch(() => null);
+  if (!info?.isFile()) throw new Error(`there is no file ${path}`);
+  if (![...SHEETS, 'pdf', 'docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp'].includes(ext(path))) throw new Error(`.${ext(path)} files cannot be shown beside the chat`);
+  return `${basename(path)} is open beside the chat. On a phone the user opens it from a link in your answer.`;
+}
+
 /** What the page shows for files that it cannot draw itself: a PDF, or else the text. */
 async function preview({ path }) {
   const type = ext(path), bytes = await load(path);
@@ -181,10 +204,11 @@ async function preview({ path }) {
 
 const COMMANDS = {
   read,
-  sheet: async (a) => describe(await editSheet(a)),
+  sheet: async (a) => describe(await editSheet(sheetRequest(a))),
   word: editWord,
   pdf: changePdf,
   export: exportAs,
+  show,
   preview,
   cells: async (a) => describe(await editSheet({ path: a.path, edits: a.edits })),
 };

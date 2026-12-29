@@ -8,6 +8,7 @@ import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
+import HistoryIcon from '@mui/icons-material/History';
 import MissingIcon from '@mui/icons-material/FolderOffOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -25,9 +26,11 @@ import type { Site } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Page } from './Page';
 import { SearchField } from './SearchField';
+import { EmptyState } from './EmptyState';
 import { Loader, ShapeIcon } from './Shapes';
 import { ShareSiteDialog } from './ShareSiteDialog';
 import { SitePanel } from './SitePanel';
+import { SiteVersionsDialog } from './SiteVersionsDialog';
 
 interface Props {
   isMobile: boolean;
@@ -149,6 +152,7 @@ export function SitesView({ isMobile, version, onOpenChat, onDraft, onToast, onE
   const [filter, setFilter] = useState<SiteFilter>('all');
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
+  const [versionsId, setVersionsId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; site: Site } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState<Site | null>(null);
@@ -187,6 +191,7 @@ export function SitesView({ isMobile, version, onOpenChat, onDraft, onToast, onE
   const searchable = (sites?.length ?? 0) >= SEARCH_FROM;
   const shown = sites && (searchable ? filterSites(sites, query, filter) : sites);
   const sharing = sites?.find((s) => s.id === sharingId);
+  const versionsOf = sites?.find((s) => s.id === versionsId);
 
   return (
     <Stack direction="row" sx={{ flex: 1, minHeight: 0, minWidth: 0 }}>
@@ -207,12 +212,7 @@ export function SitesView({ isMobile, version, onOpenChat, onDraft, onToast, onE
           </Stack>
         )}
         {sites?.length === 0 && (
-          <Stack alignItems="center" sx={{ py: { xs: 6, md: 9 }, px: 3, textAlign: 'center', borderRadius: '28px', bgcolor: m3Tokens.surfaceContainerLow }}>
-            <ShapeIcon size={144}><WebAssetIcon /></ShapeIcon>
-            <Typography component="h2" variant="h5" sx={{ mt: 3 }}>No sites yet</Typography>
-            <Typography color="text.secondary" sx={{ mt: 0.5, mb: 3, maxWidth: 420 }}>Describe a page or app in a chat, and Chaski builds it and shows it here.</Typography>
-            {build}
-          </Stack>
+          <EmptyState icon={<WebAssetIcon />} title="No sites yet" action={build}>Describe a page or app in a chat, and Chaski builds it and shows it here.</EmptyState>
         )}
         {searchable && (
           <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5} sx={{ mb: 2 }}>
@@ -255,16 +255,18 @@ export function SitesView({ isMobile, version, onOpenChat, onDraft, onToast, onE
           <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon><ListItemText>{menu && isPublic(menu.site) ? 'Copy public link' : 'Copy preview link'}</ListItemText>
         </MenuItem>
         {menu?.site.session_id && <MenuItem onClick={choose((s) => onOpenChat(s.session_id!, s.id))}><ListItemIcon><ChatIcon fontSize="small" /></ListItemIcon><ListItemText>Go to chat</ListItemText></MenuItem>}
+        {menu?.site.kind === 'static' && <MenuItem onClick={choose((s) => setVersionsId(s.id))}><ListItemIcon><HistoryIcon fontSize="small" /></ListItemIcon><ListItemText>Versions</ListItemText></MenuItem>}
         <MenuItem onClick={choose(setRenaming)}><ListItemIcon><EditIcon fontSize="small" /></ListItemIcon><ListItemText>Rename</ListItemText></MenuItem>
         <Divider />
         <MenuItem onClick={choose(setDeleting)} sx={{ color: 'error.main' }}><ListItemIcon sx={{ color: 'inherit' }}><DeleteIcon fontSize="small" /></ListItemIcon><ListItemText>Delete</ListItemText></MenuItem>
       </Menu>
 
       {sharing && <ShareSiteDialog open site={sharing} onClose={() => setSharingId(null)} onUpdated={update} onToast={onToast} onError={onError} />}
+      {versionsOf && <SiteVersionsDialog site={versionsOf} version={version} onClose={() => setVersionsId(null)} onUpdated={update} onToast={onToast} onError={onError} />}
       {renaming && <RenameDialog site={renaming} onClose={() => setRenaming(null)} onSave={(title) => { const s = renaming; setRenaming(null); void act(() => api.updateSite(s.id, { title }), 'Renamed'); }} />}
       <ConfirmDialog
         open={Boolean(deleting)} title="Delete this site?" confirmLabel="Delete"
-        body={`“${deleting?.title}” is removed from Sites, and its links and group shares stop working. The project files stay on disk.`}
+        body={`“${deleting?.title}” is removed from Sites, and its links and group shares stop working. Its saved versions are deleted. The project files stay on disk.`}
         onClose={() => setDeleting(null)}
         onConfirm={() => {
           const s = deleting;

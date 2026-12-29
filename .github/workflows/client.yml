@@ -1,0 +1,158 @@
+name: Desktop app
+
+# Builds the installers of cmd/chaski-client and tries each on its system. The release calls this and publishes them.
+on:
+  push:
+    branches: ["main"]
+    paths: ["cmd/chaski-client/**", "internal/device/**", "packaging/client/**", ".github/workflows/client.yml"]
+  pull_request:
+    branches: ["main"]
+    paths: ["cmd/chaski-client/**", "internal/device/**", "packaging/client/**", ".github/workflows/client.yml"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+  # Builds between releases need a version too.
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - name: Build the packages
+        run: PATH="$PATH:$(go env GOPATH)/bin" packaging/client/linux.sh "$VERSION" installers
+      - name: Install and remove the .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./installers/Chaski-linux-amd64.deb
+          command -v zenity
+          test -x /usr/bin/chaski-client
+          test -f /usr/share/applications/chaski-client.desktop
+          sudo apt-get remove -y chaski-client
+          test ! -e /usr/bin/chaski-client
+      - name: Install and remove the .rpm
+        run: |
+          docker run --rm -v "$PWD/installers:/installers:ro" fedora:latest sh -ec '
+            dnf install -y --setopt=install_weak_deps=False /installers/Chaski-linux-amd64.rpm
+            command -v zenity
+            test -x /usr/bin/chaski-client
+            dnf remove -y chaski-client
+            test ! -e /usr/bin/chaski-client'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux
+          path: installers/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./cmd/chaski-client ./internal/device
+      - name: Import the signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then echo "No certificate is set, so the app is not signed."; exit 0; fi
+          keychain="$RUNNER_TEMP/signing.keychain-db" secret="$(openssl rand -hex 24)"
+          printf '%s' "$CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$secret" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$secret" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$PASSWORD" -t cert -f pkcs12 -T /usr/bin/codesign -k "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$secret" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
+          test -n "$identity"
+          echo "MACOS_IDENTITY=$identity" >>"$GITHUB_ENV"
+      - name: Build the disk image
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/client/macos.sh "$VERSION" installers
+      - name: Install and remove the app
+        run: |
+          hdiutil attach installers/Chaski.dmg -mountpoint "$RUNNER_TEMP/chaski" -nobrowse
+          cp -R "$RUNNER_TEMP/chaski/Chaski.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/chaski"
+          codesign --verify --strict /Applications/Chaski.app
+          lipo /Applications/Chaski.app/Contents/MacOS/chaski-client -verify_arch x86_64 arm64
+          rm -r /Applications/Chaski.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-macos
+          path: installers/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SIGN: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./cmd/chaski-client ./internal/device
+      - name: Build the program
+        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o build/chaski-client.exe ./cmd/chaski-client
+      - name: Sign the program
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\build\chaski-client.exe
+      - name: Build the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DVersion=$($env:VERSION.TrimStart('v'))" "/DBinary=$PWD\build\chaski-client.exe" "/O$PWD\installers" packaging\client\chaski.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\installers\Chaski-Setup.exe
+      - name: Install and remove the app
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Chaski"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Chaski.lnk"
+          $setup = Start-Process installers\Chaski-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER' -Wait -PassThru
+          if ($setup.ExitCode) { throw "setup failed with $($setup.ExitCode)" }
+          if (!(Test-Path "$app\chaski-client.exe") -or !(Test-Path $menu)) { throw 'the app or its Start menu entry is missing' }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          for ($i = 0; $i -lt 20 -and (Test-Path "$app\chaski-client.exe"); $i++) { Start-Sleep 1 }
+          if ((Test-Path "$app\chaski-client.exe") -or (Test-Path $menu)) { throw 'the app is still there' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-windows
+          path: installers/*
+          if-no-files-found: error

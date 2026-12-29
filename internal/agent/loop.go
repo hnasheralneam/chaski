@@ -177,6 +177,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 				a.appendNotice("Compaction warning: %v", err)
 			}
 			if compacted {
+				a.repeats.forget()
 				surface, err = a.mgr.store.DeriveSurface(context.Background(), a.sessionID)
 				if err != nil {
 					return fail("failed", "The conversation could not be loaded.", err)
@@ -222,8 +223,16 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 			if errors.Is(err, llm.ErrContextOverflow) && a.mgr.compactor != nil && !overflowRetried {
 				overflowRetried = true
 				if ok, cerr := a.mgr.compactor.RepairOverflow(ctx, sess, about); cerr == nil && ok {
+					a.repeats.forget()
 					continue
 				}
+			}
+			if errors.Is(err, llm.ErrRunaway) && !correcting {
+				kept := llm.TrimRunaway(partial.String())
+				if kept != "" {
+					a.appendInterrupted(kept, "error")
+				}
+				return a.pauseLoop(runawayProblem, cmp.Or(kept, answer))
 			}
 			if partial.Len() == 0 {
 				if next, rest, ok := a.fallBack(model, fallbacks, err); ok {
@@ -265,17 +274,26 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 			}
 			return TurnResult{Status: TurnOK, Answer: answer}
 		}
+		a.repeats.announce(resp.Content, resp.Reasoning)
 		if !a.runToolCalls(ctx, sess, resp.ToolCalls) {
 			return stopped("")
 		}
-		if a.repeats.looping() {
-			a.appendProblem("paused", loopProblem, nil)
-			return TurnResult{Status: TurnPaused, Answer: answer, Problem: loopProblem, Looped: true}
+		if problem := a.repeats.endStep(); problem != "" {
+			return a.pauseLoop(problem, answer)
 		}
 	}
 	problem := fmt.Sprintf("Paused after %d steps without a final answer.", limit)
 	a.appendPaused(problem)
 	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem}
+}
+
+// pauseLoop ends a turn whose model goes around in circles.
+func (a *SessionActor) pauseLoop(problem, answer string) TurnResult {
+	a.record(store.EventInput{
+		Kind: store.KindSystemNotice, Source: "system", SearchText: problem,
+		Payload: map[string]any{"message": problem, "problem": "paused", "looped": true},
+	})
+	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem, Looped: true}
 }
 
 func (a *SessionActor) recordAnswer(sess *store.Session, model string, resp *llm.ChatResponse) bool {

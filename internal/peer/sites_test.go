@@ -1,12 +1,15 @@
 package peer
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"chaski/internal/sites"
 	"chaski/internal/store"
+	"chaski/internal/store/storetest"
 )
 
 func TestPeerSiteToolsJailed(t *testing.T) {
@@ -61,5 +64,38 @@ func TestPeerSiteToolsJailed(t *testing.T) {
 	}
 	if !strings.Contains(string(buildPeerToolsJSON(true)), "peer_site_write") {
 		t.Fatal("site tools should be included when edit sites are granted")
+	}
+}
+
+func TestGroupWritesCanBeUndone(t *testing.T) {
+	ctx, st, dir := context.Background(), storetest.New(t), t.TempDir()
+	index := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(index, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	site, err := st.UpsertSite(ctx, store.Site{ID: "demo", Kind: "static", RootDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Sites: sites.New(t.TempDir(), st)}
+	saved := map[string]bool{}
+	for _, text := range []string{"theirs", "theirs again"} {
+		tc := store.WireToolCall{}
+		tc.Function.Name = "peer_site_write"
+		tc.Function.Arguments = `{"site_id":"demo","path":"index.html","content":"` + text + `"}`
+		if err := m.saveSite(ctx, store.PeerChannel{Name: "team"}, []store.Site{site}, tc, saved); err != nil {
+			t.Fatal(err)
+		}
+		execPeerSiteWrite([]store.Site{site}, tc.Function.Arguments)
+	}
+	versions, _, err := m.Sites.List(ctx, site)
+	if err != nil || len(versions) != 1 || versions[0].Note != "Before changes from team" {
+		t.Fatalf("a turn saved %+v, %v; want one version", versions, err)
+	}
+	if _, err := m.Sites.Restore(ctx, site, 1); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(index); string(raw) != "mine" {
+		t.Fatalf("after going back: %q", raw)
 	}
 }

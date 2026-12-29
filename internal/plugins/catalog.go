@@ -47,6 +47,7 @@ type CatalogEntry struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
+	Version     string   `json:"version,omitempty"` // the published one
 	Icon        string   `json:"icon"`
 	Nav         string   `json:"nav"`
 	HasUI       bool     `json:"has_ui"`
@@ -55,6 +56,9 @@ type CatalogEntry struct {
 	Actions     []string `json:"actions"`
 	Env         []string `json:"env"`
 	Installed   bool     `json:"installed"`
+
+	InstalledVersion string `json:"installed_version,omitempty"`
+	UpdateAvailable  bool   `json:"update_available"`
 }
 
 // CatalogResult is returned by Manager.Catalog.
@@ -93,11 +97,19 @@ func (m *Manager) httpClient() *http.Client {
 // Catalog lists official plugins available in the GitHub repository's plugins folder.
 // Results are cached briefly unless refresh is true.
 func (m *Manager) Catalog(ctx context.Context, refresh bool) (CatalogResult, error) {
+	if refresh {
+		return m.catalogWithin(ctx, 0)
+	}
+	return m.catalogWithin(ctx, catalogCacheTTL)
+}
+
+// catalogWithin lists the official plugins as they were at most maxAge ago, compared with what is installed now.
+func (m *Manager) catalogWithin(ctx context.Context, maxAge time.Duration) (CatalogResult, error) {
 	repo, ref, subpath, url := m.catalogSource()
 
 	var entries []CatalogEntry
 	m.catalogMu.Lock()
-	if !refresh && m.catalog != nil && m.catalog.url == url && m.catalog.subpath == subpath && time.Since(m.catalog.fetchedAt) < catalogCacheTTL {
+	if m.catalog != nil && m.catalog.url == url && m.catalog.subpath == subpath && time.Since(m.catalog.fetchedAt) < maxAge {
 		entries = cloneCatalogEntries(m.catalog.entries)
 		m.catalogMu.Unlock()
 	} else {
@@ -120,7 +132,11 @@ func (m *Manager) Catalog(ctx context.Context, refresh bool) (CatalogResult, err
 	_ = m.Reload()
 	m.mu.RLock()
 	for i := range entries {
-		_, entries[i].Installed = m.plugins[entries[i].ID]
+		e := &entries[i]
+		if p, ok := m.plugins[e.ID]; ok {
+			e.Installed, e.InstalledVersion = true, p.manifest.Version
+			e.UpdateAvailable = updateAvailable(e.InstalledVersion, e.Version)
+		}
 	}
 	m.mu.RUnlock()
 
@@ -315,6 +331,7 @@ func (m *Manager) fetchCatalog(ctx context.Context, url, subpath string) ([]Cata
 			ID:          id,
 			Name:        name,
 			Description: strings.TrimSpace(mf.Description),
+			Version:     strings.TrimSpace(mf.Version),
 			Icon:        icon,
 			Nav:         nav,
 			HasUI:       hasUI,

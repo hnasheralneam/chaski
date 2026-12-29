@@ -1,5 +1,9 @@
 import { createTheme, useColorScheme } from '@mui/material/styles';
 
+declare module '@mui/material/Button' {
+  interface ButtonPropsVariantOverrides { tonal: true }
+}
+
 // Material 3 Expressive: marigold and teal over teal-tinted neutrals, as HCT tones for both schemes.
 const light = {
   canvas: '#DCEAE6',
@@ -25,6 +29,8 @@ const light = {
   onError: '#FFFFFF',
   errorContainer: '#FFDAD6',
   onErrorContainer: '#93000A',
+  warning: '#8F4A00',
+  onWarning: '#FFFFFF',
   outline: '#6F7977',
   outlineVariant: '#CCD7D4',
   inverseSurface: '#2C3131',
@@ -65,6 +71,8 @@ const dark: Tokens = {
   onError: '#690005',
   errorContainer: '#93000A',
   onErrorContainer: '#FFDAD6',
+  warning: '#FFB77C',
+  onWarning: '#4C2600',
   outline: '#899391',
   outlineVariant: '#3F4947',
   inverseSurface: '#DFE3E2',
@@ -80,7 +88,7 @@ const dark: Tokens = {
 
 export type Scheme = 'light' | 'dark';
 
-/** The built-in colors. Generated themes replace all but the error and chart colors. */
+/** The built-in colors. Generated themes replace all but the error, warning, and chart colors. */
 export const chaski: Record<Scheme, Tokens> = { light, dark };
 
 const names = Object.keys(light) as (keyof Tokens)[];
@@ -105,6 +113,18 @@ export const motion = {
   effects: '150ms cubic-bezier(0.31, 0.94, 0.34, 1)',
 };
 
+/** How a card that asks for the user's attention arrives. */
+export const riseIn = {
+  animation: `riseIn ${motion.spatial}`,
+  '@keyframes riseIn': { from: { opacity: 0, transform: 'translateY(16px)' } },
+} as const;
+
+/** How a panel docked at the right arrives. The space for it opens at once, so that a long chat is laid out only once. */
+export const slideIn = {
+  animation: `slideIn ${motion.spatial}`,
+  '@keyframes slideIn': { from: { opacity: 0, transform: 'translateX(40px)' } },
+} as const;
+
 /** A list of separate tiles that together form one rounded block. */
 export const segmented = {
   display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '2px', borderRadius: '20px', overflow: 'hidden',
@@ -121,6 +141,7 @@ const palette = (t: Tokens) => ({
   primary: { main: t.primary, contrastText: t.onPrimary },
   secondary: { main: t.tertiary, contrastText: t.onTertiary },
   error: { main: t.error, contrastText: t.onError },
+  warning: { main: t.warning, contrastText: t.onWarning },
   background: { default: t.canvas, paper: t.surfaceContainer },
   text: { primary: t.onSurface, secondary: t.onSurfaceVariant },
   divider: t.outlineVariant,
@@ -188,12 +209,21 @@ export const createM3Theme = ({ light, dark }: Record<Scheme, Tokens>) => create
       defaultProps: { disableElevation: true },
       styleOverrides: {
         root: { minHeight: 40, paddingInline: 20, borderRadius: 20, transition: morph, '&:active': { borderRadius: 10 } },
+        outlined: { borderColor: m3Tokens.outlineVariant, '&:hover': { borderColor: m3Tokens.outlineVariant } },
         sizeSmall: { minHeight: 34, paddingInline: 14, borderRadius: 17, fontSize: 14, '&:active': { borderRadius: 8 } },
         containedPrimary: {
           backgroundColor: m3Tokens.accent, color: m3Tokens.onAccent,
           '&:hover': { backgroundColor: hover(m3Tokens.accent, m3Tokens.onAccent) },
         },
       },
+      variants: [{
+        props: { variant: 'tonal' },
+        style: {
+          backgroundColor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer,
+          '&:hover': { backgroundColor: hover(m3Tokens.secondaryContainer, m3Tokens.onSecondaryContainer) },
+          '&.Mui-disabled': { backgroundColor: tint(m3Tokens.onSurface, 12) },
+        },
+      }],
     },
     MuiIconButton: { styleOverrides: { root: { color: m3Tokens.onSurfaceVariant, borderRadius: 20, transition: morph, '&:active': { borderRadius: 10 } } } },
     MuiFab: {
@@ -236,11 +266,49 @@ export const createM3Theme = ({ light, dark }: Record<Scheme, Tokens>) => create
         track: { borderRadius: 16, opacity: 1, boxSizing: 'border-box', backgroundColor: m3Tokens.surfaceContainerHighest, border: `2px solid ${m3Tokens.outline}` },
       },
     },
+    // A thick track in two parts, with a thin handle that narrows while it is dragged.
+    MuiSlider: {
+      styleOverrides: {
+        root: { height: 16, padding: '14px 0', '@media (pointer: coarse)': { padding: '14px 0' } },
+        rail: { opacity: 1, borderRadius: 8, backgroundColor: m3Tokens.surfaceContainerHighest },
+        track: { border: 0, borderRadius: '8px 2px 2px 8px', backgroundColor: m3Tokens.accent },
+        thumb: {
+          width: 4, height: 36, borderRadius: 2, backgroundColor: m3Tokens.primary, transition: `width ${motion.fast}`,
+          // The gap between the handle and the track, in the color of the tile under it.
+          '&, &:hover, &.Mui-active, &.Mui-focusVisible': { boxShadow: `0 0 0 6px ${m3Tokens.surfaceContainerLow}` },
+          '&::before': { display: 'none' },
+          '&.Mui-active': { width: 2 },
+          '&.Mui-focusVisible': { outline: `2px solid ${m3Tokens.tertiary}`, outlineOffset: 2 },
+        },
+      },
+    },
     MuiCheckbox: { styleOverrides: { root: { '&.Mui-checked': { color: m3Tokens.tertiary } } } },
     MuiFormControlLabel: { styleOverrides: { root: { marginLeft: -8, gap: 4 } } },
     MuiInputBase: { styleOverrides: { input: { '&::placeholder': { color: m3Tokens.onSurfaceVariant, opacity: 0.85 } } } },
     MuiOutlinedInput: { styleOverrides: { root: { borderRadius: 14 }, notchedOutline: { borderColor: m3Tokens.outline } } },
-    MuiChip: { styleOverrides: { root: { borderRadius: 10 } } },
+    // Filled fields are plain rounded blocks; focus and errors draw a ring instead of an underline.
+    MuiFilledInput: {
+      defaultProps: { disableUnderline: true },
+      styleOverrides: {
+        root: {
+          borderRadius: 14, backgroundColor: m3Tokens.surfaceContainerHigh, transition: `background-color ${motion.effects}, box-shadow ${motion.effects}`,
+          '&:hover, &.Mui-focused, &.Mui-disabled': { backgroundColor: m3Tokens.surfaceContainerHighest },
+          '&.Mui-focused': { boxShadow: `inset 0 0 0 2px ${m3Tokens.primary}` },
+          '&.Mui-error': { boxShadow: `inset 0 0 0 2px ${m3Tokens.error}` },
+        },
+        input: { borderRadius: 14, '&:focus': { borderRadius: 14, backgroundColor: 'transparent' } },
+      },
+    },
+    // Labels are tonal, not outlined.
+    MuiChip: {
+      styleOverrides: { root: { borderRadius: 10, fontWeight: 500 } },
+      variants: [
+        { props: { variant: 'outlined' }, style: { borderColor: 'transparent', backgroundColor: m3Tokens.surfaceContainerHigh, color: m3Tokens.onSurfaceVariant } },
+        { props: { variant: 'outlined', color: 'primary' }, style: { borderColor: 'transparent', backgroundColor: m3Tokens.primaryContainer, color: m3Tokens.onPrimaryContainer } },
+        { props: { variant: 'outlined', color: 'secondary' }, style: { borderColor: 'transparent', backgroundColor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer } },
+        { props: { variant: 'outlined', color: 'warning' }, style: { borderColor: 'transparent', backgroundColor: tint(m3Tokens.warning, 14), color: m3Tokens.warning } },
+      ],
+    },
     MuiTooltip: { styleOverrides: { tooltip: { borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 500, backgroundColor: m3Tokens.inverseSurface, color: m3Tokens.inverseOnSurface } } },
     MuiSnackbarContent: { styleOverrides: { root: { borderRadius: 16, backgroundColor: m3Tokens.inverseSurface, color: m3Tokens.inverseOnSurface } } },
     MuiTabs: { styleOverrides: { indicator: { height: 4, borderRadius: '4px 4px 0 0' } } },

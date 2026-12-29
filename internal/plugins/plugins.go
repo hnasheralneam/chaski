@@ -25,6 +25,7 @@ import (
 type Manifest struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
+	Version     string   `json:"version,omitempty"` // MAJOR.MINOR.PATCH; official plugins must have one
 	Icon        string   `json:"icon,omitempty"`
 	Nav         string   `json:"nav,omitempty"`
 	UI          string   `json:"ui,omitempty"`

@@ -11,6 +11,8 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,6 +86,24 @@ func TestDamagedExifIsIgnored(t *testing.T) {
 		broken := bytes.Clone(whole)
 		broken[i] = 0xFF
 		orientation(broken)
+	}
+}
+
+// A picture the user sent stays on disk as it arrived, so the path the agent is told about is a file it can open.
+func TestSentImagesStayOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	s := New(filepath.Join(dir, ".chaski", "blobs"), storetest.New(t))
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 20)))
+	at, err := s.Receive(context.Background(), buf.Bytes(), "photo.png")
+	if err != nil || at.Path == "" || filepath.Base(at.Path) != "photo.png" {
+		t.Fatalf("%+v %v", at, err)
+	}
+	if got, err := os.ReadFile(at.Path); err != nil || !bytes.Equal(got, buf.Bytes()) {
+		t.Fatalf("%s: %v", at.Path, err)
+	}
+	if at.Width != 40 || at.Height != 20 {
+		t.Fatalf("the picture is still shown to the model: %+v", at)
 	}
 }
 

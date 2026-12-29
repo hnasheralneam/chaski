@@ -203,6 +203,10 @@ func TestPluginCatalogAndInstallEndpoints(t *testing.T) {
 		t.Fatalf("unexpected catalog: %s", rec.Body)
 	}
 
+	if rec := do("GET", "/api/plugins/updates", ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"updates":{}}` {
+		t.Fatalf("GET /api/plugins/updates: %d %s", rec.Code, rec.Body)
+	}
+
 	// 2. Install invalid and missing IDs.
 	if rec := do("POST", "/api/plugins/install", `{}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty id, got %d", rec.Code)

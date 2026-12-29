@@ -1,6 +1,6 @@
 import { memo, type MutableRefObject, useEffect, useRef } from 'react';
 import {
-  Box, Button, Chip, CircularProgress, Divider, IconButton, Stack, Tooltip, Typography,
+  Box, Button, Chip, Divider, IconButton, Stack, Tooltip, Typography,
 } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
@@ -16,6 +16,7 @@ import { m3Tokens } from '../../theme/m3';
 import type { PeerChannel, PeerMessage, PeerServer } from '../../types';
 import { Markdown } from '../Markdown';
 import { extractSiteUrls, extractWikiRefs, formatDayLabel, formatTime, sameDay, withinMinutes } from './helpers';
+import { Loader } from '../Shapes';
 
 interface Props {
   activeServer: PeerServer;
@@ -86,7 +87,7 @@ export const PeerMessageStream = memo(function PeerMessageStream({
       >
         {loadingMessages && messages.length === 0 ? (
           <Stack alignItems="center" justifyContent="center" sx={{ py: 6 }}>
-            <CircularProgress size={24} />
+            <Loader size={28} />
           </Stack>
         ) : (
           <Stack spacing={0.75}>

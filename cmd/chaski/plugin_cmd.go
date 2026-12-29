@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -48,6 +49,7 @@ func runPluginCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, `Usage:
   chaski plugin list [-home DIR]
   chaski plugin install [-home DIR] <id> [<id>...]
+  chaski plugin update [-home DIR] [<id>...]   (every plugin with a newer version when no id is given)
   chaski plugin remove [-home DIR] <id> [<id>...]
 
 Official plugins are fetched from plugins/ in hnasheralneam/chaski (override with CHASKI_PLUGINS_REPO, CHASKI_PLUGINS_REF, CHASKI_PLUGINS_PATH).`)
@@ -94,18 +96,59 @@ Official plugins are fetched from plugins/ in hnasheralneam/chaski (override wit
 			return 0
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tSTATUS\tNAME\tDESCRIPTION")
+		fmt.Fprintln(tw, "ID\tVERSION\tSTATUS\tNAME\tDESCRIPTION")
 		for _, p := range res.Plugins {
 			status := "available"
 			if p.Installed {
 				status = "installed"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.ID, status, p.Name, strings.Join(strings.Fields(p.Description), " "))
+			if p.UpdateAvailable {
+				status = "update available"
+				if p.InstalledVersion != "" {
+					status += " (" + p.InstalledVersion + " installed)"
+				}
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", p.ID, cmp.Or(p.Version, "-"), status, p.Name, strings.Join(strings.Fields(p.Description), " "))
 		}
 		_ = tw.Flush()
 		return 0
 
-	case "install", "add", "update":
+	case "update", "upgrade":
+		res, err := mgr.Catalog(ctx, true)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "check for updates: %v\n", err)
+			return 1
+		}
+		ids := fs.Args()
+		all := len(ids) == 0
+		published := map[string]plugins.CatalogEntry{}
+		for _, p := range res.Plugins {
+			published[p.ID] = p
+			if all && p.UpdateAvailable {
+				ids = append(ids, p.ID)
+			}
+		}
+		if len(ids) == 0 {
+			fmt.Println("No plugin updates available.")
+			return 0
+		}
+		for _, id := range ids {
+			p := published[id]
+			// Without a published version there is nothing to compare, so the plugin is fetched again.
+			if p.Installed && p.Version != "" && !p.UpdateAvailable {
+				fmt.Printf("%s is up to date (%s)\n", id, p.InstalledVersion)
+				continue
+			}
+			if err := mgr.InstallOfficial(ctx, id); err != nil {
+				fmt.Fprintf(os.Stderr, "update %s: %v\n", id, err)
+				return 1
+			}
+			fmt.Printf("Updated %s to %s\n", id, cmp.Or(p.Version, "the published version"))
+			printAccess(mgr, id)
+		}
+		return 0
+
+	case "install", "add":
 		ids := fs.Args()
 		if len(ids) == 0 {
 			fmt.Fprintln(os.Stderr, "specify at least one plugin id to install")

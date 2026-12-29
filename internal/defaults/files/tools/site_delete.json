@@ -1,6 +1,6 @@
 {
   "name": "site_delete",
-  "description": "Remove a registered site by ID (does not delete files on disk).",
+  "description": "Remove a registered site by ID and its saved versions (does not delete the project files on disk).",
   "handler": "builtin",
   "parameters": {
     "type": "object",

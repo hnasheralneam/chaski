@@ -1,25 +1,31 @@
-import { useState } from 'react';
-import { Box, Button, Checkbox, FormControlLabel, IconButton, Link, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Box, Button, Chip, IconButton, Link, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
+import EndpointIcon from '@mui/icons-material/DnsOutlined';
+import LostIcon from '@mui/icons-material/PriorityHigh';
 import { api } from '../api';
-import { aliasFor, listedContext, type DiscoveredModel } from '../lib/models';
+import { aliasFor, contextLabel, listedContext, type DiscoveredModel } from '../lib/models';
 import type { Endpoint, Limits, ModelRow, SettingsResponse } from '../lib/settings';
-import { m3Tokens } from '../theme/m3';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EndpointDialog } from './EndpointDialog';
 import { FallbackChain } from './FallbackChain';
 import { ModelBrowser } from './ModelBrowser';
+import { ActionRow, Choice, ExpandRow, Pick, SettingGroup, SettingRow, SwitchRow } from './SettingRows';
+import { ShapeIcon } from './Shapes';
 
 interface Props {
   endpoints: Endpoint[];
   limits: Limits;
   rows: ModelRow[];
   defaultAlias: string;
-  gateways: React.ReactNode;
   codingAlias: string;
+  claudeGateway: boolean;
+  codexGateway: boolean;
   fallbacks: string[];
+  /** Changes when the saved models do, which may give the rows other keys. */
+  revision: string;
   /** Set when Chaski Enterprise provides the models; its dashboard is where keys are added. */
   managed?: { dashboard?: string };
   onEndpoints: (endpoints: Endpoint[]) => void;
@@ -30,13 +36,16 @@ interface Props {
   onDefault: (alias: string) => void;
   onCoding: (alias: string) => void;
   onFallbacks: (chain: string[]) => void;
+  onGateways: (change: { claudeGateway?: boolean; codexGateway?: boolean }) => void;
 }
 
-export function ModelSettings({ endpoints, limits, rows, defaultAlias, codingAlias, gateways, fallbacks, managed, onEndpoints, onRemoved, onLimits, onRows, onDefault, onCoding, onFallbacks }: Props) {
+export function ModelSettings({ endpoints, limits, rows, defaultAlias, codingAlias, claudeGateway, codexGateway, fallbacks, revision, managed, onEndpoints, onRemoved, onLimits, onRows, onDefault, onCoding, onFallbacks, onGateways }: Props) {
   const [editing, setEditing] = useState<Endpoint | 'new' | null>(null);
   const [browsing, setBrowsing] = useState<{ endpoint: Endpoint; models?: DiscoveredModel[] } | null>(null);
   const [removing, setRemoving] = useState<Endpoint | null>(null);
   const [error, setError] = useState('');
+  const [open, setOpen] = useState<number[]>([]);
+  useEffect(() => setOpen([]), [revision]);
 
   const nextKey = Math.max(0, ...rows.map((r) => r.key)) + 1;
   const patch = (key: number, change: Partial<ModelRow>) => onRows(rows.map((r) => (r.key === key ? { ...r, ...change } : r)));
@@ -102,73 +111,92 @@ export function ModelSettings({ endpoints, limits, rows, defaultAlias, codingAli
     return elsewhere ? `${nameOf(r)} · ${groups.find((g) => g.id === r.endpoint)?.name ?? r.endpoint}` : nameOf(r);
   };
 
-  const picker = (label: string, value: string, onChange: (alias: string) => void) => (
-    <TextField select fullWidth size="small" label={label} value={rows.some((r) => r.alias === value) ? value : ''} onChange={(e) => onChange(e.target.value)}>
-      {rows.filter((r) => r.alias).map((r) => <MenuItem key={r.key} value={r.alias}>{labelFor(r)}</MenuItem>)}
-    </TextField>
-  );
+  const choices = rows.filter((r) => r.alias).map((r) => ({ value: r.alias, label: labelFor(r) }));
+
+  const problemOf = (r: ModelRow) => {
+    if (!r.model.trim()) return 'Needs a model name';
+    if (!r.alias.trim()) return 'Needs an alias';
+    return rows.some((x) => x.key !== r.key && x.alias.trim() === r.alias.trim()) ? `The alias “${r.alias.trim()}” is used twice` : undefined;
+  };
 
   const modelRow = (r: ModelRow) => {
     const locked = lockReason(r.alias);
     const limit = limits[r.endpoint]?.[r.model.trim()];
+    const context = Number(r.contextWindow) || limit;
+    const summary = [r.alias !== r.model.trim() && `“${r.alias}”`, context ? `${contextLabel(context)} context` : 'Automatic context', r.textOnly ? 'Text only' : 'Text and images'];
     return (
-      <Box key={r.key} sx={{ display: 'grid', gap: 1.5, alignItems: 'center', gridTemplateColumns: { xs: '1fr 40px', md: '1fr 160px 168px 104px 40px' }, pb: { xs: 2, md: 0 }, borderBottom: { xs: `1px solid ${m3Tokens.outlineVariant}`, md: 0 } }}>
-        <TextField size="small" label="Model name" value={r.model} onChange={(e) => setModelName(r, e.target.value)} />
-        <TextField size="small" label="Alias" value={r.alias} onChange={(e) => rename(r, e.target.value)} sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, gridRow: { xs: 2, md: 'auto' } }} />
-        <TextField size="small" type="number" label="Context (tokens)" title="Leave empty to use the limit the endpoint reports" placeholder={limit ? `Auto: ${limit}` : 'Auto'} slotProps={{ inputLabel: { shrink: true } }} value={r.contextWindow} onChange={(e) => patch(r.key, { contextWindow: e.target.value })} sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, gridRow: { xs: 3, md: 'auto' } }} />
-        <FormControlLabel title="Whether this model accepts images" control={<Checkbox size="small" checked={!r.textOnly} onChange={(e) => patch(r.key, { textOnly: !e.target.checked })} />} label="Images" slotProps={{ typography: { variant: 'body2' } }} sx={{ mr: 0, gridRow: { xs: 4, md: 'auto' } }} />
-        <Tooltip title={locked || 'Remove model'}>
-          <span>
-            <IconButton size="small" aria-label={`Remove model ${labelFor(r)}`} disabled={Boolean(locked)} onClick={() => onRows(rows.filter((x) => x.key !== r.key))}><DeleteIcon fontSize="small" /></IconButton>
-          </span>
-        </Tooltip>
-      </Box>
+      <ExpandRow
+        key={r.key} open={open.includes(r.key)} onToggle={() => setOpen(open.includes(r.key) ? open.filter((k) => k !== r.key) : [...open, r.key])}
+        title={nameOf(r) || 'New model'} hint={summary.filter(Boolean).join(' · ')} problem={problemOf(r)}
+        badges={(
+          <>
+            {r.alias && r.alias === defaultAlias && <Chip size="small" variant="outlined" color="primary" label="Default" />}
+            {r.alias && r.alias === codingAlias && <Chip size="small" variant="outlined" color="secondary" label="Coding agent" />}
+          </>
+        )}
+      >
+        <Stack spacing={2}>
+          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '2fr 1fr' } }}>
+            <TextField variant="filled" size="small" label="Model name" value={r.model} onChange={(e) => setModelName(r, e.target.value)} sx={{ gridColumn: '1 / -1' }} />
+            <TextField variant="filled" size="small" label="Alias" value={r.alias} helperText="The name used in Chaski for this model." onChange={(e) => rename(r, e.target.value)} />
+            <TextField variant="filled" size="small" type="number" label="Context (tokens)" helperText="Empty uses the endpoint’s limit." placeholder={limit ? `Auto: ${limit}` : 'Auto'} slotProps={{ inputLabel: { shrink: true } }} value={r.contextWindow} onChange={(e) => patch(r.key, { contextWindow: e.target.value })} />
+          </Box>
+          <Stack direction="row" flexWrap="wrap" alignItems="center" justifyContent="space-between" gap={1.5}>
+            <Choice aria-label="What the model accepts" value={r.textOnly ? 'text' : 'images'} options={[{ value: 'images', label: 'Text and images' }, { value: 'text', label: 'Text only' }]} onChange={(v) => patch(r.key, { textOnly: v === 'text' })} />
+            <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
+              {locked && <Typography variant="body2" color="text.secondary">{locked}.</Typography>}
+              <Button color="error" startIcon={<DeleteIcon />} aria-label={`Remove model ${labelFor(r)}`} disabled={Boolean(locked)} onClick={() => onRows(rows.filter((x) => x.key !== r.key))}>Remove model</Button>
+            </Stack>
+          </Stack>
+        </Stack>
+      </ExpandRow>
     );
   };
 
+  const addByName = (endpoint: string) => {
+    onRows([...rows, { key: nextKey, endpoint, alias: '', model: '', contextWindow: '', textOnly: false }]);
+    setOpen([...open, nextKey]);
+  };
+
   return (
-    <Stack spacing={2.5}>
-      {groups.map((e) => {
-        const own = rows.filter((r) => r.endpoint === e.id);
-        return (
-          <Box key={e.id} component="section" aria-label={e.name} sx={{ p: 2, borderRadius: 5, bgcolor: m3Tokens.surfaceContainer }}>
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: own.length ? 2 : 1 }}>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography component="h3" variant="body2" fontWeight={600}>{e.name}</Typography>
-                <Typography variant="caption" color={e.lost ? 'error' : 'text.secondary'} sx={{ display: 'block', overflowWrap: 'anywhere' }}>{e.base_url}{!e.lost && (e.key_set ? ' · key set' : ' · no key')}</Typography>
-              </Box>
-              {e.id && !e.lost && (
-                <>
-                  <Tooltip title="Edit name, address, or key"><IconButton size="small" aria-label={`Edit ${e.name}`} onClick={() => setEditing(e)}><EditIcon fontSize="small" /></IconButton></Tooltip>
-                  <Tooltip title="Remove endpoint"><IconButton size="small" aria-label={`Remove ${e.name}`} onClick={() => setRemoving(e)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
-                </>
-              )}
-            </Stack>
-            <Stack spacing={2}>{own.map(modelRow)}</Stack>
-            {!e.lost && (
-              <Stack direction="row" spacing={1} sx={{ mt: own.length ? 1.5 : 0 }}>
-                <Button size="small" startIcon={<AddIcon />} onClick={() => setBrowsing({ endpoint: e })}>Add models</Button>
-                <Button size="small" color="inherit" onClick={() => onRows([...rows, { key: nextKey, endpoint: e.id, alias: '', model: '', contextWindow: '', textOnly: false }])}>Add by name</Button>
-              </Stack>
+    <Stack spacing={3}>
+      <SettingGroup>
+        <SettingRow wide title="Default model" hint="For new sessions." control={(ids) => <Pick {...ids} value={defaultAlias} placeholder="Choose a model" options={choices} onChange={onDefault} />} />
+        <SettingRow wide title="Coding agent model" hint="For Pi and gateway retries. Other runs use each CLI’s default model." control={(ids) => <Pick {...ids} value={codingAlias} placeholder="Choose a model" options={choices} onChange={onCoding} />} />
+        <SwitchRow title="Retry Claude Code through the gateway" hint="After a login failure." checked={claudeGateway} onChange={(on) => onGateways({ claudeGateway: on })} />
+        <SwitchRow title="Retry Codex through the gateway" hint="After a login failure." checked={codexGateway} onChange={(on) => onGateways({ codexGateway: on })} />
+      </SettingGroup>
+
+      {groups.map((e) => (
+        <SettingGroup key={e.id}>
+          <SettingRow
+            heading="h3" title={e.name} leading={<ShapeIcon size={40} tone={e.lost ? 'error' : 'secondary'}>{e.lost ? <LostIcon /> : <EndpointIcon />}</ShapeIcon>}
+            hint={`${e.base_url}${e.lost ? '' : e.key_set ? ' · key set' : ' · no key'}`}
+            control={e.id && !e.lost && (
+              <>
+                <Tooltip title="Edit name, address, or key"><IconButton aria-label={`Edit ${e.name}`} onClick={() => setEditing(e)}><EditIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>
+                <Tooltip title="Remove endpoint"><IconButton aria-label={`Remove ${e.name}`} onClick={() => setRemoving(e)}><DeleteIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>
+              </>
             )}
-          </Box>
-        );
-      })}
+          />
+          {rows.filter((r) => r.endpoint === e.id).map(modelRow)}
+          {!e.lost && (
+            <ActionRow>
+              <Button variant="tonal" startIcon={<AddIcon />} onClick={() => setBrowsing({ endpoint: e })}>Add models</Button>
+              <Button onClick={() => addByName(e.id)}>Add by name</Button>
+            </ActionRow>
+          )}
+        </SettingGroup>
+      ))}
       <Box>
         {managed ? (
           <Typography variant="body2" color="text.secondary">
             Your organization provides these models through Chaski Enterprise. Personal keys, if you may use them, are added in the {managed.dashboard ? <Link href={`${managed.dashboard}/?return_to=${encodeURIComponent(window.location.pathname + window.location.hash)}#my`}>Enterprise Console</Link> : 'Enterprise Console'}.
           </Typography>
-        ) : <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Add endpoint</Button>}
+        ) : <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Add endpoint</Button>}
         {error && <Typography role="alert" variant="body2" color="error" sx={{ mt: 1 }}>{error}</Typography>}
       </Box>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-        {picker('Default for new sessions', defaultAlias, onDefault)}
-        {picker('Coding agent model', codingAlias, onCoding)}
-      </Stack>
-      <Typography variant="body2">Pi and gateway retries use the coding agent model. Other runs use each CLI’s default model.</Typography>
-      {gateways}
-      <FallbackChain chain={fallbacks} models={rows.filter((r) => r.alias).map((r) => ({ alias: r.alias, label: labelFor(r) }))} onChange={onFallbacks} />
+      <FallbackChain chain={fallbacks} models={choices.map((c) => ({ alias: c.value, label: c.label }))} onChange={onFallbacks} />
 
       {editing && (
         <EndpointDialog

@@ -24,6 +24,8 @@ test('only links to files count as paths', () => {
 test('the last document is the newest change that a plugin can show', () => {
   assert.deepEqual(lastDocument([change(1, '/w/a.pdf'), change(2, '/w/b.xlsx'), change(3, '/w/c.go')], [office]), { path: '/w/b.xlsx', seq: 2 });
   assert.equal(lastDocument([change(1, '/w/a.pdf')], []), null);
+  const shown = { seq: 4, kind: 'tool/result', payload: { shown: '/w/d.pdf' } } as unknown as SessionEvent;
+  assert.deepEqual(lastDocument([change(1, '/w/a.pdf'), shown], [office]), { path: '/w/d.pdf', seq: 4 });
 });
 
 test('a file name cannot break out of the page it is given to', () => {

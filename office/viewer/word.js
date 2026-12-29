@@ -26,9 +26,11 @@ export async function showWord(root, bytes, ui, keep) {
   resized.observe(scroll);
   scroll.scrollTop = keep?.top ?? 0;
   ui.tools(
-    h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => set(Math.max(0.25, now() / 1.2)) }, '−'),
-    h('button', { type: 'button', onclick: () => set(0) }, 'Fit'),
-    h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => set(Math.min(4, now() * 1.2)) }, '+'),
+    h('div', { class: 'group', role: 'group', 'aria-label': 'Zoom' },
+      h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => set(Math.max(0.25, now() / 1.2)) }, '−'),
+      h('button', { type: 'button', onclick: () => set(0) }, 'Fit'),
+      h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => set(Math.min(4, now() * 1.2)) }, '+'),
+    ),
   );
   return {
     place: () => ({ where: '', quote: String(getSelection()).trim() }),

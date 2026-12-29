@@ -69,6 +69,10 @@ interface RailProps {
   onSearch: () => void;
   unread: number;
   groupsUnread?: number;
+  /** A session waits for the user. */
+  needsAttention: boolean;
+  /** A newer build of Chaski can be installed. */
+  updateReady: boolean;
   /** Opens past notifications next to the element. */
   onNotices: (anchor: HTMLElement) => void;
   /** Present when the user is signed in (access token or managed SSO). */
@@ -115,11 +119,18 @@ function QuotaMeter({ team }: { team: TeamStatus }) {
   );
 }
 
-function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string; Icon: typeof ChatIcon; selected?: boolean; badge?: number; onClick: (e: MouseEvent<HTMLElement>) => void }) {
+/** Why a destination has a dot, if it has one. */
+const markFor = (view: View, { needsAttention, updateReady }: Pick<RailProps, 'needsAttention' | 'updateReady'>) =>
+  view === 'chat' && needsAttention ? 'needs your attention' : view === 'settings' && updateReady ? 'update available' : undefined;
+const markedLabel = (label: string, mark?: string) => (mark ? `${label}, ${mark}` : undefined);
+
+function RailItem({ label, Icon, selected, badge = 0, mark, onClick }: { label: string; Icon: typeof ChatIcon; selected?: boolean; badge?: number; mark?: string; onClick: (e: MouseEvent<HTMLElement>) => void }) {
   return (
     <ButtonBase
       onClick={onClick}
       aria-current={selected ? 'page' : undefined}
+      aria-label={markedLabel(label, mark)}
+      title={mark && mark[0].toUpperCase() + mark.slice(1)}
       sx={{
         flexDirection: 'column', gap: 0.5, width: 76, py: 0.5, borderRadius: 3,
         color: selected ? m3Tokens.onSurface : m3Tokens.onSurfaceVariant,
@@ -128,18 +139,18 @@ function RailItem({ label, Icon, selected, badge = 0, onClick }: { label: string
       }}
     >
       <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 34, borderRadius: '17px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
-        <Badge badgeContent={badge} color="primary"><Icon sx={{ fontSize: 22 }} /></Badge>
+        <Badge variant={mark ? 'dot' : 'standard'} badgeContent={mark ? 1 : badge} color="primary"><Icon sx={{ fontSize: 22 }} /></Badge>
       </Box>
       <Typography variant="caption" fontWeight={selected ? 700 : 500} sx={rounded}>{label}</Typography>
     </ButtonBase>
   );
 }
 
-export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace }: RailProps) {
+export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace }: RailProps) {
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
   const { shows, uiPlugins } = useShown(view, pluginId, plugins);
   const items = (group: typeof DESTINATIONS) => group.filter((d) => shows(d.view)).map((d) => (
-    <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} onClick={() => onNavigate(d.view)} />
+    <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} mark={markFor(d.view, { needsAttention, updateReady })} onClick={() => onNavigate(d.view)} />
   ));
   return (
     <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
@@ -224,18 +235,20 @@ interface BarProps extends RailProps {
   onOpenSessions: () => void;
 }
 
-export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace, onOpenSessions }: BarProps) {
+export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { shows, uiPlugins } = useShown(view, pluginId, plugins);
+  const marks = { needsAttention, updateReady };
+  const chatMark = markFor('chat', marks);
   const inMore = view === 'plugin' || MORE.some((d) => d.view === view);
   return (
     <>
       <BottomNavigation value={inMore ? 'more' : view} showLabels sx={{ flexShrink: 0, height: 'calc(68px + env(safe-area-inset-bottom, 0px))', pb: 'env(safe-area-inset-bottom, 0px)', pl: 'env(safe-area-inset-left, 0px)', pr: 'env(safe-area-inset-right, 0px)', bgcolor: m3Tokens.canvas, '& .MuiBottomNavigationAction-root': { color: 'text.secondary', gap: 0.25, minWidth: 0, px: 0.5 }, '& .MuiBottomNavigationAction-root svg': { width: 56, height: 32, p: 0.5, borderRadius: '16px', transition: `background-color ${motion.effects}` }, '& .Mui-selected': { color: 'text.primary' }, '& .Mui-selected svg': { bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer }, '& .MuiBottomNavigationAction-root.new svg': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent }, '& .MuiBottomNavigationAction-label, & .MuiBottomNavigationAction-label.Mui-selected': { fontSize: 12, fontWeight: 600, ...rounded } }}>
-        <BottomNavigationAction value="chat" label="Sessions" icon={<ChatIcon />} onClick={() => (view === 'chat' ? onOpenSessions() : onNavigate('chat'))} />
+        <BottomNavigationAction value="chat" label="Sessions" aria-label={markedLabel('Sessions', chatMark)} icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!chatMark}><ChatIcon /></Badge>} onClick={() => (view === 'chat' ? onOpenSessions() : onNavigate('chat'))} />
         {shows('tasks') && <BottomNavigationAction value="tasks" label="Tasks" icon={<ScheduleIcon />} onClick={() => onNavigate('tasks')} />}
         <BottomNavigationAction className="new" value="new" label="New" aria-label="New session" icon={<AddIcon />} onClick={onNew} />
         <BottomNavigationAction value="search" label="Search" icon={<SearchIcon />} onClick={onSearch} />
-        <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread && !groupsUnread && !team?.update_available}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
+        <BottomNavigationAction value="more" label="More" icon={<Badge variant="dot" overlap="circular" color="primary" invisible={!unread && !groupsUnread && !team?.update_available && !updateReady}><MoreIcon /></Badge>} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} />
       </BottomNavigation>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
         <MenuItem onClick={(e) => { setAnchor(null); onNotices(e.currentTarget); }}>
@@ -249,11 +262,14 @@ export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch
             </MenuItem>
           );
         })}
-        {MORE.filter((d) => shows(d.view)).map(({ view: v, label, Icon }) => (
-          <MenuItem key={v} selected={v === view} onClick={() => { setAnchor(null); onNavigate(v); }}>
-            <ListItemIcon><Badge badgeContent={v === 'groups' ? groupsUnread : 0} color="primary"><Icon fontSize="small" /></Badge></ListItemIcon>{label}
-          </MenuItem>
-        ))}
+        {MORE.filter((d) => shows(d.view)).map(({ view: v, label, Icon }) => {
+          const mark = markFor(v, marks);
+          return (
+            <MenuItem key={v} selected={v === view} aria-label={markedLabel(label, mark)} onClick={() => { setAnchor(null); onNavigate(v); }}>
+              <ListItemIcon><Badge variant={mark ? 'dot' : 'standard'} badgeContent={mark ? 1 : v === 'groups' ? groupsUnread : 0} color="primary"><Icon fontSize="small" /></Badge></ListItemIcon>{label}
+            </MenuItem>
+          );
+        })}
         {onLogout && [
           <Divider key="session-divider" />,
           ...(relayUrl ? [

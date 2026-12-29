@@ -73,6 +73,22 @@ func TestAppearanceSettings(t *testing.T) {
 		t.Fatalf("reloaded appearance = %+v, want %+v", got, want)
 	}
 
+	// A change to an appearance that is already set must reach the file too.
+	old, next, err := cfg.PatchSettings(json.RawMessage(`{"appearance":{"color":"#445566","backdrop":"bing","hidden":["tasks"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !appearanceEqual(old.Appearance, want) {
+		t.Errorf("the change altered the old appearance: %+v", old.Appearance)
+	}
+	if reloaded, err = Load(path); err != nil {
+		t.Fatal(err)
+	}
+	want.Color, want.Backdrop, want.Hidden = "#445566", "bing", []string{"tasks"}
+	if got := reloaded.Settings().Appearance; !appearanceEqual(got, want) || !appearanceEqual(next.Appearance, want) {
+		t.Fatalf("appearance after a second change = %+v, want %+v", got, want)
+	}
+
 	for _, bad := range []string{
 		`{"appearance":{"mode":"sepia"}}`,
 		`{"appearance":{"color":"not-a-color"}}`,

@@ -1,6 +1,7 @@
 package peer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -217,4 +218,22 @@ func execPeerSiteWrite(sites []store.Site, rawArgs string) string {
 		return "Write failed."
 	}
 	return fmt.Sprintf("Updated %s in site %s (%d bytes).", rel, site.ID, len(a.Content))
+}
+
+// saveSite keeps the files of a site as a version before the first write of a turn, so that the owner can undo it.
+func (m *Manager) saveSite(ctx context.Context, ch store.PeerChannel, sites []store.Site, tc store.WireToolCall, saved map[string]bool) error {
+	if m.Sites == nil || tc.Function.Name != "peer_site_write" {
+		return nil
+	}
+	var a struct {
+		SiteID string `json:"site_id"`
+	}
+	_ = json.Unmarshal([]byte(tc.Function.Arguments), &a)
+	site, ok := findGrantedSite(sites, a.SiteID)
+	if !ok || site.Kind != "static" || saved[site.ID] {
+		return nil
+	}
+	saved[site.ID] = true
+	_, err := m.Sites.Save(ctx, site, "Before changes from "+ch.Name)
+	return err
 }

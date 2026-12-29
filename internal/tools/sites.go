@@ -17,6 +17,7 @@ import (
 func (r *Registry) registerSiteTools() {
 	r.Register("site_publish", Typed(r.runSitePublish))
 	r.Register("site_list", Typed(r.runSiteList))
+	r.Register("site_versions", Typed(r.runSiteVersions))
 	r.Register("site_delete", Typed(r.runSiteDelete))
 }
 
@@ -29,6 +30,7 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 	Port        int    `json:"port"`
 	SPAFallback *bool  `json:"spa_fallback"`
 	Visibility  string `json:"visibility"`
+	Note        string `json:"note"`
 }) (Output, error) {
 	if r.store == nil {
 		return Output{}, errors.New("site store is unavailable")
@@ -89,10 +91,7 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 	if err != nil {
 		return Output{}, err
 	}
-	if r.OnSitesChanged != nil {
-		r.OnSitesChanged()
-	}
-	b, _ := json.MarshalIndent(map[string]any{
+	out := map[string]any{
 		"id":          site.ID,
 		"title":       site.Title,
 		"kind":        site.Kind,
@@ -100,7 +99,18 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 		"preview_url": "/s/" + site.ID + "/",
 		"root_dir":    site.RootDir,
 		"port":        site.Port,
-	}, "", "  ")
+	}
+	if site.Kind == "static" {
+		if version, err := r.Sites.Save(ctx, site, a.Note); err != nil {
+			out["version_error"] = "published, but not saved as a version: " + err.Error()
+		} else {
+			out["version"] = version.Number
+		}
+	}
+	if r.OnSitesChanged != nil {
+		r.OnSitesChanged()
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
 	return Output{Text: string(b)}, nil
 }
 
@@ -116,6 +126,36 @@ func (r *Registry) runSiteList(ctx context.Context, _ ExecContext, _ struct{}) (
 	return Output{Text: string(b)}, nil
 }
 
+// runSiteVersions lists the versions of a site, or goes back to one.
+func (r *Registry) runSiteVersions(ctx context.Context, _ ExecContext, a struct {
+	ID      string `json:"id"`
+	Restore int    `json:"restore"`
+}) (Output, error) {
+	if r.store == nil {
+		return Output{}, errors.New("site store is unavailable")
+	}
+	site, err := r.store.GetSite(ctx, a.ID)
+	if err != nil {
+		return Output{}, err
+	}
+	if a.Restore != 0 {
+		version, err := r.Sites.Restore(ctx, site, a.Restore)
+		if r.OnSitesChanged != nil {
+			r.OnSitesChanged() // also after a failure, which may have saved a version
+		}
+		if err != nil {
+			return Output{}, err
+		}
+		return Output{Text: fmt.Sprintf("Site %q is back at version %d, saved as version %d. The files in %s changed; read them again before editing. If they are built from source, the source did not change.", site.ID, a.Restore, version.Number, site.RootDir)}, nil
+	}
+	versions, current, err := r.Sites.List(ctx, site)
+	if err != nil {
+		return Output{}, err
+	}
+	b, _ := json.MarshalIndent(map[string]any{"versions": versions, "current": current}, "", "  ")
+	return Output{Text: string(b)}, nil
+}
+
 func (r *Registry) runSiteDelete(ctx context.Context, _ ExecContext, a struct {
 	ID string `json:"id"`
 }) (Output, error) {
@@ -125,6 +165,7 @@ func (r *Registry) runSiteDelete(ctx context.Context, _ ExecContext, a struct {
 	if err := r.store.DeleteSite(ctx, a.ID); err != nil {
 		return Output{}, err
 	}
+	r.Sites.Clean(ctx)
 	if r.OnSitesChanged != nil {
 		r.OnSitesChanged()
 	}

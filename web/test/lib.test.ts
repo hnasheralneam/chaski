@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pluginDoc, pluginPolicy } from '../src/lib/pluginDoc.ts';
-import { isUnread, recentProjects } from '../src/lib/projects.ts';
+import { isUnread, isWorking, recentProjects, waitingOnUser } from '../src/lib/projects.ts';
 import { parseRoute } from '../src/lib/route.ts';
 import { filterSettingsSections, rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
 import type { Session } from '../src/types.ts';
@@ -90,4 +90,18 @@ test('filterSettingsSections matches titles and keywords across terms', () => {
   assert.deepEqual(filterSettingsSections(sections, 'SEARXNG', text), ['Web access']);
   assert.deepEqual(filterSettingsSections(sections, 'openai fallback', text), ['Models']);
   assert.deepEqual(filterSettingsSections(sections, 'nonexistent', text), []);
+});
+
+test('a session waits for the user by its status or through a subagent', () => {
+  const session = (id: string, status: string) => ({ id, status }) as Parameters<ReturnType<typeof waitingOnUser>>[0];
+  const waits = waitingOnUser([{ root_id: 'main' }] as Parameters<typeof waitingOnUser>[0]);
+  assert.equal(waits(session('main', 'running')), true);
+  assert.equal(waits(session('other', 'waiting')), true);
+  assert.equal(waits(session('other', 'running')), false);
+});
+
+test('a session is at work while only its subagents are', () => {
+  assert.equal(isWorking(session({})), false);
+  assert.equal(isWorking(session({ status: 'running' })), true);
+  assert.equal(isWorking(session({ subagents_working: true })), true);
 });

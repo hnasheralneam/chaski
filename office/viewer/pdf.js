@@ -106,9 +106,11 @@ export async function showPdf(root, bytes, ui, keep) {
   const setZoom = (z) => { const at = current; zoom = z; redraw(); go(at); };
   ui.tools(
     info,
-    h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => setZoom(Math.max(0.25, scale() / 1.2)) }, '−'),
-    h('button', { type: 'button', onclick: () => setZoom(0) }, 'Fit'),
-    h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => setZoom(Math.min(5, scale() * 1.2)) }, '+'),
+    h('div', { class: 'group', role: 'group', 'aria-label': 'Zoom' },
+      h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => setZoom(Math.max(0.25, scale() / 1.2)) }, '−'),
+      h('button', { type: 'button', onclick: () => setZoom(0) }, 'Fit'),
+      h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => setZoom(Math.min(5, scale() * 1.2)) }, '+'),
+    ),
     h('input', { type: 'search', placeholder: 'Find', 'aria-label': 'Find in document', onkeydown: (e) => { if (e.key === 'Enter') void search(e.target.value); }, oninput: (e) => { if (!e.target.value) void search(''); } }),
   );
   layout();

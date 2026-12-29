@@ -60,6 +60,7 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 	if err != nil {
 		return Output{}, err
 	}
+	started := time.Now()
 	var job *Job
 	if a.Machine != "" {
 		session := ec.deviceSession()
@@ -97,11 +98,10 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 				job.output.String(), a.TimeoutSec, job.ID)}, nil
 		}
 	}
-	result := job.text()
 	if a.Machine != "" {
-		result = "[machine=" + a.Machine + "]\n" + result
+		return Output{Text: "[machine=" + a.Machine + "]\n" + job.text()}, nil
 	}
-	return Output{Text: result}, nil
+	return Output{Text: job.text(), Shown: r.writtenDocument(ec.Workspace, started)}, nil
 }
 
 func (r *Registry) checkJob(ec ExecContext, a executeArgs) (Output, error) {

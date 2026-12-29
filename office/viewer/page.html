@@ -1,30 +1,45 @@
 <!-- Made by office/build.mjs; change the sources there. See THIRD_PARTY.md for the libraries inside. -->
 <style>
   body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  :root { --sel: var(--secondary-container, var(--primary-container)); --on-sel: var(--on-secondary-container, var(--on-primary-container)); --err: var(--error-container, var(--surface-high)); --on-err: var(--on-error-container, var(--error)); }
+  h1, h2, h3, h4, button, summary { font-variation-settings: "ROND" 100; }
   [hidden] { display: none !important; }
-  button { min-height: 36px; font-size: 13px; padding: 4px 12px; white-space: nowrap; }
-  button[aria-pressed="true"], button[aria-selected="true"] { background: var(--primary-container); color: var(--on-primary-container); border-color: transparent; }
+  button { min-height: 40px; font-size: 14px; padding: 4px 16px; white-space: nowrap; }
+  button[aria-pressed="true"], button[aria-selected="true"] { background: var(--sel); color: var(--on-sel); }
   :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-  #bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; flex-wrap: wrap; flex-shrink: 0; }
-  #bar .grow { flex: 1; min-width: 40px; }
-  #bar input[type="search"] { width: 150px; min-height: 36px; padding: 4px 12px; }
-  #info { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  #note { padding: 6px 14px; font-size: 13px; color: var(--muted); flex-shrink: 0; }
-  #note.error { color: var(--error); }
-  #view { flex: 1; min-height: 0; position: relative; display: flex; }
-  #empty { margin: auto; max-width: 480px; padding: 24px; text-align: center; color: var(--muted); }
-  #empty h2 { color: var(--fg); margin: 0 0 8px; }
-  #empty .tips { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
-  #empty .tips button { white-space: normal; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 4px 16px 12px; flex-wrap: wrap; flex-shrink: 0; }
+  #bar .grow { flex: 1; min-width: 0; }
+  #bar input[type="search"] { width: 150px; padding: 4px 16px; border-color: transparent; border-radius: 20px; background: var(--surface-high); }
+  .group { display: flex; gap: 2px; }
+  .group button { min-width: 44px; border-radius: 8px; }
+  .group button:first-child { border-radius: 20px 8px 8px 20px; }
+  .group button:last-child { border-radius: 8px 20px 20px 8px; }
+  .group button:active { border-radius: 14px; }
+  #info { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
+  #note { margin: 0 16px 12px; padding: 10px 16px; border-radius: 16px; background: var(--surface-high); font-size: 14px; flex-shrink: 0; }
+  #note.error { background: var(--err); color: var(--on-err); }
+  #view { flex: 1; min-height: 0; position: relative; display: flex; overflow: auto; }
+  #empty { margin: auto; width: 100%; max-width: 560px; padding: 24px; text-align: center; color: var(--muted); font-size: 15px; }
+  #empty h2 { color: var(--fg); margin: 0 0 8px; font-size: 24px; }
+  #empty .shape { display: grid; place-items: center; width: 128px; height: 128px; margin: 0 auto 20px; border-radius: 40px; background: var(--sel); -webkit-mask: var(--shape-cookie) center / contain no-repeat; mask: var(--shape-cookie) center / contain no-repeat; }
+  #empty .shape svg { width: 52px; height: 52px; fill: var(--on-sel); }
+  #empty .tips { display: grid; gap: 2px; margin-top: 28px; border-radius: 20px; overflow: hidden; }
+  #empty .tips button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 8px 20px; border-radius: 6px; background: var(--surface); font-size: 15px; text-align: left; white-space: normal; }
+  #empty .tips button:hover { background: var(--surface-high); }
+  #empty .tips button:active { border-radius: 16px; }
+  #empty .tips button:focus-visible { outline-offset: -2px; }
+  #empty .tips button::after { content: "›"; font-size: 22px; line-height: 1; color: var(--muted); }
   .scroll { flex: 1; min-width: 0; overflow: auto; position: relative; }
   .text { padding: 20px 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-  .pages { background: var(--surface-high); padding: 12px; }
-  .page { position: relative; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 4px #0004; overflow: hidden; --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: var(--scale-factor); }
+  .pages { background: var(--surface); padding: 12px; border-radius: 28px 28px 0 0; }
+  .page { position: relative; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 3px #0003; border-radius: 4px; overflow: hidden; --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: var(--scale-factor); }
   .page canvas { display: block; width: 100%; height: 100%; }
-  .thumbs { width: 124px; flex-shrink: 0; overflow-y: auto; padding: 8px; background: var(--surface); }
-  .thumbs button { display: block; width: 100%; padding: 6px; border-radius: 12px; border-color: transparent; background: none; font-size: 12px; margin-bottom: 4px; }
-  .thumbs canvas { display: block; width: 100%; background: #fff; margin-bottom: 4px; }
+  .thumbs { width: 132px; flex-shrink: 0; overflow-y: auto; padding: 0 8px 8px; }
+  .thumbs button { display: block; width: 100%; padding: 6px; border-radius: 16px; background: none; font-size: 12px; margin-bottom: 4px; }
+  .thumbs button:hover { background: var(--surface-high); }
+  .thumbs button[aria-current] { background: var(--sel); color: var(--on-sel); }
+  .thumbs canvas { display: block; width: 100%; background: #fff; margin-bottom: 4px; border-radius: 10px; }
   .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
   .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
   .textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
@@ -33,28 +48,31 @@
   .textLayer .hit { background: #ffd54f88; }
   @media (max-width: 560px) { .thumbs { display: none; } }
 
-  .word { background: var(--surface-high); }
+  .word { background: var(--surface); border-radius: 28px 28px 0 0; }
   .word .docx-wrapper { background: none; padding: 12px; }
-  .word .docx-wrapper > section.docx { box-shadow: 0 1px 4px #0004; margin-bottom: 12px; color: #000; color-scheme: light; transform-origin: 0 0; }
+  .word .docx-wrapper > section.docx { box-shadow: 0 1px 3px #0003; border-radius: 4px; margin-bottom: 12px; color: #000; color-scheme: light; transform-origin: 0 0; }
 
   .sheet { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .formula { display: flex; align-items: center; gap: 8px; padding: 4px 12px 8px; font-size: 13px; }
-  .formula b { min-width: 72px; font-weight: 600; }
-  .formula output { flex: 1; min-width: 0; padding: 6px 12px; border-radius: 12px; background: var(--surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 32px; }
-  .grid { flex: 1; overflow: auto; position: relative; font-size: 13px; line-height: 23px; border-top: 1px solid var(--border); outline-offset: -2px; user-select: none; -webkit-user-select: none; }
+  .formula { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; font-size: 14px; }
+  .formula b { min-width: 72px; min-height: 40px; display: grid; place-items: center; padding: 0 12px; border-radius: 20px; background: var(--sel); color: var(--on-sel); font-weight: 600; }
+  .formula output { flex: 1; min-width: 0; padding: 9px 18px; border-radius: 20px; background: var(--surface-high); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 40px; }
+  .grid { flex: 1; overflow: auto; position: relative; font-size: 13px; line-height: 23px; margin: 0 16px 12px; border: 1px solid var(--border); border-radius: 20px; outline-offset: -2px; user-select: none; -webkit-user-select: none; }
   .grid .size { position: absolute; top: 0; left: 0; }
   .grid .cell, .grid .head { position: absolute; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); }
   .grid .num { text-align: right; }
   .grid .bool { text-align: center; }
   .grid .pending { color: var(--muted); font-style: italic; }
-  .grid .in { background: var(--primary-container); color: var(--on-primary-container); }
+  .grid .in { background: var(--sel); color: var(--on-sel); }
   .grid .changed { background: color-mix(in srgb, var(--accent) 28%, var(--bg)); }
-  .grid .active { box-shadow: inset 0 0 0 2px var(--primary); }
-  .grid .head { background: var(--surface-high); color: var(--muted); text-align: center; z-index: 2; }
+  .grid .active { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 4px; }
+  .grid .head { background: var(--surface-high); color: var(--muted); text-align: center; font-weight: 500; z-index: 2; }
   .grid .head.corner { z-index: 3; }
-  .grid input { position: absolute; z-index: 1; border: 2px solid var(--primary); border-radius: 0; padding: 0 4px; font: inherit; background: var(--bg); }
-  .tabs { display: flex; gap: 4px; padding: 6px 12px; overflow-x: auto; flex-shrink: 0; border-top: 1px solid var(--border); }
-  .tabs button { border-color: transparent; }
+  .grid input { position: absolute; z-index: 1; border: 2px solid var(--primary); border-radius: 4px; min-height: 0; padding: 0 4px; font: inherit; background: var(--bg); }
+  .tabs { display: flex; gap: 4px; padding: 0 16px 12px; overflow-x: auto; flex-shrink: 0; }
+  .tabs button { flex-shrink: 0; }
+  .tabs button:not([aria-selected="true"]) { background: none; color: var(--muted); }
+  .tabs button:not([aria-selected="true"]):hover { background: var(--surface-high); }
+  .tabs :focus-visible { outline-offset: -2px; }
 </style>
 <div id="bar" role="toolbar" aria-label="Document" hidden></div>
 <div id="note" role="status" hidden></div>

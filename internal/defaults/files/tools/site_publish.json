@@ -1,6 +1,6 @@
 {
   "name": "site_publish",
-  "description": "Register or update a web app (static build directory or live HTTP server on a local port) so the user can preview it live beside chat and optionally share it.",
+  "description": "Register or update a web app (static build directory or live HTTP server on a local port) so the user can preview it live beside chat and optionally share it. Each publish of a static site saves its files as a version the user can go back to, so publish again after every finished change.",
   "handler": "builtin",
   "parameters": {
     "type": "object",
@@ -38,6 +38,10 @@
         "type": "string",
         "enum": ["private", "public"],
         "description": "private (preview only) or public (shareable when on the Hosted plan)."
+      },
+      "note": {
+        "type": "string",
+        "description": "What changed since the last publish, in a few words. Names the saved version."
       }
     },
     "required": ["id", "title"]

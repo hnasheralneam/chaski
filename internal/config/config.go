@@ -326,6 +326,7 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 		cfg.Browser.Binary = "agent-browser"
 	}
 	if cfg.Approvals != nil {
+		*cfg.Approvals = upgradeApprovals(*cfg.Approvals)
 		for _, r := range *cfg.Approvals {
 			if err := r.Validate(); err != nil {
 				return nil, err

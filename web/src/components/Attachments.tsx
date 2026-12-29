@@ -19,7 +19,7 @@ export function Attachments({ items, size = 160, onRemove }: Props) {
   if (items.length === 0) return null;
   return (
     <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-end">
-      {items.map((a, i) => (a.path ? (
+      {items.map((a, i) => (!a.width ? (
         <Chip key={i} icon={<FileIcon />} label={a.name} title={a.path} onClick={!onRemove && documents.canOpen(a.name) ? () => documents.open(a.path!, a.name) : undefined} onDelete={onRemove && (() => onRemove(i))} sx={{ maxWidth: 260, bgcolor: m3Tokens.surfaceContainerHighest }} />
       ) : (
         <Box key={i} sx={{ position: 'relative' }}>

@@ -1,5 +1,5 @@
 import {
-  Badge, Box, Button, Chip, CircularProgress, IconButton, List, ListItemButton,
+  Badge, Box, Button, Chip, IconButton, List, ListItemButton,
   ListItemText, MenuItem, Select, Stack, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -11,6 +11,7 @@ import TagIcon from '@mui/icons-material/Tag';
 import { m3Tokens } from '../../theme/m3';
 import type { PeerChannel, PeerMember, PeerServer } from '../../types';
 import { statusColor } from './helpers';
+import { Loader } from '../Shapes';
 
 interface Props {
   isMobile: boolean;
@@ -87,7 +88,7 @@ export function PeersSidebar({
         <Button
           size="small"
           variant="outlined"
-          startIcon={rejoiningTeam ? <CircularProgress size={14} /> : <RefreshIcon fontSize="small" />}
+          startIcon={rejoiningTeam ? <Loader size={18} /> : <RefreshIcon fontSize="small" />}
           disabled={rejoiningTeam}
           onClick={onRejoinTeamChat}
           sx={{ borderRadius: 3 }}
@@ -173,7 +174,7 @@ export function PeersSidebar({
       ) : (
         <Stack alignItems="center" justifyContent="center" spacing={1.5} sx={{ flex: 1, px: 2, textAlign: 'center' }}>
           {!serversLoaded ? (
-            <CircularProgress size={24} />
+            <Loader size={28} />
           ) : managedChatUrl ? (
             <>
               <Typography variant="body2" color="text.secondary">

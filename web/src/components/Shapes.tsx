@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Box, useMediaQuery } from '@mui/material';
-import { m3Tokens } from '../theme/m3';
+import { m3Tokens, motion, rounded } from '../theme/m3';
 
 /** An M3 “cookie”: a circle whose edge swells into soft lobes. Paths with equal point counts can morph into each other. */
 function cookie(lobes: number, depth: number, points = 96): string {
@@ -44,12 +44,22 @@ export function Emblem({ size }: { size: number }) {
   );
 }
 
-/** An icon on a still cookie, for empty and unavailable states. */
-export function ShapeIcon({ size, children }: { size: number; children: ReactNode }) {
+const TONES = {
+  secondary: [m3Tokens.secondaryContainer, m3Tokens.onSecondaryContainer],
+  accent: [m3Tokens.accent, m3Tokens.onAccent],
+  error: [m3Tokens.errorContainer, m3Tokens.onErrorContainer],
+  neutral: [m3Tokens.surfaceContainerHighest, m3Tokens.onSurfaceVariant],
+};
+
+export type Tone = keyof typeof TONES;
+
+/** An icon or a short number on a still cookie, for empty states and as the mark of a list item. */
+export function ShapeIcon({ size, tone = 'secondary', children }: { size: number; tone?: Tone; children: ReactNode }) {
+  const [fill, ink] = TONES[tone];
   return (
-    <Box aria-hidden sx={{ position: 'relative', width: size, height: size, flexShrink: 0, display: 'grid', placeItems: 'center', color: m3Tokens.onSecondaryContainer, '& .MuiSvgIcon-root': { position: 'relative', fontSize: size * 0.42 } }}>
-      <Box component="svg" viewBox="0 0 100 100" sx={{ position: 'absolute', inset: 0, fill: m3Tokens.secondaryContainer }}><path d={BADGE} /></Box>
-      {children}
+    <Box aria-hidden sx={{ position: 'relative', width: size, height: size, flexShrink: 0, display: 'grid', placeItems: 'center', color: ink, fontSize: size * 0.38, fontWeight: 650, lineHeight: 1, ...rounded, '& > *': { position: 'relative' }, '& .MuiSvgIcon-root': { fontSize: size * (size < 64 ? 0.52 : 0.42) } }}>
+      <Box component="svg" viewBox="0 0 100 100" sx={{ '&&': { position: 'absolute' }, inset: 0, fill, transition: `fill ${motion.effects}` }}><path d={BADGE} /></Box>
+      {typeof children === 'number' ? <span>{children}</span> : children}
     </Box>
   );
 }

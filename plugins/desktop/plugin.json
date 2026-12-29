@@ -1,6 +1,7 @@
 {
   "name": "Desktop",
   "description": "A full Linux desktop in a container of its own, for the agent to work on while you watch or take over.",
+  "version": "1.0.0",
   "icon": "monitor",
   "nav": "Desktop",
   "ui": "ui/index.html",

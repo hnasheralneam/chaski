@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, ServerStats, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, Site, SiteListResponse, SitePeerGrant, StreamEvent, Usage } from './types';
+import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, ServerStats, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, Site, SiteListResponse, SitePeerGrant, SiteVersion, StreamEvent, Usage } from './types';
 
 export interface BootstrapResponse {
   auth: { required: boolean; authorized: boolean };
@@ -291,6 +291,8 @@ export const api = {
   plugins: () => req<{ plugins: PluginSummary[] }>('/api/plugins'),
   pluginCatalog: (refresh = false) =>
     req<PluginCatalog>(`/api/plugins/catalog${refresh ? '?refresh=1' : ''}`),
+  /** Newer versions of installed plugins, by plugin. Empty when update checks are turned off. */
+  pluginUpdates: () => req<{ updates: Record<string, string> }>('/api/plugins/updates'),
   installPlugin: (id: string) =>
     req<{ plugins: PluginSummary[] }>('/api/plugins/install', { method: 'POST', body: JSON.stringify({ id }) }),
   removePlugin: (id: string) =>
@@ -362,13 +364,16 @@ export const api = {
   updateSite: (id: string, body: { title?: string; description?: string; visibility?: 'private' | 'public'; spa_fallback?: boolean }) =>
     req<Site>(`/api/sites/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteSite: (id: string) => req(`/api/sites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Newest first. current is the version the files match now, or 0 if they changed since. */
+  siteVersions: (id: string) => req<{ versions: SiteVersion[]; current: number }>(`/api/sites/${encodeURIComponent(id)}/versions`),
+  restoreSiteVersion: (id: string, version: number) => req<Site>(`/api/sites/${encodeURIComponent(id)}/versions/${version}/restore`, { method: 'POST' }),
   shareSitePeer: (id: string, body: { channel_id: string; mode: 'view' | 'edit'; note?: string }) =>
     req<{ ok: boolean; url: string; mode: 'view' | 'edit'; grant: SitePeerGrant }>(`/api/sites/${encodeURIComponent(id)}/share-peer`, { method: 'POST', body: JSON.stringify(body) }),
   deleteSiteGrant: (id: string, grantId: string) =>
     req(`/api/sites/${encodeURIComponent(id)}/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' }),
 };
 
-export type Decision = 'allow' | 'session' | 'deny' | 'answer';
+export type Decision = 'allow' | 'session' | 'always' | 'deny' | 'answer';
 
 export const blobURL = (a: Attachment) => `/api/blobs/${a.sha256}`;
 const versionOf = (res: Response) => (res.headers.get('ETag') ?? '').replace(/^W\/|"/g, '');

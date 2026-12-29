@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"chaski/internal/store"
@@ -18,6 +19,8 @@ type SessionActor struct {
 	sessionID uuid.UUID
 	observer  *tools.FileObserver
 	repeats   repeatGuard
+	// askedReason is set once the model was told to explain a call, until it does, so that it is told only once.
+	askedReason atomic.Bool
 
 	// turnMu is held for a whole turn or compaction.
 	turnMu sync.Mutex

@@ -1,0 +1,21 @@
+# Linux packages of the desktop app. packaging/client/linux.sh sets the variables.
+name: chaski-client
+arch: ${ARCH}
+version: ${VERSION}
+section: utils
+maintainer: Chaski <noreply@mychaski.dev>
+description: Desktop app of Chaski. It opens your Chaski and lets it use this computer.
+homepage: https://mychaski.dev
+license: BUSL-1.1
+depends: [zenity, bash]
+contents:
+  - { src: "${BINARY}", expand: true, dst: /usr/bin/chaski-client, file_info: { mode: 0755 } }
+  - { src: packaging/client/chaski-client.desktop, dst: /usr/share/applications/chaski-client.desktop }
+  - { src: web/public/icon-512.png, dst: /usr/share/icons/hicolor/512x512/apps/chaski-client.png }
+  - { src: web/public/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/chaski-client.svg }
+  - { src: LICENSE, dst: /usr/share/doc/chaski-client/LICENSE }
+overrides:
+  deb:
+    recommends: ["google-chrome-stable | chromium | chromium-browser | microsoft-edge-stable"]
+  rpm:
+    recommends: ["(google-chrome-stable or chromium or microsoft-edge-stable)"]

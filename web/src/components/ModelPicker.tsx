@@ -51,12 +51,6 @@ function ModelList({ value, choices, onPick }: Props) {
 
   return (
     <>
-      <Box sx={{ p: 1.5, pb: 0.5 }}>
-        <SearchField
-          label="Search models" value={query} onChange={(q) => { setQuery(q); setActive(0); }} onKeyDown={onKeyDown}
-          list={{ role: 'combobox', 'aria-expanded': true, 'aria-controls': id, 'aria-activedescendant': shown.length ? `${id}-${active}` : undefined }}
-        />
-      </Box>
       <MenuList id={id} role="listbox" aria-label="Models" sx={{ height: Math.min(choices.length, 8) * 56 + 16, maxHeight: '50dvh', overflow: 'auto' }}>
         {shown.map((c, i) => (
           <MenuItem
@@ -68,6 +62,12 @@ function ModelList({ value, choices, onPick }: Props) {
         ))}
         {!shown.length && <Typography component="li" role="status" variant="body2" color="text.secondary" sx={{ px: 2, py: 1.5 }}>No model matches.</Typography>}
       </MenuList>
+      <Box sx={{ p: 1.5, pt: 0.5 }}>
+        <SearchField
+          label="Search models" value={query} onChange={(q) => { setQuery(q); setActive(0); }} onKeyDown={onKeyDown}
+          list={{ role: 'combobox', 'aria-expanded': true, 'aria-controls': id, 'aria-activedescendant': shown.length ? `${id}-${active}` : undefined }}
+        />
+      </Box>
     </>
   );
 }

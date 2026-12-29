@@ -2,8 +2,9 @@ package store
 
 import "encoding/json"
 
-// Attachment is a file the user sent or a tool returned. Its bytes live in the blob folder under SHA256.
-// Images are shown to the model; other files are only named, at Path.
+// Attachment is a file the user sent or a tool returned. Its bytes live in the blob folder under SHA256. A file the
+// user sent also keeps the original upload on disk at Path. Images are shown to the model; other files are only named,
+// at Path.
 type Attachment struct {
 	SHA256 string `json:"sha256"`
 	Mime   string `json:"mime"`
