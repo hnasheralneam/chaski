@@ -438,6 +438,11 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"mode": "interrupt"})
 		return
 	}
+	if body.Mode == "steer" {
+		q := s.agent.Steer(id, body.Text, agent.SourceWeb, body.Attachments...)
+		writeJSON(w, http.StatusAccepted, map[string]any{"mode": "steer", "queued": q})
+		return
+	}
 	q := s.agent.Queue(id, body.Text, agent.SourceWeb, body.Attachments...)
 	writeJSON(w, http.StatusAccepted, map[string]any{"mode": "queue", "queued": q})
 }

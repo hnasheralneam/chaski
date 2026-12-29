@@ -42,7 +42,7 @@ export function QueueTray({ queue, running, sending, onSend, onInterrupt, onEdit
     <Stack component="ul" aria-label="Queued messages" sx={{ m: 0, p: 0.5, listStyle: 'none' }}>
       {queue.map((q, i) => (
         <Stack component="li" key={q.id} direction="row" alignItems="center" spacing={0.5} sx={{ pl: 1.5, minHeight: 36 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ mr: 1, flexShrink: 0 }}>{running ? 'Queued' : 'On hold'}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ mr: 1, flexShrink: 0 }}>{!running ? 'On hold' : q.steer ? 'With the next tool call' : 'When finished'}</Typography>
           {editing?.id === q.id ? (
             <InputBase
               autoFocus

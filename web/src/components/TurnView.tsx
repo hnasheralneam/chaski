@@ -25,7 +25,7 @@ export interface ChatActions {
   /** Continues the last turn where it ended; absent where that is not possible. */
   resume?: (model?: string) => Promise<unknown>;
   /** Continues, and turns on continuing past the step limit; absent when that is already on. */
-  alwaysContinue?: () => Promise<unknown>;
+  neverPause?: () => Promise<unknown>;
   sendUnsent?: (messages: Unsent[]) => Promise<unknown>;
   branch?: (seq: number) => void;
 }
@@ -189,7 +189,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
           models={models}
           modelLabels={modelLabels}
           onContinue={actions.resume}
-          onAlwaysContinue={actions.alwaysContinue}
+          onNeverPause={actions.neverPause}
           onStartOver={canRetry ? startOver : undefined}
         />
       )}

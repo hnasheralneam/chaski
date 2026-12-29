@@ -33,8 +33,8 @@ const (
 
 // runToolCalls executes one response's tool calls and records each result. It returns false if the turn was canceled.
 // Neighboring calls of the same kind run in parallel. Any other call runs alone, after everything before it, so a read
-// that follows an edit sees the edit.
-func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, calls []store.WireToolCall) bool {
+// that follows an edit sees the edit. The model reads note after the last result.
+func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, calls []store.WireToolCall, note string) bool {
 	for len(calls) > 0 {
 		if ctx.Err() != nil {
 			return false
@@ -43,13 +43,17 @@ func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, ca
 		for kind != runsAlone && n < len(calls) && a.batchKind(sess, calls[n]) == kind {
 			n++
 		}
-		a.runBatch(ctx, sess, calls[:n], kind)
+		batchNote := ""
+		if n == len(calls) {
+			batchNote = note
+		}
+		a.runBatch(ctx, sess, calls[:n], kind, batchNote)
 		calls = calls[n:]
 	}
 	return ctx.Err() == nil
 }
 
-func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls []store.WireToolCall, kind batchKind) {
+func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls []store.WireToolCall, kind batchKind, note string) {
 	for _, tc := range calls {
 		a.recordCall(tc)
 	}
@@ -57,14 +61,21 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 	defer wg.Wait()
 	// Results are recorded in the order of the calls: some chat templates match them by position.
 	results := make([]chan store.EventInput, len(calls))
+	recordAll := func() {
+		for i, res := range results {
+			ev := <-res
+			if payload, ok := ev.Payload.(map[string]any); ok && note != "" && i == len(results)-1 {
+				payload["content"] = fmt.Sprint(payload["content"], note)
+			}
+			a.record(ev)
+		}
+	}
 	if kind != readsOnly {
 		for i, tc := range calls {
 			results[i] = make(chan store.EventInput, 1)
 			wg.Go(func() { results[i] <- a.runToolCall(ctx, sess, tc) })
 		}
-		for _, res := range results {
-			a.record(<-res)
-		}
+		recordAll()
 		return
 	}
 	slots := make(chan struct{}, maxParallelReads)
@@ -76,9 +87,7 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 			results[i] <- a.runToolCall(ctx, sess, tc)
 		})
 	}
-	for _, res := range results {
-		a.record(<-res)
-	}
+	recordAll()
 }
 
 func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
@@ -156,7 +165,7 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	case err != nil:
 		text = strings.TrimSpace(text + "\nError: " + a.mgr.cfg.Redact(err.Error()))
 	}
-	text += a.repeats.note(tc, text, res)
+	text += a.repeats.note(tc, text, res, err != nil && !interrupted)
 	payload := map[string]any{
 		"tool_call_id": tc.ID,
 		"name":         tc.Function.Name,

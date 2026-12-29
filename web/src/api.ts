@@ -50,7 +50,8 @@ export interface NewSession {
 
 export interface OutgoingMessage {
   text: string;
-  mode: 'queue' | 'interrupt';
+  /** While Chaski works: after the run ends, with the next tool call, or by stopping the run. */
+  mode: 'queue' | 'steer' | 'interrupt';
   attachments?: Attachment[];
   /** Takes back this earlier message, and everything after it, first. */
   replace_seq?: number;

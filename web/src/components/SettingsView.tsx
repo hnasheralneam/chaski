@@ -404,11 +404,18 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
               <MenuItem value="completion">After the first answer</MenuItem>
               <MenuItem value="off">Never</MenuItem>
             </TextField>
-            {text('Steps per turn', 'maxSteps', 'The agent stops after this many model calls.')}
             {text('Subagents at the same time', 'maxSubagents', 'The others wait for their turn.')}
           </Stack>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mt: 2 }}>
+            <TextField select fullWidth size="small" label="During long runs" value={draft.stepCheck} helperText="Chaski always pauses when it keeps repeating itself." onChange={(e) => set({ stepCheck: e.target.value as Draft['stepCheck'] })}>
+              <MenuItem value="off">Keep working without a limit</MenuItem>
+              <MenuItem value="remind">Remind the model to check its progress</MenuItem>
+              <MenuItem value="pause">Pause and wait for me</MenuItem>
+            </TextField>
+            {draft.stepCheck !== 'off' && text(draft.stepCheck === 'pause' ? 'Pause after this many steps' : 'Remind every this many steps', 'maxSteps', 'A step is one answer from the model, usually with a tool call.')}
+          </Stack>
           <Stack spacing={1.5} sx={{ mt: 2 }}>
-            {toggle('Keep going while the plan is unfinished', 'autoContinue', 'At the step limit, Chaski goes on by itself if its plan moved and has items left, at most five times per message.')}
+            {draft.stepCheck === 'pause' && toggle('Keep going while the plan is unfinished', 'autoContinue', 'Instead of pausing, Chaski goes on by itself if its plan moved and has items left, at most five times per message.')}
             {toggle('Continue sessions stopped by restart', 'autoResume', 'When Chaski starts back up, sessions interrupted by a restart pick up where they left off.')}
             {toggle('Show the model’s thinking', 'showThinking', 'Adds a folded “Thought” row before answers.')}
             {toggle('Remember lasting facts about me', 'autoMemory', 'After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing.')}

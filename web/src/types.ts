@@ -86,6 +86,8 @@ export interface QueuedMessage {
   id: string;
   text: string;
   source: string;
+  /** Goes to the running turn with its next tool call. */
+  steer?: boolean;
   attachments?: Attachment[];
 }
 

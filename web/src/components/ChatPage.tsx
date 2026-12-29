@@ -49,7 +49,6 @@ interface Props {
   effortLevels: Record<string, string[]>;
   showThinking: boolean;
   /** Runs already pass the step limit by themselves. */
-  autoContinue: boolean;
   focusSeq?: number;
   /** A site to show beside its session, as chosen on the Sites page. */
   siteFocus?: { sessionId: string; siteId: string } | null;
@@ -125,7 +124,7 @@ const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, siteFocus, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, plugins, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
+export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, focusSeq, siteFocus, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, plugins, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
   const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
   const wideDesktop = useMediaQuery('(min-width:1200px)');
   const [chosen, setChosen] = useState<Partial<Options>>({});
@@ -258,7 +257,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     const goal = command?.name === 'goal' ? command.rest : undefined;
     const deliver = (to: string) => (goal !== undefined ? api.goal(to, goal, attachments) : api.sendMessage(to, { text, mode, attachments }));
     // The server words a goal itself, so only an ordinary message can be shown ahead of it.
-    const message = goal === undefined ? begin(text, attachments, all?.[all.length - 1]?.seq ?? 0, busy && mode === 'queue') : undefined;
+    const message = goal === undefined ? begin(text, attachments, all?.[all.length - 1]?.seq ?? 0, busy && mode !== 'interrupt') : undefined;
     let target = sessionId;
     const sent = await attempt(async () => {
       if (!target) {
@@ -304,18 +303,16 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         if (model) await api.patchSession(id, { model_alias: model });
         await api.resumeSession(id);
       }),
-      ...(!autoContinue && {
-        alwaysContinue: () => attempt(async () => {
-          await api.putSettings({ ...(await api.getSettings()).settings, auto_continue: true });
-          await api.resumeSession(id);
-        }),
+      neverPause: () => attempt(async () => {
+        await api.putSettings({ ...(await api.getSettings()).settings, step_check: 'off' });
+        await api.resumeSession(id);
       }),
       sendUnsent: (messages: Unsent[]) => attempt(async () => {
         for (const m of messages) await api.sendMessage(id, { text: m.text, mode: 'queue', attachments: m.attachments });
       }),
       branch: (seq: number) => attempt(async () => onOpen((await api.branch(id, seq)).id)),
     }),
-  }), [attempt, autoContinue, id, onInspect, onOpen, readOnly]);
+  }), [attempt, id, onInspect, onOpen, readOnly]);
 
   const approvals = detail?.approvals ?? [];
   const asker = detail?.children?.find((c) => c.id === approvals[0]?.session_id)?.title;

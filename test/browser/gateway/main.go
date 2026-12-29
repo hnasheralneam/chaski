@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office")
+	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office, steer")
 	flag.Parse()
 
 	var (
@@ -54,6 +54,18 @@ func main() {
 			default:
 				return llmtest.Say("Done.")
 			}
+		case "steer":
+			mu.Lock()
+			n++
+			step := n
+			mu.Unlock()
+			if step == 1 {
+				return llmtest.Do("execute", map[string]any{"command": "sleep 5"})
+			}
+			if strings.Contains(last.Content, "make it blue") {
+				return llmtest.Say("Blue it is.")
+			}
+			return llmtest.Say("Nothing was added.")
 		case "smoke":
 			mu.Lock()
 			n++
