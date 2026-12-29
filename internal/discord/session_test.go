@@ -153,7 +153,7 @@ func said(text string) string {
 
 func called(text, command string) string {
 	raw, _ := json.Marshal(text)
-	args, _ := json.Marshal(fmt.Sprintf(`{"command":%q}`, command))
+	args, _ := json.Marshal(fmt.Sprintf(`{"command":%q,"approval_reason":"The old build is in the way."}`, command))
 	return fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%s,\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"execute\",\"arguments\":%s}}]},\"finish_reason\":\"tool_calls\"}]}\n\n", raw, args)
 }
 
@@ -278,7 +278,7 @@ func TestApprovalButtons(t *testing.T) {
 	}
 	h.mgr.Queue(sess.ID, "clean up", agent.SourceWeb)
 	h.until("POST", "**Web:** clean up")
-	h.until("POST", "Approval needed")
+	h.until("POST", "Chaski says: The old build is in the way.")
 	waiting := h.mgr.Approvals(sess.ID)
 	if len(waiting) != 1 {
 		t.Fatalf("%+v", waiting)

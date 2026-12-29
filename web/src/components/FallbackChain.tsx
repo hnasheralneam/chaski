@@ -1,7 +1,9 @@
-import { Box, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, IconButton, Tooltip } from '@mui/material';
 import UpIcon from '@mui/icons-material/ArrowUpward';
 import RemoveIcon from '@mui/icons-material/Close';
-import { m3Tokens } from '../theme/m3';
+import { m3Tokens, segmented } from '../theme/m3';
+import { Pick, SettingGroup, SettingRow } from './SettingRows';
+import { ShapeIcon } from './Shapes';
 
 interface Props {
   /** Aliases in the order they are tried. */
@@ -19,26 +21,28 @@ export function FallbackChain({ chain, models, onChange }: Props) {
   const raise = (i: number) => onChange(shown.map((a, j) => (j === i - 1 ? shown[i] : j === i ? shown[i - 1] : a)));
 
   return (
-    <Box>
-      <Typography component="h3" variant="body2" fontWeight={600}>If a model fails</Typography>
-      <Typography variant="caption" color="text.secondary">When a session’s model is busy, missing, or failing, these take over for the rest of that run, from the top. Models too small for the conversation are skipped.</Typography>
+    <SettingGroup label="If a model fails" hint="When a session’s model is busy, missing, or failing, these take over for the rest of that run, from the top. Models too small for the conversation are skipped.">
       {shown.length > 0 && (
-        <Stack component="ol" spacing={0.5} sx={{ listStyle: 'none', p: 0, my: 1.5 }}>
+        <Box component="ol" sx={{ ...segmented, '&&': { borderRadius: 0, bgcolor: 'transparent' }, '& > *': { borderRadius: '6px', bgcolor: m3Tokens.surfaceContainerLow }, listStyle: 'none', p: 0, m: 0 }}>
           {shown.map((alias, i) => (
-            <Stack key={alias} component="li" direction="row" alignItems="center" spacing={1} sx={{ pl: 2, pr: 0.75, minHeight: 44, borderRadius: 4, bgcolor: m3Tokens.surfaceContainer }}>
-              <Typography variant="body2" color="text.secondary" sx={{ width: 16, fontVariantNumeric: 'tabular-nums' }}>{i + 1}</Typography>
-              <Typography variant="body2" noWrap sx={{ flex: 1, minWidth: 0 }}>{label(alias)}</Typography>
-              {i > 0 && <Tooltip title="Try earlier"><IconButton size="small" aria-label={`Try ${label(alias)} earlier`} onClick={() => raise(i)}><UpIcon fontSize="small" /></IconButton></Tooltip>}
-              <Tooltip title="Remove from the chain"><IconButton size="small" aria-label={`Remove ${label(alias)} from the chain`} onClick={() => onChange(shown.filter((a) => a !== alias))}><RemoveIcon fontSize="small" /></IconButton></Tooltip>
-            </Stack>
+            <SettingRow
+              key={alias} component="li" title={label(alias)} leading={<ShapeIcon size={40}>{i + 1}</ShapeIcon>}
+              control={(
+                <>
+                  {i > 0 && <Tooltip title="Try earlier"><IconButton aria-label={`Try ${label(alias)} earlier`} onClick={() => raise(i)}><UpIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>}
+                  <Tooltip title="Remove from the chain"><IconButton aria-label={`Remove ${label(alias)} from the chain`} onClick={() => onChange(shown.filter((a) => a !== alias))}><RemoveIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>
+                </>
+              )}
+            />
           ))}
-        </Stack>
+        </Box>
       )}
-      {unused.length > 0 && (
-        <TextField select size="small" label="Add a fallback model" value="" onChange={(e) => onChange([...shown, e.target.value])} sx={{ mt: shown.length ? 0 : 1.5, width: { xs: '100%', md: 280 } }}>
-          {unused.map((m) => <MenuItem key={m.alias} value={m.alias}>{m.label}</MenuItem>)}
-        </TextField>
+      {(unused.length > 0 || !shown.length) && (
+        <SettingRow
+          wide title="Add a fallback model" hint={unused.length ? undefined : 'Add models above first.'}
+          control={unused.length > 0 && ((ids) => <Pick {...ids} value="" placeholder="Choose a model" options={unused.map((m) => ({ value: m.alias, label: m.label }))} onChange={(alias) => onChange([...shown, alias])} />)}
+        />
       )}
-    </Box>
+    </SettingGroup>
   );
 }

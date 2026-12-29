@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Box, Button, FormControlLabel, Stack, Switch, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Button, Stack, Typography, useMediaQuery } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api } from '../api';
 import { clock } from '../lib/format';
-import { m3Tokens, mono } from '../theme/m3';
+import { m3Tokens, segmented } from '../theme/m3';
 import type { ServerStats as ServerStatsData } from '../types';
+import { FactList, SettingGroup, SwitchRow } from './SettingRows';
+import { Loader } from './Shapes';
 
 const REFRESH_MS = 5000;
 const WAVE_LENGTH = 20;
@@ -148,26 +150,13 @@ function MetricCard({
   detail: string;
 }) {
   return (
-    <Box
-      sx={{
-        p: 2,
-        borderRadius: 5,
-        bgcolor: m3Tokens.surfaceContainer,
-        minWidth: 0,
-      }}
-    >
-      <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          {label}
-        </Typography>
-        <Typography sx={{ fontFamily: mono, fontSize: 18, fontWeight: 600, color }}>
-          {value}
-        </Typography>
-      </Stack>
+    <Box sx={{ px: { xs: 2, sm: 2.5 }, py: 2, minWidth: 0 }}>
+      <Typography component="p" variant="subtitle2" color="text.secondary">{label}</Typography>
+      <Typography variant="h4" component="p" sx={{ mt: 0.5, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
       {pct !== undefined && (
         <ExpressiveWavyBar percent={pct} color={color} label={label} />
       )}
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, fontFamily: mono, overflowWrap: 'anywhere' }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, overflowWrap: 'anywhere' }}>
         {detail}
       </Typography>
     </Box>
@@ -176,15 +165,14 @@ function MetricCard({
 
 /** Live host and process resource usage with M3 Expressive wavy meters. */
 export function ServerStats({ onError }: { onError: (e: unknown) => void }) {
-  const theme = useTheme();
   const [stats, setStats] = useState<ServerStatsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const tone = (pct: number | undefined, normal: string) => {
     if (pct === undefined) return normal;
-    if (pct >= 90) return theme.palette.error.main;
-    if (pct >= 75) return theme.palette.warning.main;
+    if (pct >= 90) return m3Tokens.error;
+    if (pct >= 75) return m3Tokens.warning;
     return normal;
   };
 
@@ -212,7 +200,7 @@ export function ServerStats({ onError }: { onError: (e: unknown) => void }) {
   }, [autoRefresh, load]);
 
   if (!stats) {
-    return <Typography variant="body2" color="text.secondary">Loading server stats…</Typography>;
+    return <Loader label="Loading server stats" />;
   }
 
   const loadAvg = stats.cpu.load_1 !== undefined
@@ -238,19 +226,13 @@ export function ServerStats({ onError }: { onError: (e: unknown) => void }) {
   ];
 
   return (
-    <Stack spacing={2}>
-      <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
-          gap: 1.5,
-        }}
-      >
+    <Stack spacing={3}>
+      <Box sx={{ ...segmented, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' } }}>
         <MetricCard
           label="CPU"
           value={stats.cpu.usage_pct !== undefined ? `${stats.cpu.usage_pct.toFixed(1)}%` : `${stats.cpu.cores} cores`}
           pct={stats.cpu.usage_pct}
-          color={tone(stats.cpu.usage_pct, theme.palette.primary.main)}
+          color={tone(stats.cpu.usage_pct, m3Tokens.primary)}
           detail={cpuDetail}
         />
         {stats.memory && (
@@ -258,7 +240,7 @@ export function ServerStats({ onError }: { onError: (e: unknown) => void }) {
             label="Memory"
             value={`${stats.memory.used_pct.toFixed(1)}%`}
             pct={stats.memory.used_pct}
-            color={tone(stats.memory.used_pct, theme.palette.secondary.main)}
+            color={tone(stats.memory.used_pct, m3Tokens.tertiary)}
             detail={`${formatBytes(stats.memory.used_bytes)} / ${formatBytes(stats.memory.total_bytes)} · ${formatBytes(stats.memory.available_bytes)} free${swapText}`}
           />
         )}
@@ -279,39 +261,12 @@ export function ServerStats({ onError }: { onError: (e: unknown) => void }) {
           detail={`heap ${formatBytes(stats.process.heap_alloc_bytes)} / ${formatBytes(stats.process.sys_bytes)} · ${stats.process.goroutines} goroutines · ${stats.process.num_gc} GC`}
         />
       </Box>
-
-      <Box
-        component="dl"
-        sx={{
-          m: 0,
-          pt: 1.5,
-          borderTop: `1px solid ${m3Tokens.outlineVariant}`,
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr', md: '200px 1fr' },
-          columnGap: 2,
-          rowGap: { xs: 0.25, md: 0.75 },
-        }}
-      >
-        {infoRows.map(([label, value]) => (
-          <Box key={label} sx={{ display: 'contents' }}>
-            <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
-            <Typography component="dd" sx={{ m: 0, mb: { xs: 0.75, md: 0 }, fontFamily: mono, fontSize: 13, overflowWrap: 'anywhere' }}>{value}</Typography>
-          </Box>
-        ))}
-      </Box>
-
-      <Stack direction="row" alignItems="center" spacing={2} flexWrap="wrap" useFlexGap>
-        <Button size="small" startIcon={<RefreshIcon />} disabled={loading} onClick={() => void load()}>
-          Refresh
-        </Button>
-        <FormControlLabel
-          control={<Switch size="small" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />}
-          label={<Typography variant="caption">Auto-refresh (5s)</Typography>}
-        />
-        <Typography variant="caption" color="text.secondary">
-          Updated {clock(stats.collected_at)}
-        </Typography>
-      </Stack>
+      <SettingGroup>
+        <SwitchRow title="Refresh every 5 seconds" hint={`Updated ${clock(stats.collected_at)}`} checked={autoRefresh} onChange={setAutoRefresh}>
+          {!autoRefresh && <Button size="small" variant="tonal" startIcon={<RefreshIcon />} disabled={loading} onClick={() => void load()}>Refresh</Button>}
+        </SwitchRow>
+        <FactList rows={infoRows} />
+      </SettingGroup>
     </Stack>
   );
 }

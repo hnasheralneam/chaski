@@ -1332,6 +1332,13 @@ pull_images() {
 start_containers() {
   # shellcheck disable=SC2086 # several words
   compose up -d --quiet-pull $services && return 0
+  if [ "$ENGINE" = podman ]; then
+    stale="$(podman ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.ID}} {{.Names}}' 2>/dev/null | awk '$2 ~ /^[0-9a-f]+_/ {print $1}' | tr '\n' ' ')"
+    if [ -n "${stale:-}" ]; then
+      WHY="$ENGINE_NAME failed while replacing containers (leftover: $stale). Remove them with 'podman rm -f $stale' and re-run '$COMPOSE_SAY up -d'. If host ports still refuse connections, clear stale rules in 'nft list table inet netavark'."
+      return 1
+    fi
+  fi
   WHY="$ENGINE_NAME could not start Chaski. Settings such as the port are in $SETTINGS"
   return 1
 }
@@ -1518,16 +1525,34 @@ YAML
   if [ "$DESKTOP" = yes ]; then echo "  desktop_home:"; fi
 }
 
+tcp_reachable() {
+  if have nc; then nc -z -w 2 127.0.0.1 "$1" >/dev/null 2>&1
+  elif have python3; then python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),2); s.close()' "$1" >/dev/null 2>&1
+  elif have bash; then bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$1" >/dev/null 2>&1
+  else return 0
+  fi
+}
+
 start_postgres() {
   WHY="$ENGINE_NAME could not start PostgreSQL."
   if [ "$ENGINE" = docker ]; then compose up -d --wait --quiet-pull postgres; return; fi
-  compose up -d --quiet-pull postgres || return 1
+  if ! compose up -d --quiet-pull postgres; then
+    stale="$(podman ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.ID}} {{.Names}}' 2>/dev/null | awk '$2 ~ /^[0-9a-f]+_/ {print $1}' | tr '\n' ' ')"
+    if [ -n "${stale:-}" ]; then
+      WHY="$ENGINE_NAME failed while replacing PostgreSQL (leftover: $stale). Remove stale containers with 'podman rm -f $stale', clear any stale DNAT rules in 'nft list table inet netavark', and retry."
+    fi
+    return 1
+  fi
   tries=0
   until compose exec -T postgres pg_isready -h 127.0.0.1 -U chaski; do
     tries=$((tries + 1))
     if [ "$tries" -ge 60 ]; then compose logs --tail 20 postgres || true; return 1; fi
     sleep 1
   done
+  if [ -n "${db_port:-}" ] && ! tcp_reachable "$db_port"; then
+    WHY="PostgreSQL is running in Podman, but 127.0.0.1:$db_port refuses connections (likely a stale netavark DNAT rule). Check 'nft list table inet netavark'."
+    return 1
+  fi
 }
 
 # write_launcher makes start.sh, which knows where Pi and Node.js are.

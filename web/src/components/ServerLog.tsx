@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Button, Typography } from '@mui/material';
+import CheckIcon from '@mui/icons-material/Check';
+import ProblemIcon from '@mui/icons-material/PriorityHigh';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import TroubleshootIcon from '@mui/icons-material/Troubleshoot';
 import { api } from '../api';
 import { clock } from '../lib/format';
-import { mono } from '../theme/m3';
+import { m3Tokens, mono } from '../theme/m3';
 import type { ServerProblem } from '../types';
+import { ActionRow, SettingGroup, SettingRow } from './SettingRows';
+import { ShapeIcon } from './Shapes';
 
 const FIRST = 5;
 
@@ -41,31 +46,23 @@ export function ServerLog({
   const shown = all ? log.problems : log.problems.slice(0, FIRST);
 
   return (
-    <Stack spacing={1.5}>
-      {shown.length === 0 && <Typography variant="body2">No problems recorded.</Typography>}
+    <SettingGroup>
+      {shown.length === 0 && <SettingRow leading={<ShapeIcon size={40}><CheckIcon /></ShapeIcon>} title="No problems recorded" />}
       {shown.map((p, i) => (
-        <Box key={`${p.time}-${i}`}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} flexWrap="wrap" useFlexGap>
-            <Typography variant="caption" color="text.secondary">{clock(p.time)}{p.count > 1 && `, ${p.count} times in a row`}</Typography>
-            {onInvestigate && (
-              <Button
-                size="small"
-                variant="text"
-                startIcon={<TroubleshootIcon fontSize="small" />}
-                onClick={() => onInvestigate(investigationPrompt(p, log.path), 'Investigate server problem')}
-              >
-                Investigate with Chaski
-              </Button>
-            )}
-          </Stack>
-          <Typography component="pre" sx={{ m: 0, maxHeight: 160, overflow: 'auto', fontFamily: mono, fontSize: 13, lineHeight: '20px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.message}</Typography>
-        </Box>
+        <SettingRow
+          key={`${p.time}-${i}`} title={clock(p.time)} hint={p.count > 1 && `${p.count} times in a row`} leading={<ShapeIcon size={40} tone="error"><ProblemIcon /></ShapeIcon>}
+          wide control={onInvestigate && (
+            <Button variant="tonal" startIcon={<TroubleshootIcon />} onClick={() => onInvestigate(investigationPrompt(p, log.path), 'Investigate server problem')}>Investigate with Chaski</Button>
+          )}
+        >
+          <Typography component="pre" tabIndex={0} aria-label="Message" role="group" sx={{ m: 0, px: 2, py: 1.25, borderRadius: '14px', bgcolor: m3Tokens.surfaceContainerHigh, maxHeight: 180, overflow: 'auto', fontFamily: mono, fontSize: 12.5, lineHeight: '20px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.message}</Typography>
+        </SettingRow>
       ))}
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Button size="small" onClick={load}>Refresh</Button>
-        {log.problems.length > FIRST && <Button size="small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${log.problems.length}`}</Button>}
-      </Stack>
-      {log.path && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>Full log: {log.path}</Typography>}
-    </Stack>
+      <ActionRow>
+        <Button startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+        {log.problems.length > FIRST && <Button onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${log.problems.length}`}</Button>}
+        {log.path && <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 200, px: 1, textAlign: { sm: 'right' }, overflowWrap: 'anywhere' }}>Full log: {log.path}</Typography>}
+      </ActionRow>
+    </SettingGroup>
   );
 }

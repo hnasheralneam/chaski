@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sync"
 
 	"chaski/internal/blobs"
 	"chaski/internal/config"
+	"chaski/internal/sites"
 	"chaski/internal/store"
 	"chaski/internal/team"
 	"chaski/internal/wiki"
@@ -18,10 +20,12 @@ import (
 )
 
 // Output is what a tool returns. Images are shown to the model; Change records a file the call wrote.
+// Shown is the path of a file to open beside the chat.
 type Output struct {
 	Text   string
 	Images []store.Attachment
 	Change *FileChange
+	Shown  string
 }
 
 // Handler runs one built-in tool.
@@ -66,6 +70,7 @@ type Result struct {
 	SpillResult
 	Images []store.Attachment
 	Change *FileChange
+	Shown  string
 }
 
 type Registry struct {
@@ -91,6 +96,10 @@ type Registry struct {
 	CloseMCP func()
 	// PluginEnv returns the KEY=VALUE entries for a plugin's tool calls, or an error when the plugin is off.
 	PluginEnv func(pluginID string) ([]string, error)
+	// Opens returns the extensions of the files that plugins show beside a chat.
+	Opens func() []string
+	// Sites keeps the versions of sites.
+	Sites *sites.Versions
 	// OnSitesChanged is invoked when the agent registers, updates, or deletes a site.
 	OnSitesChanged func()
 }
@@ -104,6 +113,7 @@ func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs
 		spills:   NewSpillManager(cfg.Workspace.Path, st),
 		Jobs:     NewJobManager(),
 		builtins: make(map[string]Handler),
+		Sites:    sites.New(filepath.Join(cfg.Workspace.Path, ".chaski", "sites"), st),
 	}
 	r.registerFileTools()
 	r.registerWikiTools()
@@ -127,6 +137,9 @@ func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs
 	}))
 	return r
 }
+
+// Look returns how an image looks, to compare it with others.
+func (r *Registry) Look(img store.Attachment) (blobs.Look, error) { return r.blobs.Look(img) }
 
 // Register adds a built-in tool. Packages that need the registry's callers, such as subagents, register their own.
 func (r *Registry) Register(name string, h Handler) {
@@ -193,5 +206,5 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, spec config.Tool
 		out.Change.Diff = r.cfg.Redact(out.Change.Diff)
 	}
 	// Output produced before a failure is still returned: a failed command's log is what explains it.
-	return Result{SpillResult: r.spills.CapFor(ctx, ec.Workspace, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change}, err
+	return Result{SpillResult: r.spills.CapFor(ctx, ec.Workspace, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change, Shown: out.Shown}, err
 }

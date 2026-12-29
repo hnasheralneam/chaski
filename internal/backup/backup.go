@@ -1,5 +1,5 @@
 // Package backup moves a whole installation in one zip file: the database, the settings with their keys, tools,
-// plugins, and the workspace.
+// plugins, the workspace, and the folders elsewhere that sessions, schedules, and sites use.
 package backup
 
 import (
@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	format       = 1
+	format       = 2 // 1 has no folders outside the workspace, and is still written when there are none
 	manifestName = "manifest.json"
 	stageName    = ".chaski-import" // new files, before they are moved into place
 	oldName      = ".chaski-old"    // the files they replace, until the import is done
@@ -34,6 +34,8 @@ type manifest struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Workspace string     `json:"workspace"` // its path on the machine the backup is from
 	Database  store.Dump `json:"database"`
+	Folders   []folder   `json:"folders,omitempty"` // outside the workspace
+	Skipped   []string   `json:"skipped,omitempty"` // what could not be packed, and why
 }
 
 // folders are the two trees in a backup, without symbolic links in their paths.
@@ -83,12 +85,27 @@ func FileName() string { return "chaski-" + time.Now().Format("2006-01-02-150405
 
 // Export writes a backup to w. The installation may be in use. After an error, what was written is not a valid zip.
 func Export(ctx context.Context, w io.Writer, cfg *config.Config, st *store.Store, home, version string) error {
+	return export(ctx, w, cfg, st, home, version, true)
+}
+
+func export(ctx context.Context, w io.Writer, cfg *config.Config, st *store.Store, home, version string, external bool) error {
 	at, err := locate(cfg, home)
 	if err != nil {
 		return err
 	}
+	own := func(string) bool { return false }
+	if f, ok := w.(*os.File); ok { // a backup saved in a folder it covers must not pack itself
+		self, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		own = func(path string) bool {
+			info, err := os.Lstat(path)
+			return err == nil && os.SameFile(info, self)
+		}
+	}
 	z := zip.NewWriter(w)
-	m := manifest{Format: format, Version: version, CreatedAt: time.Now().UTC(), Workspace: cfg.Workspace.Path}
+	m := manifest{Format: 1, Version: version, CreatedAt: time.Now().UTC(), Workspace: cfg.Workspace.Path}
 	m.Database, err = st.Dump(ctx, func(table string) (io.Writer, error) { return z.Create("db/" + table) })
 	if err != nil {
 		return err
@@ -122,13 +139,18 @@ func Export(ctx context.Context, w io.Writer, cfg *config.Config, st *store.Stor
 	}
 
 	err = addTree(ctx, z, at.home, "home", func(rel, path string) bool {
-		return rel == "config.yaml" || rel == ".env" || staysHere(rel) || path == at.workspace
-	})
+		return rel == "config.yaml" || rel == ".env" || staysHere(rel) || path == at.workspace || own(path)
+	}, nil)
 	if err != nil {
 		return err
 	}
-	if err := addTree(ctx, z, at.workspace, "workspace", func(rel, _ string) bool { return temporary(rel) }); err != nil {
+	if err := addTree(ctx, z, at.workspace, "workspace", func(rel, path string) bool { return temporary(rel) || own(path) }, nil); err != nil {
 		return err
+	}
+	if external {
+		if err := at.addExternal(ctx, z, st, &m, own); err != nil {
+			return err
+		}
 	}
 	if raw, err = json.MarshalIndent(m, "", "  "); err != nil {
 		return err
@@ -141,11 +163,15 @@ func Export(ctx context.Context, w io.Writer, cfg *config.Config, st *store.Stor
 
 // ExportFile writes a backup to a new file that only the owner can read, since it holds keys and logins.
 func ExportFile(ctx context.Context, path string, cfg *config.Config, st *store.Store, home, version string) error {
+	return exportFile(ctx, path, cfg, st, home, version, true)
+}
+
+func exportFile(ctx context.Context, path string, cfg *config.Config, st *store.Store, home, version string, external bool) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	err = errors.Join(Export(ctx, f, cfg, st, home, version), f.Close())
+	err = errors.Join(export(ctx, f, cfg, st, home, version, external), f.Close())
 	if err != nil {
 		_ = os.Remove(path)
 	}
@@ -162,10 +188,15 @@ func writeEntry(z *zip.Writer, name string, data []byte) error {
 	return err
 }
 
-// addTree adds a folder. Files that go away meanwhile are left out, as are sockets and the like.
-func addTree(ctx context.Context, z *zip.Writer, dir, prefix string, skip func(rel, path string) bool) error {
+// addTree adds a folder. Files that go away meanwhile are left out, as are sockets and the like. Those that may not be
+// read are an error, unless denied is there to be told of them.
+func addTree(ctx context.Context, z *zip.Writer, dir, prefix string, skip func(rel, path string) bool, denied func(path string)) error {
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) && path != dir {
+			return nil
+		}
+		if errors.Is(err, fs.ErrPermission) && denied != nil {
+			denied(path)
 			return nil
 		}
 		if err != nil {
@@ -189,6 +220,10 @@ func addTree(ctx context.Context, z *zip.Writer, dir, prefix string, skip func(r
 		}
 		err = addFile(z, path, prefix+"/"+filepath.ToSlash(rel), d)
 		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if errors.Is(err, fs.ErrPermission) && denied != nil {
+			denied(path)
 			return nil
 		}
 		return err

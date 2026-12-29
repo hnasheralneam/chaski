@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, Drawer, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import HistoryIcon from '@mui/icons-material/History';
 import FullIcon from '@mui/icons-material/FitScreenOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PhoneIcon from '@mui/icons-material/PhoneIphoneOutlined';
@@ -10,10 +11,11 @@ import TabletIcon from '@mui/icons-material/TabletMacOutlined';
 import UnavailableIcon from '@mui/icons-material/CloudOffOutlined';
 import { api, ApiError } from '../api';
 import { fixPrompt, isUp, siteStatus } from '../lib/sites';
-import { m3Tokens } from '../theme/m3';
+import { m3Tokens, slideIn } from '../theme/m3';
 import type { Site } from '../types';
 import { Loader, ShapeIcon } from './Shapes';
 import { ShareSiteDialog } from './ShareSiteDialog';
+import { SiteVersionsDialog } from './SiteVersionsDialog';
 
 interface PanelProps {
   open: boolean;
@@ -87,6 +89,7 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
   const [reloads, setReloads] = useState(0);
   const [device, setDevice] = useState<Device>('full');
   const [shareOpen, setShareOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   // The last site stays in state until the next one has loaded, and must not show under its name.
   const site = loadedSite?.id === siteId ? loadedSite : null;
   const missing = Boolean(siteId) && gone === siteId;
@@ -156,6 +159,7 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
           <Typography component="h2" variant="subtitle1" noWrap title={heading}>{heading}</Typography>
           {site && !missing && <Typography variant="caption" color={isUp(site) ? 'text.secondary' : 'error'} component="p" noWrap>{siteStatus(site)}{site.public_url ? ', public' : ''}</Typography>}
         </Box>
+        {site?.kind === 'static' && !missing && <Tooltip title="Versions"><IconButton aria-label="Versions" onClick={() => setVersionsOpen(true)}><HistoryIcon /></IconButton></Tooltip>}
         {site && !missing && <Button size="small" variant="contained" startIcon={<ShareIcon />} onClick={() => setShareOpen(true)}>Share</Button>}
         <Tooltip title="Close"><IconButton aria-label="Close site preview" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
       </Stack>
@@ -177,6 +181,7 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
       )}
 
       {site && <ShareSiteDialog open={shareOpen} site={site} onClose={() => setShareOpen(false)} onUpdated={setSite} onToast={onToast} onError={onError} />}
+      {site && versionsOpen && <SiteVersionsDialog site={site} version={version} onClose={() => setVersionsOpen(false)} onUpdated={setSite} onToast={onToast} onError={onError} />}
     </Stack>
   );
 
@@ -195,7 +200,7 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
   if (docked) {
     if (!open) return null;
     return (
-      <Stack component="aside" aria-label="Site preview" sx={{ width: 'clamp(380px, 46%, 720px)', minWidth: 0, minHeight: 0, flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow, borderRadius: '28px' }}>
+      <Stack component="aside" aria-label="Site preview" sx={{ ...slideIn, width: 'clamp(380px, 46%, 720px)', minWidth: 0, minHeight: 0, flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow, borderRadius: '28px' }}>
         {body}
       </Stack>
     );

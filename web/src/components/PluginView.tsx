@@ -5,6 +5,7 @@ import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api, fileURL, UnauthorizedError } from '../api';
+import { pluginFonts } from '../lib/pluginFonts';
 import { pluginDoc, themeVars, type PluginFile } from '../lib/pluginDoc';
 import { useColors } from '../theme/appearance';
 import { m3Tokens, useScheme } from '../theme/m3';
@@ -15,6 +16,8 @@ interface Props {
   pluginId: string;
   plugin?: PluginSummary;
   onStartChat: (prompt: string, title?: string) => void;
+  /** Opens a new chat with text from the page in its message, which the user completes and sends. */
+  onDraft?: (text: string) => void;
   onToast: (msg: string) => void;
   /** The frame has the keyboard while it is focused, so it passes on the palette shortcut. */
   onPalette: () => void;
@@ -39,7 +42,7 @@ const pageFile = (f: PluginFile | undefined): PluginFile | null => (f ? { name: 
 const newFrameId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 
 /** Shows one plugin's page. Give it the plugin as its key, so that a page never talks to another plugin's actions. */
-export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, onError, embedded, onExpand, file, onAsk, onClose }: Props) {
+export function PluginView({ pluginId, plugin, onStartChat, onDraft, onToast, onPalette, onError, embedded, onExpand, file, onAsk, onClose }: Props) {
   const scheme = useScheme();
   const colors = useColors()[scheme];
   const theme = useRef({ scheme, colors });
@@ -62,13 +65,13 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
     setFrame(null);
     setProblem('');
     try {
-      const ui = await api.pluginUI(pluginId);
+      const [ui, fonts] = await Promise.all([api.pluginUI(pluginId), pluginFonts()]);
       if (turn !== loadRef.current) return;
       const id = newFrameId();
       setTitle(ui.name);
       const wsOrigin = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
       const vncProxy = pluginId === 'desktop' ? `${wsOrigin}/api/plugins/desktop/vnc` : '';
-      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network, vncProxy, pageFile(fileRef.current)) });
+      setFrame({ id, doc: pluginDoc(ui.html, id, theme.current.scheme, theme.current.colors, ui.network, vncProxy, pageFile(fileRef.current), fonts) });
     } catch (e) {
       if (turn !== loadRef.current) return;
       if (e instanceof UnauthorizedError) onError(e);
@@ -114,6 +117,9 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
         case 'chaski-plugin-chat':
           onStartChat(String(d.prompt), String(d.title));
           return;
+        case 'chaski-plugin-draft':
+          onDraft?.(String(d.text).slice(0, 4000));
+          return;
         case 'chaski-plugin-link':
           // The browser's popup blocker requires that the user clicked.
           if (/^https?:/i.test(String(d.url))) window.open(String(d.url), '_blank', 'noopener,noreferrer');
@@ -144,14 +150,14 @@ export function PluginView({ pluginId, plugin, onStartChat, onToast, onPalette, 
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [frame, pluginId, load, onStartChat, onToast, onPalette, onAsk, onError]);
+  }, [frame, pluginId, load, onStartChat, onDraft, onToast, onPalette, onAsk, onError]);
 
   const missing = plugin?.missing_env ?? [];
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      <Stack direction="row" alignItems="center" spacing={embedded ? 0.75 : 1.5} sx={{ px: embedded ? 1.5 : 2.5, py: embedded ? 0.75 : 1.25, borderBottom: `1px solid ${m3Tokens.outlineVariant}`, flexShrink: 0 }}>
-        <Typography component={embedded ? 'h2' : 'h1'} variant={embedded ? 'subtitle2' : 'subtitle1'} fontWeight={600} sx={{ flex: 1, minWidth: 0 }} noWrap title={file?.path}>{file?.name || plugin?.name || title || pluginId}</Typography>
+      <Stack direction="row" alignItems="center" spacing={embedded ? 0.75 : 1.5} sx={{ pl: embedded ? 2 : 3, pr: embedded ? 1 : 2, minHeight: embedded ? 56 : 72, flexShrink: 0 }}>
+        <Typography component={embedded ? 'h2' : 'h1'} variant={embedded ? 'subtitle1' : 'h5'} sx={{ flex: 1, minWidth: 0 }} noWrap title={file?.path}>{file?.name || plugin?.name || title || pluginId}</Typography>
         {missing.length > 0 && (
           <Tooltip title={`Set ${missing.join(', ')} in .env`}>
             <Chip size="small" color="warning" variant="outlined" label={`Missing env: ${missing.join(', ')}`} sx={{ maxWidth: '55%' }} />

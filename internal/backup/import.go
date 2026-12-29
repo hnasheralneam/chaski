@@ -11,6 +11,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +67,11 @@ func readManifest(z *zip.Reader) (manifest, error) {
 			return m, errNotBackup
 		}
 	}
+	for _, f := range m.Folders {
+		if !filepath.IsAbs(f.Path) || f.In == "" || !filepath.IsLocal(filepath.FromSlash(f.In)) || path.Clean(f.In) != f.In || f.In == "." {
+			return m, fmt.Errorf("the backup has an unexpected folder %q", f.Path)
+		}
+	}
 	return m, store.CheckDump(m.Database)
 }
 
@@ -75,14 +81,14 @@ func split(name string) (tree, rel string, err error) {
 		return "", "", nil
 	}
 	tree, rel, _ = strings.Cut(strings.TrimSuffix(name, "/"), "/")
-	if !filepath.IsLocal(filepath.FromSlash(rel)) || !slices.Contains([]string{"home", "workspace", "db"}, tree) {
+	if !filepath.IsLocal(filepath.FromSlash(rel)) || !slices.Contains([]string{"home", "workspace", "db", foldersTree}, tree) {
 		return "", "", fmt.Errorf("the backup has an unexpected file %q", name)
 	}
 	return tree, filepath.FromSlash(rel), nil
 }
 
 // Import replaces the installation with a backup. Chaski must not be running on it. What was there before goes to a
-// backup of its own, whose path is returned. After an error, everything is as it was.
+// backup of its own, whose path is returned; folders outside the workspace are not in it, as they stay as they are. After an error, everything is as it was.
 func Import(ctx context.Context, path string, cfg *config.Config, st *store.Store, home, version string) (before string, err error) {
 	at, err := locate(cfg, home)
 	if err != nil {
@@ -104,7 +110,7 @@ func Import(ctx context.Context, path string, cfg *config.Config, st *store.Stor
 		return "", err
 	}
 	before = filepath.Join(at.home, "backups", "before-import-"+time.Now().Format("2006-01-02-150405.000")+".zip")
-	if err := ExportFile(ctx, before, cfg, st, home, version); err != nil {
+	if err := exportFile(ctx, before, cfg, st, home, version, false); err != nil {
 		return "", fmt.Errorf("back up the current data first: %w", err)
 	}
 	undone := true
@@ -130,16 +136,29 @@ func Import(ctx context.Context, path string, cfg *config.Config, st *store.Stor
 		}
 	}()
 	for i, tree := range []string{"home", "workspace"} {
-		if err := extract(ctx, &z.Reader, tree, filepath.Join(dirs[i], stageName)); err != nil {
+		if err := extract(ctx, &z.Reader, tree, filepath.Join(dirs[i], stageName), nil); err != nil {
 			return before, err
 		}
+	}
+	unpack, moves := m.place(cfg.Workspace.Path, m.unpackDir())
+	if slices.Contains(slices.Collect(maps.Values(unpack)), true) {
+		dir := filepath.Join(at.workspace, stageName, m.unpackDir())
+		if err := extract(ctx, &z.Reader, foldersTree, dir, func(rel string) bool {
+			root, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			return !unpack[root]
+		}); err != nil {
+			return before, err
+		}
+	}
+	if m.Workspace != "" {
+		moves = append(moves, store.Move{From: m.Workspace, To: cfg.Workspace.Path})
 	}
 	if err := adopt(at.home); err != nil {
 		return before, err
 	}
 
 	open := func(table string) (io.ReadCloser, error) { return z.Open("db/" + table) }
-	err = st.Restore(ctx, m.Database, open, m.Workspace, cfg.Workspace.Path, func() error {
+	err = st.Restore(ctx, m.Database, open, moves, func() error {
 		// The home goes first and comes back last: its journal says that an import is under way.
 		if err := at.swap(at.home); err != nil {
 			return err
@@ -163,9 +182,9 @@ func Import(ctx context.Context, path string, cfg *config.Config, st *store.Stor
 	return before, nil
 }
 
-// extract unpacks one tree. os.Root keeps every file inside dir, and links come last so that nothing is written
+// extract unpacks one tree, without what skip names. os.Root keeps every file inside dir, and links come last so that nothing is written
 // through them.
-func extract(ctx context.Context, z *zip.Reader, tree, dir string) error {
+func extract(ctx context.Context, z *zip.Reader, tree, dir string, skip func(rel string) bool) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
@@ -180,7 +199,7 @@ func extract(ctx context.Context, z *zip.Reader, tree, dir string) error {
 		if err != nil {
 			return err
 		}
-		if in != tree {
+		if in != tree || skip != nil && skip(rel) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

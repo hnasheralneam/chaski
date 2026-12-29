@@ -43,6 +43,9 @@ def run_axe(
 ) -> list[dict]:
     """Run axe in the page and return a compact list of violations."""
     _inject_axe(page)
+    # Something still fading in has less contrast than it ends up with.
+    page.evaluate("""() => Promise.allSettled(document.getAnimations()
+        .filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished))""")
     context: dict | None = None
     if include or exclude:
         context = {}

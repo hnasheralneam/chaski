@@ -59,7 +59,7 @@ func (a *SessionActor) continuePlan(s *planStretch, steps int) bool {
 // appendPaused records that the step limit ended a turn, with the number of plan items left.
 func (a *SessionActor) appendPaused(message string) {
 	p := a.plan()
-	payload := map[string]any{"message": message, "problem": "paused"}
+	payload := map[string]any{"message": message, "problem": "paused", "step_limit": true}
 	if left := p.total - p.done; left > 0 {
 		payload["plan_left"] = left
 	}

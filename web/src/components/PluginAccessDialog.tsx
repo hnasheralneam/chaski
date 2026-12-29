@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Typography } from '@mui/material';
 import { api } from '../api';
+import { DESKTOP_PLUGIN_ID } from '../lib/desktop';
 import { mono } from '../theme/m3';
 import type { ApprovalRule } from '../lib/settings';
 import type { PluginAccess, PluginSummary } from '../types';
@@ -27,7 +28,8 @@ async function setTrusted(id: string, on: boolean) {
 export function PluginAccessDialog({ plugin, access, onUpdated, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [trust, setTrust] = useState(false);
+  // On from the start for the desktop, which works in a container of its own.
+  const [trust, setTrust] = useState(plugin.id === DESKTOP_PLUGIN_ID);
   const { mcp, network, sends, approved } = access;
   const granted = Boolean(approved.mcp || approved.network?.length);
 

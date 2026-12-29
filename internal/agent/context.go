@@ -37,9 +37,14 @@ func (a *SessionActor) userPayload(sess *store.Session, msg QueuedMessage, event
 		blocks = append(blocks, "[The user edited: "+strings.Join(edited, ", ")+"]")
 	}
 	for _, at := range msg.Attachments {
-		if !at.IsImage() {
-			blocks = append(blocks, fmt.Sprintf("[Attached file %s, saved at %s]", at.Name, at.Path))
+		if at.Path == "" {
+			continue
 		}
+		kind := "file"
+		if at.IsImage() {
+			kind = "image"
+		}
+		blocks = append(blocks, fmt.Sprintf("[Attached %s %s, saved at %s]", kind, at.Name, at.Path))
 	}
 	blocks = append(blocks, msg.Text)
 	if msg.note != "" {

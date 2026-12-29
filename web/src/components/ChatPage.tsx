@@ -6,6 +6,7 @@ import { usePending } from '../hooks/usePending';
 import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
 import { baseName, lastDocument, openerFor, type OpenDocument } from '../lib/documents';
+import { savePanel, savedPanel } from '../lib/panels';
 import { siteUsage } from '../lib/sites';
 import { NEW_SESSION, appendDraft, restoreDraft } from '../lib/drafts';
 import type { Tip } from '../lib/tips';
@@ -48,11 +49,11 @@ interface Props {
   /** Reasoning efforts of models known to accept only some, by alias. */
   effortLevels: Record<string, string[]>;
   showThinking: boolean;
-  /** Runs already pass the step limit by themselves. */
-  autoContinue: boolean;
   focusSeq?: number;
   /** A site to show beside its session, as chosen on the Sites page. */
   siteFocus?: { sessionId: string; siteId: string } | null;
+  /** Computers can connect here, so the app for that is offered. */
+  offerComputerApp: boolean;
   isMobile: boolean;
   actions: SessionActions;
   onOpen: (id: string) => void;
@@ -91,6 +92,7 @@ interface CachedChatSlotProps {
   active: boolean;
   detail: SessionDetail;
   events: SessionEvent[];
+  focusSeq?: number;
   showThinking: boolean;
   models: string[];
   modelLabels: Record<string, string>;
@@ -110,6 +112,7 @@ const CachedChatSlot = memo(
     return (
       prev.detail === next.detail &&
       prev.events === next.events &&
+      prev.focusSeq === next.focusSeq &&
       prev.showThinking === next.showThinking &&
       prev.models === next.models &&
       prev.modelLabels === next.modelLabels &&
@@ -125,8 +128,8 @@ const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m
 
 const NO_EVENTS: SessionEvent[] = [];
 
-export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, autoContinue, focusSeq, siteFocus, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, plugins, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
-  const { sessions, approvals: asked, detail, loadError, refreshDetail, settingsVersion, pluginsVersion } = live;
+export function ChatPage({ sessionId, live, models, modelLabels, modelHints, defaults, effortLevels, showThinking, focusSeq, siteFocus, offerComputerApp, isMobile, actions, onOpen, onNew, onInspect, onOpenDrawer, attempt, onError, desktopPlugin, plugins, onOpenPlugin, onStartPluginChat, onToast, onPalette }: Props) {
+  const { sessions, approvals: asked, detail, loadError, refreshDetail, preload, settingsVersion, pluginsVersion } = live;
   const wideDesktop = useMediaQuery('(min-width:1200px)');
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
@@ -139,6 +142,11 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const siteFocusRef = useRef<typeof siteFocus>(null);
   const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const lastSeenSiteRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
+  // The session that the panel state is about; behind sessionId for one render after a switch.
+  const [panelSession, setPanelSession] = useState<string | null>(null);
+  const returning = useRef(false);
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
   const [aside, setAside] = useState<AsideQuestion | null>(null);
   const closeAside = useCallback(() => setAside(null), []);
   // Incremented when a start-page tip fills the composer, so it takes the cursor.
@@ -156,14 +164,25 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const canShowDesktop = Boolean(desktopPlugin && desktop.used && id);
 
   useEffect(() => {
-    setDesktopOpen(false);
-    setSiteOpen(false);
-    setChosenSite(null);
-    setShownDocument(null);
+    // On a phone a panel covers the chat, so there it stays closed.
+    const saved = sessionId ? savedPanel(sessionId) : undefined, panel = isMobileRef.current ? null : saved;
+    returning.current = saved !== undefined;
+    setPanelSession(sessionId);
+    setDesktopOpen(panel?.kind === 'desktop');
+    setSiteOpen(panel?.kind === 'site');
+    setChosenSite(panel?.kind === 'site' ? panel.siteId : null);
+    setShownDocument(panel?.kind === 'document' ? panel.document : null);
     setFilesOpen(false);
-    lastSeenDesktopRef.current = { sessionId, seq: 0 };
-    lastSeenSiteRef.current = { sessionId, seq: 0 };
+    // In a session seen before, only what happens from now on opens a panel.
+    const seenIn = returning.current ? null : sessionId;
+    lastSeenDesktopRef.current = { sessionId: seenIn, seq: 0 };
+    lastSeenSiteRef.current = { sessionId: seenIn, seq: 0 };
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || panelSession !== sessionId) return;
+    savePanel(sessionId, shownDocument ? { kind: 'document', document: shownDocument } : siteOpen ? { kind: 'site', siteId: chosenSite } : desktopOpen ? { kind: 'desktop' } : null);
+  }, [sessionId, panelSession, shownDocument, siteOpen, chosenSite, desktopOpen]);
 
   // Runs after the reset above, and once per choice, so that a panel closed since stays closed.
   useEffect(() => {
@@ -197,7 +216,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     const seen = lastSeenDesktopRef.current;
     if (seen.sessionId !== sessionId) {
       lastSeenDesktopRef.current = { sessionId, seq: desktop.lastSeq };
-      if (!isMobile && desktop.active && desktop.lastSeq >= activeSite.lastSeq) {
+      if (!isMobile && !returning.current && desktop.active && desktop.lastSeq >= activeSite.lastSeq) {
         setSiteOpen(false);
         setDesktopOpen(true);
       }
@@ -223,11 +242,11 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   // What the agent just made or changed comes into view, but nothing opens by itself on returning to a session.
   useEffect(() => {
-    if (!detail || detail.session.id !== sessionId) return;
+    if (!detail || detail.session.id !== sessionId || plugins.length === 0) return;
     const seen = seenDocument.current, seq = activeDocument?.seq ?? 0;
     seenDocument.current = { sessionId, seq };
     if (seen.sessionId === sessionId && activeDocument && seq > seen.seq && !isMobile) openDocument(activeDocument.path);
-  }, [detail, sessionId, activeDocument, isMobile, openDocument]);
+  }, [detail, sessionId, plugins, activeDocument, isMobile, openDocument]);
 
   // One panel at a time: another that opens takes the place of the document.
   useEffect(() => { if (desktopOpen || siteOpen) setShownDocument(null); }, [desktopOpen, siteOpen]);
@@ -258,7 +277,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     const goal = command?.name === 'goal' ? command.rest : undefined;
     const deliver = (to: string) => (goal !== undefined ? api.goal(to, goal, attachments) : api.sendMessage(to, { text, mode, attachments }));
     // The server words a goal itself, so only an ordinary message can be shown ahead of it.
-    const message = goal === undefined ? begin(text, attachments, all?.[all.length - 1]?.seq ?? 0, busy && mode === 'queue') : undefined;
+    const message = goal === undefined ? begin(text, attachments, all?.[all.length - 1]?.seq ?? 0, busy && mode !== 'interrupt') : undefined;
     let target = sessionId;
     const sent = await attempt(async () => {
       if (!target) {
@@ -295,6 +314,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const chatActions = useMemo<ChatActions>(() => ({
     inspect: onInspect,
     openSession: onOpen,
+    preloadSession: preload,
     ...(id && !readOnly && {
       replace: (message: SessionEvent, text: string, model?: string) => attempt(async () => {
         if (model) await api.patchSession(id, { model_alias: model });
@@ -304,18 +324,16 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         if (model) await api.patchSession(id, { model_alias: model });
         await api.resumeSession(id);
       }),
-      ...(!autoContinue && {
-        alwaysContinue: () => attempt(async () => {
-          await api.putSettings({ ...(await api.getSettings()).settings, auto_continue: true });
-          await api.resumeSession(id);
-        }),
+      neverPause: () => attempt(async () => {
+        await api.putSettings({ ...(await api.getSettings()).settings, step_check: 'off' });
+        await api.resumeSession(id);
       }),
       sendUnsent: (messages: Unsent[]) => attempt(async () => {
         for (const m of messages) await api.sendMessage(id, { text: m.text, mode: 'queue', attachments: m.attachments });
       }),
       branch: (seq: number) => attempt(async () => onOpen((await api.branch(id, seq)).id)),
     }),
-  }), [attempt, autoContinue, id, onInspect, onOpen, readOnly]);
+  }), [attempt, id, onInspect, onOpen, preload, readOnly]);
 
   const approvals = detail?.approvals ?? [];
   const asker = detail?.children?.find((c) => c.id === approvals[0]?.session_id)?.title;
@@ -346,11 +364,11 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
       {detail && id && (
         <>
           <Box sx={{ ...segmented, '&:not(:empty)': { mb: 1 } }}>
-            <AgentsPanel agents={detail.children ?? []} onOpen={onOpen} onStop={stop} />
+            <AgentsPanel agents={detail.children ?? []} onOpen={onOpen} onPreload={preload} onStop={stop} />
             <JobsPanel jobs={detail.jobs ?? []} onKill={(jid) => attempt(() => api.killJob(id, jid))} />
             <GoalPanel goal={detail.session.goal} onCommand={(command) => attempt(() => api.goal(id, command))} />
             <TodoPanel todos={todos} />
-            <QueueTray queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onInterrupt={(qid) => attempt(() => api.interruptQueue(id, qid))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
+            <QueueTray key={id} queue={visible(detail.queue || [])} running={busy} sending={pending?.queued ? pending.text : undefined} onSend={() => attempt(() => api.sendQueue(id))} onInterrupt={(qid) => attempt(() => api.interruptQueue(id, qid))} onEdit={(qid, text) => attempt(() => api.editQueue(id, qid, text))} onDelete={(qid) => attempt(() => api.deleteQueue(id, qid))} />
           </Box>
           {approvals[0] && (
             approvals[0].credential ? (
@@ -417,7 +435,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           onStop={() => sessionId && stop(sessionId)}
           onAside={ask}
           onError={onError}
-          options={<SessionOptions sessionId={sessionId} options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
+          options={<SessionOptions sessionId={sessionId} offerComputerApp={offerComputerApp && !isMobile} options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
         />
       )}
     </Box>
@@ -450,7 +468,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const viewActive = useViewActive();
   const cachedChatsRef = useRef<CachedChat[]>([]);
   const cachedOrderRef = useRef<string[]>([]);
-  const activeChatKey = sessionId ? `${sessionId}-${focusSeq ?? ''}` : '';
+  const activeChatKey = sessionId ?? '';
   const showingChat = Boolean(sessionId && detail && detail.session.id === sessionId);
   if (showingChat && detail) {
     const idx = cachedChatsRef.current.findIndex((c) => c.key === activeChatKey);
@@ -531,6 +549,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
                     active={isCurrent}
                     detail={d}
                     events={evs}
+                    focusSeq={entry.focusSeq}
                     showThinking={showThinking}
                     models={models}
                     modelLabels={modelLabels}

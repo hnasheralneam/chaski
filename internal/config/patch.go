@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 )
 
 // SettingsTool is the built-in tool that reads and changes the live settings.
@@ -39,13 +38,12 @@ func (c *Config) PatchSettings(set json.RawMessage) (old, next Settings, err err
 	return c.changeSettings(func(s Settings) (Settings, error) { return s.patched(set) })
 }
 
-// patched returns s with the settings named in set replaced.
+// patched returns s with the settings named in set replaced. It may write into the lists s holds.
 func (s Settings) patched(set json.RawMessage) (Settings, error) {
 	models := make(map[string]ModelSetting, len(s.Models))
 	for alias, m := range s.Models {
 		models[alias] = m
 	}
-	s.Fallbacks = slices.Clone(s.Fallbacks) // decoding reuses the slice, which the settings before the change still hold
 	p := settingsPatch{Settings: &s}
 	if err := decodeStrict(set, &p); err != nil {
 		return s, err

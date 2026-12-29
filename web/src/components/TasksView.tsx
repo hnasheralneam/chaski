@@ -5,12 +5,14 @@ import ChevronIcon from '@mui/icons-material/ChevronRight';
 import RunIcon from '@mui/icons-material/PlayArrow';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import TasksIcon from '@mui/icons-material/Schedule';
 import { api } from '../api';
 import { clock, duration } from '../lib/format';
 import { describeCron } from '../lib/timing';
 import { m3Tokens, motion, segmented } from '../theme/m3';
 import type { Schedule, ScheduleRun } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { EmptyState } from './EmptyState';
 import { Page } from './Page';
 import { TaskDialog } from './TaskDialog';
 
@@ -64,7 +66,7 @@ export function TasksView({ models, modelLabels, version, onOpen, attempt, onErr
   return (
     <Page title="Tasks" actions={<Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing('new')}>New task</Button>}>
       {tasks?.length === 0 && (
-        <Typography variant="body2" color="text.secondary">Nothing is scheduled. Create a task here, or tell Chaski in a chat: “every weekday at 9, summarize what I need to focus on today.”</Typography>
+        <EmptyState icon={<TasksIcon />} title="No tasks yet">Nothing is scheduled. Create a task here, or tell Chaski in a chat: “every weekday at 9, summarize what I need to focus on today.”</EmptyState>
       )}
       <Box sx={segmented}>
         {tasks?.map((t) => (

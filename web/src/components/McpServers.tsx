@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import ProblemIcon from '@mui/icons-material/PriorityHigh';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import ServerIcon from '@mui/icons-material/HubOutlined';
 import { api } from '../api';
 import { useViewActive } from '../hooks/useViewActive';
-import { mono, segmented } from '../theme/m3';
+import { plural } from '../lib/format';
+import { mono } from '../theme/m3';
 import type { McpServer, McpStatus } from '../types';
-import { sectionProps } from './SectionedPage';
+import { ActionRow, CodeLine, ExpandRow, Section, SettingGroup, SettingRow } from './SettingRows';
+import { Loader, ShapeIcon } from './Shapes';
 
 const toLines = (values?: Record<string, string>) => Object.entries(values ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
 
@@ -80,6 +84,7 @@ export function McpServers({ onChanged, onError }: { onChanged: () => void; onEr
   const [servers, setServers] = useState<McpStatus[] | null>(null);
   const [editing, setEditing] = useState<McpStatus | 'new' | null>(null);
   const [busy, setBusy] = useState('');
+  const [open, setOpen] = useState('');
   const connecting = servers?.some((s) => s.state === 'connecting');
 
   const revision = useRef(0);
@@ -140,33 +145,44 @@ export function McpServers({ onChanged, onError }: { onChanged: () => void; onEr
     setBusy('');
   };
 
-  const describe = (s: McpStatus) => (s.state === 'ready' ? `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}: ${s.tools.join(', ')}` : s.state === 'failed' ? s.error : s.state === 'disabled' ? 'Off' : 'Connecting…');
+  const describe = (s: McpStatus) => (s.state === 'ready' ? plural(s.tools.length, 'tool') : s.state === 'disabled' ? 'Off' : 'Connecting…');
 
   return (
-    <Box {...sectionProps('MCP servers')} sx={{ mt: 4 }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1 }}>
-        <Typography component="h2" variant="subtitle2">MCP servers</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>Tools from other programs and services</Typography>
-        <Button size="small" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Add server</Button>
-      </Stack>
-      <Box sx={segmented}>
-        {servers?.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No servers connected.</Typography>}
+    <Section title="MCP servers" hint="Tools from other programs and services.">
+      <SettingGroup>
+        {servers?.length === 0 && <SettingRow title="No servers connected" hint="Add a program on this machine or a web address." leading={<ShapeIcon size={40} tone="neutral"><ServerIcon /></ShapeIcon>} />}
         {servers?.map((s) => (
-          <Stack key={s.name} direction="row" alignItems="center" sx={{ pl: 2, pr: 1, py: 1.25 }}>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography sx={{ fontFamily: mono, fontSize: 13, fontWeight: 600 }}>{s.name}</Typography>
-              <Typography variant="caption" color={s.state === 'failed' ? 'error' : 'text.secondary'} sx={{ display: 'block', overflowWrap: 'anywhere' }}>{describe(s)}</Typography>
-            </Box>
-            {!s.server.disabled && <Tooltip title="Reconnect"><IconButton size="small" aria-label={`Reconnect ${s.name}`} loading={busy === s.name} onClick={() => act(s.name, () => api.saveMcp(s.name, s.server))}><RefreshIcon fontSize="small" /></IconButton></Tooltip>}
-            {s.managed ? <Typography variant="caption" color="text.secondary" sx={{ px: 1, whiteSpace: 'nowrap' }}>Shared by your organization</Typography> : <>
-            <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
-            <Tooltip title="Remove"><IconButton size="small" aria-label={`Remove ${s.name}`} onClick={() => act(s.name, () => api.removeMcp(s.name))}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
-            <Switch checked={!s.server.disabled} disabled={busy === s.name} slotProps={{ input: { 'aria-label': `${s.name} is on` } }} onChange={(e) => act(s.name, () => api.saveMcp(s.name, { ...s.server, disabled: !e.target.checked }))} />
-            </>}
-          </Stack>
+          <ExpandRow
+            key={s.name} open={open === s.name} onToggle={() => setOpen(open === s.name ? '' : s.name)}
+            title={<Box component="span" sx={{ fontFamily: mono, fontSize: 13.5 }}>{s.name}</Box>}
+            hint={`${describe(s)}${s.managed ? ' · Shared by your organization' : ''}`} problem={s.state === 'failed' ? s.error || 'Could not connect' : undefined}
+            leading={s.state === 'connecting' ? <Loader size={40} /> : <ShapeIcon size={40} tone={s.state === 'ready' ? 'secondary' : s.state === 'failed' ? 'error' : 'neutral'}>{s.state === 'failed' ? <ProblemIcon /> : <ServerIcon />}</ShapeIcon>}
+            actions={(
+              <Stack direction="row" alignItems="center" spacing={1}>
+                {!s.server.disabled && <Tooltip title="Reconnect"><IconButton aria-label={`Reconnect ${s.name}`} loading={busy === s.name} onClick={() => act(s.name, () => api.saveMcp(s.name, s.server))}><RefreshIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>}
+                {!s.managed && <Switch checked={!s.server.disabled} disabled={busy === s.name} slotProps={{ input: { 'aria-label': `${s.name} is on` } }} onChange={(e) => act(s.name, () => api.saveMcp(s.name, { ...s.server, disabled: !e.target.checked }))} sx={{ m: 0 }} />}
+              </Stack>
+            )}
+          >
+            <Stack spacing={2}>
+              {(s.server.url || s.server.command) && <CodeLine label={`Copy the ${s.server.url ? 'address' : 'command'} of ${s.name}`} text={s.server.url || [s.server.command, ...(s.server.args ?? [])].join(' ')} />}
+              {s.tools.length > 0 && (
+                <Stack component="ul" aria-label={`Tools of ${s.name}`} direction="row" flexWrap="wrap" gap={0.75} sx={{ listStyle: 'none', p: 0, m: 0 }}>
+                  {s.tools.map((t) => <Chip key={t} component="li" size="small" variant="outlined" label={t} sx={{ fontFamily: mono, fontSize: 12 }} />)}
+                </Stack>
+              )}
+              {!s.managed && (
+                <Stack direction="row" flexWrap="wrap" gap={1}>
+                  <Button variant="tonal" startIcon={<EditIcon />} aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)}>Edit</Button>
+                  <Button color="error" startIcon={<DeleteIcon />} aria-label={`Remove ${s.name}`} disabled={busy === s.name} onClick={() => act(s.name, () => api.removeMcp(s.name))}>Remove</Button>
+                </Stack>
+              )}
+            </Stack>
+          </ExpandRow>
         ))}
-      </Box>
+        <ActionRow><Button variant="tonal" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Add server</Button></ActionRow>
+      </SettingGroup>
       {editing && <ServerDialog status={editing === 'new' ? null : editing} onSaved={accept} onClose={() => setEditing(null)} />}
-    </Box>
+    </Section>
   );
 }

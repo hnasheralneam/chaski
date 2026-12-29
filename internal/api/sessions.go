@@ -39,6 +39,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.agent.MarkSubagentsWorking(sessions)
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "approvals": s.pendingApprovals(r, sessions)})
 }
 
@@ -436,6 +437,11 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	if body.Mode == "interrupt" || body.ReplaceSeq > 0 {
 		s.agent.Interrupt(id, body.Text, agent.SourceWeb, body.Attachments...)
 		writeJSON(w, http.StatusAccepted, map[string]string{"mode": "interrupt"})
+		return
+	}
+	if body.Mode == "steer" {
+		q := s.agent.Steer(id, body.Text, agent.SourceWeb, body.Attachments...)
+		writeJSON(w, http.StatusAccepted, map[string]any{"mode": "steer", "queued": q})
 		return
 	}
 	q := s.agent.Queue(id, body.Text, agent.SourceWeb, body.Attachments...)

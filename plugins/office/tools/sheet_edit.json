@@ -14,6 +14,10 @@
       "path": {
         "type": "string"
       },
+      "sheet": {
+        "type": "string",
+        "description": "The sheet to change. Default: the first one."
+      },
       "edits": {
         "type": "array",
         "items": {
@@ -24,7 +28,7 @@
           "properties": {
             "sheet": {
               "type": "string",
-              "description": "Default: the first sheet."
+              "description": "Default: sheet above."
             },
             "cell": {
               "type": "string",

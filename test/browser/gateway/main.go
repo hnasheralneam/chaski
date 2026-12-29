@@ -10,14 +10,16 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
 	"chaski/internal/llmtest"
+	"chaski/internal/store"
 )
 
 func main() {
-	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office")
+	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office, office-command, subagent, steer")
 	flag.Parse()
 
 	var (
@@ -54,6 +56,51 @@ func main() {
 			default:
 				return llmtest.Say("Done.")
 			}
+		case "office-command":
+			switch {
+			case last.Role == "tool":
+				return llmtest.Say("Done.")
+			case strings.HasSuffix(last.Content, "show me"):
+				return llmtest.Do("use_tool", map[string]any{"tool": "office_show", "arguments": map[string]any{"path": "List.csv"}})
+			default:
+				return llmtest.Do("execute", map[string]any{"command": `printf 'Book,Pages\nEmma,474\n' > List.csv`})
+			}
+		case "subagent":
+			// Each subagent takes a turn per command, slowly enough for the browser to watch it.
+			asked := func(text string) bool {
+				return slices.ContainsFunc(req.Messages, func(m store.WireMessage) bool { return m.Role == "user" && strings.HasSuffix(m.Content, text) })
+			}
+			if !asked("count the files") && !asked("read the notes") {
+				if last.Role == "user" && strings.HasSuffix(last.Content, "delegate") {
+					return llmtest.Reply{Calls: []llmtest.Call{
+						{Name: "subagent", Args: `{"description":"Read notes","task":"read the notes","run_in_background":true}`},
+						{Name: "subagent", Args: `{"description":"Count files","task":"count the files"}`},
+					}}
+				}
+				return llmtest.Say("All delegated work is done.")
+			}
+			results := 0
+			for _, m := range req.Messages {
+				if m.Role == "tool" {
+					results++
+				}
+			}
+			if results < 3 {
+				return llmtest.Do("execute", map[string]any{"command": fmt.Sprintf("sleep 2; echo %d", results)})
+			}
+			return llmtest.Say("Task report.")
+		case "steer":
+			mu.Lock()
+			n++
+			step := n
+			mu.Unlock()
+			if step == 1 {
+				return llmtest.Do("execute", map[string]any{"command": "sleep 5"})
+			}
+			if strings.Contains(last.Content, "make it blue") {
+				return llmtest.Say("Blue it is.")
+			}
+			return llmtest.Say("Nothing was added.")
 		case "smoke":
 			mu.Lock()
 			n++
@@ -62,7 +109,7 @@ func main() {
 			switch step {
 			case 1:
 				// Matches the default "deletes files" approval rule, so the browser sees an approval card.
-				return llmtest.Do("execute", map[string]any{"command": "rm -f browser-smoke-missing-file"})
+				return llmtest.Do("execute", map[string]any{"command": "rm -f browser-smoke-missing-file", "approval_reason": "I need to clear a leftover test file."})
 			case 2:
 				return llmtest.Do("question", map[string]any{
 					"questions": []map[string]any{{

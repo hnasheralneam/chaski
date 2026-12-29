@@ -1,0 +1,19 @@
+{
+  "name": "site_versions",
+  "description": "List the saved versions of a static site, or go back to one. Going back replaces the files in the site's root_dir, after saving the present ones as a version.",
+  "handler": "builtin",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The site ID."
+      },
+      "restore": {
+        "type": "integer",
+        "description": "Number of the version to go back to. Leave out to list the versions; current is the one the files match now, or 0 if they changed since."
+      }
+    },
+    "required": ["id"]
+  }
+}

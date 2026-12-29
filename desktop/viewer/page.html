@@ -1,22 +1,28 @@
 <!-- Made by desktop/viewer/build.mjs; change the sources there. Contains noVNC (https://github.com/novnc/noVNC), MPL 2.0. -->
 <style>
+  :root { --sel: var(--secondary-container, var(--primary-container)); --on-sel: var(--on-secondary-container, var(--on-primary-container)); --err: var(--error-container, var(--surface-high)); --on-err: var(--on-error-container, var(--error)); }
+  h1, h2, h3, h4, button, summary { font-variation-settings: "ROND" 100; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
-  #status { flex: 1; min-width: 120px; color: var(--muted); font-size: 13px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 4px 16px 12px; flex-wrap: wrap; }
+  #status { flex: 1; min-width: 120px; color: var(--muted); font-size: 14px; padding-left: 8px; }
   .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  header button, #keys button { padding: 6px 10px; font-size: 13px; min-height: 36px; min-width: 36px; white-space: nowrap; touch-action: manipulation; }
-  button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: transparent; }
-  #keys { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; flex-shrink: 0; }
+  header button, #keys button { padding: 6px 16px; font-size: 14px; min-height: 40px; min-width: 44px; white-space: nowrap; touch-action: manipulation; }
+  button[aria-pressed="true"] { background: var(--sel); color: var(--on-sel); }
+  #control { background: var(--action, var(--primary)); color: var(--on-action, var(--on-primary)); }
+  body.mine #control { background: var(--sel); color: var(--on-sel); }
+  #keys { display: flex; align-items: center; gap: 6px; padding: 4px 16px 12px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; flex-shrink: 0; }
   #keys::-webkit-scrollbar { display: none; }
   #keys[hidden] { display: none; }
-  #keys .sep { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; margin: 0 2px; }
-  #screen { flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 16px; overflow: hidden; background: #000; position: relative; }
+  #keys button { flex-shrink: 0; }
+  #keys .sep { width: 4px; height: 4px; border-radius: 2px; background: var(--outline); flex-shrink: 0; margin: 0 4px; }
+  #screen { flex: 1; min-height: 0; margin: 0 16px 16px; border-radius: 28px; overflow: hidden; background: #000; position: relative; }
   #screen.zoomed { overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
   body.mine #screen { outline: 3px solid var(--primary); }
   #screen[hidden] { display: none; }
-  #empty { margin: auto; max-width: 460px; padding: 24px; text-align: center; color: var(--muted); }
-  #rotate-hint { display: none; font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
+  #empty { margin: auto; max-width: 460px; padding: 40px 32px; border-radius: 28px; background: var(--surface); text-align: center; color: var(--muted); font-size: 15px; }
+  #rotate-hint { display: none; font-size: 12px; color: var(--muted); padding: 0 24px 6px; }
   #rotate-hint[data-show="1"] { display: block; }
 </style>
 <header>

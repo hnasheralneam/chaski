@@ -28,11 +28,21 @@ func (r *Registry) runExec(ctx context.Context, ec ExecContext, spec config.Tool
 	run := func(args json.RawMessage) (string, error) {
 		return RunExecTool(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args, env)
 	}
+	var fields map[string]json.RawMessage
+	var path string
+	if spec.Shows != "" {
+		if err := json.Unmarshal(args, &fields); err != nil {
+			return Output{}, fmt.Errorf("invalid arguments: %w", err)
+		}
+		text, err := RunAction(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args, env)
+		if err != nil || json.Unmarshal(fields[spec.Shows], &path) != nil || path == "" {
+			return Output{Text: text}, err
+		}
+		return Output{Text: text, Shown: resolvePath(ec.Workspace, path)}, nil
+	}
 	if spec.Writes == "" {
 		return Text(run(args))
 	}
-	var fields map[string]json.RawMessage
-	var path string
 	if err := json.Unmarshal(args, &fields); err != nil {
 		return Output{}, fmt.Errorf("invalid arguments: %w", err)
 	}

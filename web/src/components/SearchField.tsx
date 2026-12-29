@@ -2,6 +2,7 @@ import type { KeyboardEvent } from 'react';
 import { IconButton, InputAdornment, TextField } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
+import { m3Tokens, tint } from '../theme/m3';
 
 interface Props {
   label: string;
@@ -21,7 +22,7 @@ export function SearchField({ label, value, onChange, onKeyDown, list, autoFocus
   return (
     <TextField
       fullWidth size="small" type="search" autoFocus={autoFocus ?? precise()} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown}
-      sx={{ '& input::-webkit-search-cancel-button': { display: 'none' } }}
+      sx={{ '& .MuiOutlinedInput-root': { minHeight: 44, borderRadius: '22px', bgcolor: tint(m3Tokens.onSurface, 7), '&:hover': { bgcolor: tint(m3Tokens.onSurface, 10) }, '&:not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' } }, '& input::-webkit-search-cancel-button': { display: 'none' } }}
       slotProps={{
         input: {
           startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,

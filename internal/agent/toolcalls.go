@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,8 +34,8 @@ const (
 
 // runToolCalls executes one response's tool calls and records each result. It returns false if the turn was canceled.
 // Neighboring calls of the same kind run in parallel. Any other call runs alone, after everything before it, so a read
-// that follows an edit sees the edit.
-func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, calls []store.WireToolCall) bool {
+// that follows an edit sees the edit. The model reads note after the last result.
+func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, calls []store.WireToolCall, note string) bool {
 	for len(calls) > 0 {
 		if ctx.Err() != nil {
 			return false
@@ -43,13 +44,17 @@ func (a *SessionActor) runToolCalls(ctx context.Context, sess *store.Session, ca
 		for kind != runsAlone && n < len(calls) && a.batchKind(sess, calls[n]) == kind {
 			n++
 		}
-		a.runBatch(ctx, sess, calls[:n], kind)
+		batchNote := ""
+		if n == len(calls) {
+			batchNote = note
+		}
+		a.runBatch(ctx, sess, calls[:n], kind, batchNote)
 		calls = calls[n:]
 	}
 	return ctx.Err() == nil
 }
 
-func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls []store.WireToolCall, kind batchKind) {
+func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls []store.WireToolCall, kind batchKind, note string) {
 	for _, tc := range calls {
 		a.recordCall(tc)
 	}
@@ -57,14 +62,21 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 	defer wg.Wait()
 	// Results are recorded in the order of the calls: some chat templates match them by position.
 	results := make([]chan store.EventInput, len(calls))
+	recordAll := func() {
+		for i, res := range results {
+			ev := <-res
+			if payload, ok := ev.Payload.(map[string]any); ok && note != "" && i == len(results)-1 {
+				payload["content"] = fmt.Sprint(payload["content"], note)
+			}
+			a.record(ev)
+		}
+	}
 	if kind != readsOnly {
 		for i, tc := range calls {
 			results[i] = make(chan store.EventInput, 1)
 			wg.Go(func() { results[i] <- a.runToolCall(ctx, sess, tc) })
 		}
-		for _, res := range results {
-			a.record(<-res)
-		}
+		recordAll()
 		return
 	}
 	slots := make(chan struct{}, maxParallelReads)
@@ -76,13 +88,11 @@ func (a *SessionActor) runBatch(ctx context.Context, sess *store.Session, calls 
 			results[i] <- a.runToolCall(ctx, sess, tc)
 		})
 	}
-	for _, res := range results {
-		a.record(<-res)
-	}
+	recordAll()
 }
 
 func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) batchKind {
-	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+	spec, args, _, err := a.resolveCall(sess, tc)
 	if err != nil {
 		return runsAlone
 	}
@@ -93,10 +103,37 @@ func (a *SessionActor) batchKind(sess *store.Session, tc store.WireToolCall) bat
 	if tc.Function.Name == "subagent" || tc.Function.Name == "coding_agent" {
 		return delegated
 	}
-	if reads := spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly; !reads {
+	if !onlyReads(spec) {
 		return runsAlone
 	}
 	return readsOnly
+}
+
+func onlyReads(spec config.ToolSpec) bool {
+	return spec.Handler == "builtin" && parallelReads[spec.Name] || spec.Handler == "mcp" && spec.ReadOnly
+}
+
+// kindOf tells the loop guard what to expect of a call. One that failed did nothing.
+func kindOf(spec config.ToolSpec, err error) callKind {
+	switch {
+	case err != nil || onlyReads(spec):
+		return looksUp
+	case spec.Handler == "builtin" && spec.Name == "execute":
+		return runsCommand
+	}
+	return acts
+}
+
+// resolveCall returns the tool a call really runs, its arguments, and the model's sentence for the user, which may be
+// next to a gateway's own arguments or among those of the tool it runs.
+func (a *SessionActor) resolveCall(sess *store.Session, tc store.WireToolCall) (spec config.ToolSpec, args json.RawMessage, why string, err error) {
+	outer, why := config.TakeApprovalReason(json.RawMessage(tc.Function.Arguments))
+	spec, args, err = a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, outer)
+	if err != nil {
+		return spec, args, why, err
+	}
+	args, inner := config.TakeApprovalReason(args)
+	return spec, args, cmp.Or(why, inner), nil
 }
 
 func (a *SessionActor) recordCall(tc store.WireToolCall) {
@@ -136,9 +173,9 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 		OnOutput:  func(chunk string) { show(shown.Next(chunk)) },
 	}
 	var res tools.Result
-	spec, args, err := a.mgr.tools.Resolve(sess.RequestHeader.Tools, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
+	spec, args, why, err := a.resolveCall(sess, tc)
 	if err == nil {
-		err = a.authorize(ctx, sess, tc.ID, spec, args)
+		err = a.authorize(ctx, sess, tc.ID, spec, args, why)
 	}
 	if err == nil {
 		res, err = a.mgr.tools.Execute(ctx, ec, spec, args)
@@ -156,7 +193,11 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	case err != nil:
 		text = strings.TrimSpace(text + "\nError: " + a.mgr.cfg.Redact(err.Error()))
 	}
-	text += a.repeats.note(tc, text, res)
+	// Rewording the reason does not make it another call.
+	same := tc
+	bare, _ := config.TakeApprovalReason(json.RawMessage(tc.Function.Arguments))
+	same.Function.Arguments = string(bare)
+	text += a.repeats.note(same, kindOf(spec, err), text, res, err != nil && !interrupted)
 	payload := map[string]any{
 		"tool_call_id": tc.ID,
 		"name":         tc.Function.Name,
@@ -174,6 +215,9 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	}
 	if res.Change != nil {
 		payload["change"] = res.Change
+	}
+	if res.Shown != "" {
+		payload["shown"] = res.Shown
 	}
 	return store.EventInput{Kind: store.KindToolResult, Source: "system", Payload: payload, SearchText: text}
 }

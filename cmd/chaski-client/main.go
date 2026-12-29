@@ -7,92 +7,105 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"chaski/internal/device"
-	"github.com/gorilla/websocket"
 )
 
+// notice is an error in words for the user.
+type notice string
+
+func (n notice) Error() string { return string(n) }
+
+// endpoint reads the address of a server. People may leave out the scheme.
 func endpoint(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || strings.HasSuffix(u.Host, ":") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, errors.New("enter an instance origin such as https://chaski.example.com")
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		scheme := "https://"
+		if host, err := url.Parse("http://" + raw); err == nil && loopback(host.Hostname()) {
+			scheme = "http://"
+		}
+		raw = scheme + raw
 	}
-	ip := net.ParseIP(u.Hostname())
-	if u.Scheme != "https" && !(u.Scheme == "http" && (ip.IsLoopback() || u.Hostname() == "localhost")) {
-		return nil, errors.New("HTTPS required outside loopback")
+	u, err := url.Parse(raw)
+	if err != nil || strings.HasSuffix(u.Host, ":") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, notice("Enter an address such as https://chaski.example.com")
+	}
+	if u.Scheme != "https" && !loopback(u.Hostname()) {
+		return nil, notice("Use an https:// address. Plain http:// only works for this computer.")
 	}
 	u.Path = ""
 	return u, nil
 }
 
+func loopback(host string) bool {
+	return host == "localhost" || net.ParseIP(host).IsLoopback()
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	raw, err := dialog(ctx, "entry", "Chaski instance URL")
-	if err != nil {
-		return
-	}
-	u, err := endpoint(strings.TrimSpace(raw))
-	if err != nil {
+	if err := open(ctx); err != nil {
+		log.Print(err)
 		_, _ = dialog(ctx, "info", err.Error())
-		return
 	}
-	token, err := dialog(ctx, "password", "Sign-in token for "+u.Host)
-	if err != nil || token == "" {
-		return
-	}
-	origin := u.String()
+}
+
+// open shows the welcome screen, and then the chosen Chaski in the same window.
+func open(ctx context.Context) error {
 	browser := browserPath()
-	profile, err := os.MkdirTemp("", "chaski-client-")
+	if browser == "" {
+		return notice("Chaski needs Google Chrome, Chromium, or Microsoft Edge to show its window. Install one of them, then open Chaski again.")
+	}
+	profile, err := os.MkdirTemp(profileRoot(browser), "chaski-client-")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer os.RemoveAll(profile)
+	screen, err := newWelcome(ctx)
+	if err != nil {
+		return err
+	}
+	defer screen.close()
+
 	browserCtx, cancelBrowser := context.WithCancel(ctx)
-	window := exec.CommandContext(browserCtx, browser, "--app="+origin, "--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
+	window := exec.CommandContext(browserCtx, browser, "--app="+screen.address(), "--user-data-dir="+profile, "--window-size=1200,820", "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
 	if err := window.Start(); err != nil {
 		cancelBrowser()
-		_, _ = dialog(ctx, "info", err.Error())
-		return
+		return err
 	}
-	defer func() {
-		cancelBrowser()
-		_ = window.Wait()
-	}()
-	u.Scheme = map[string]string{"http": "ws", "https": "wss"}[u.Scheme]
-	u.Path = "/api/devices/connect"
+	closed := make(chan struct{})
+	go func() { _ = window.Wait(); close(closed) }()
+	defer func() { cancelBrowser(); <-closed }()
+
+	var chosen connection
+	select {
+	case chosen = <-screen.chosen:
+	case <-closed:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+	screen.close() // the server's own pages have no business here
+	link := device.New(chosen.conn)
 	name, _ := os.Hostname()
-	u.RawQuery = url.Values{"name": {name + " · " + runtime.GOOS}}.Encode()
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
-	conn, response, err := dialer.DialContext(ctx, u.String(), http.Header{"Authorization": {"Bearer " + token}})
-	if err != nil {
-		msg := "Computer access unavailable. Check your connection and sign-in token."
-		if response != nil && response.StatusCode == 404 {
-			msg = "Upgrade Chaski to enable computer access."
-		}
-		_, _ = dialog(ctx, "info", msg)
-		return
-	}
-	link := device.New(conn)
 	finished := make(chan struct{})
-	go func() { defer close(finished); serve(ctx, link, origin, name, dialog) }()
+	go func() { defer close(finished); serve(ctx, link, chosen.origin, name, dialog) }()
 	control, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { <-link.Done; cancel() }()
-	_, _ = dialog(control, "info", "Connected to "+origin+" as "+name+". Close this dialog to disconnect computer access.")
-	conn.Close()
+	_, _ = dialog(control, "info", "Connected to "+chosen.origin+" as "+name+". Close this dialog to disconnect computer access.")
+	chosen.conn.Close()
 	<-finished
+	return nil
 }
 
 type active struct {

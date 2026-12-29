@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import UsageIcon from '@mui/icons-material/BarChart';
 import { api } from '../api';
 import { useViewActive } from '../hooks/useViewActive';
 import { clock, compactNumber, duration } from '../lib/format';
 import { m3Tokens, rounded } from '../theme/m3';
 import type { Usage } from '../types';
+import { EmptyState } from './EmptyState';
 import { Page } from './Page';
 import { UsageChart } from './UsageChart';
 
@@ -73,7 +75,7 @@ export function UsageView({ modelNames, onOpen, onError }: Props) {
         </ToggleButtonGroup>
       )}
     >
-      {usage && models.length === 0 && <Typography variant="body2" color="text.secondary">No model calls in the last {days} days.</Typography>}
+      {usage && models.length === 0 && <EmptyState icon={<UsageIcon />} title="Nothing to count yet">No model calls in the last {days} days.</EmptyState>}
       {usage && models.length > 0 && (
         <>
           <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>

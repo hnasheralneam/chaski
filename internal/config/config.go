@@ -111,8 +111,41 @@ type CompactionConfig struct {
 	PruneMinBytes int     `yaml:"prune_min_bytes"`
 }
 
+// What a turn does every max_steps steps.
+const (
+	StepsOff    = "off"    // nothing: a turn takes as many steps as it needs
+	StepsRemind = "remind" // the model is asked to check its progress
+	StepsPause  = "pause"  // the turn pauses for the user
+)
+
+const defaultMaxSteps = 250
+
+// fillSteps sets what the file leaves out. A file with only max_steps is from when that was always a limit.
+func (a *AgentConfig) fillSteps() {
+	if a.StepCheck == "" {
+		a.StepCheck = StepsOff
+		if a.MaxSteps > 0 {
+			a.StepCheck = StepsPause
+		}
+	}
+	if a.MaxSteps <= 0 {
+		a.MaxSteps = defaultMaxSteps
+	}
+}
+
+func checkStepCheck(s string) error {
+	switch s {
+	case StepsOff, StepsRemind, StepsPause:
+		return nil
+	}
+	return fmt.Errorf("step_check must be off, remind, or pause, got %q", s)
+}
+
 type AgentConfig struct {
+	// MaxSteps is after how many steps StepCheck applies, each time.
 	MaxSteps int `yaml:"max_steps"`
+	// StepCheck is what happens every MaxSteps steps of a turn: StepsOff, StepsRemind, or StepsPause.
+	StepCheck string `yaml:"step_check"`
 	// AutoContinue goes on past MaxSteps while the plan has unfinished items and is moving.
 	AutoContinue bool `yaml:"auto_continue"`
 	// MaxSubagents limits how many subagents and coding agents work at the same time; the others wait.
@@ -262,8 +295,9 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 	} else if cfg.Server.Managed && cfg.Server.RelayURL == "" {
 		cfg.Server.RelayURL = "/console"
 	}
-	if cfg.Agent.MaxSteps <= 0 {
-		cfg.Agent.MaxSteps = 125
+	cfg.Agent.fillSteps()
+	if err := checkStepCheck(cfg.Agent.StepCheck); err != nil {
+		return nil, fmt.Errorf("agent.%w", err)
 	}
 	if cfg.Agent.MaxSubagents <= 0 {
 		cfg.Agent.MaxSubagents = DefaultMaxSubagents
@@ -326,6 +360,7 @@ func loadFromPath(path, baseDir string) (*Config, error) {
 		cfg.Browser.Binary = "agent-browser"
 	}
 	if cfg.Approvals != nil {
+		*cfg.Approvals = upgradeApprovals(*cfg.Approvals)
 		for _, r := range *cfg.Approvals {
 			if err := r.Validate(); err != nil {
 				return nil, err

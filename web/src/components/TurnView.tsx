@@ -12,6 +12,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Markdown } from './Markdown';
 import { MessageActions } from './MessageActions';
 import { RecoveryCard } from './RecoveryCard';
+import { SubagentStep } from './SubagentStep';
 import { ThinkingRow } from './ThinkingRow';
 import { ToolStepRow } from './ToolStepRow';
 import { UserMessage } from './UserMessage';
@@ -20,12 +21,14 @@ import { UserMessage } from './UserMessage';
 export interface ChatActions {
   inspect: (ev: SessionEvent) => void;
   openSession: (id: string) => void;
+  /** Loads a session the reader is about to open. */
+  preloadSession: (id: string) => void;
   /** Sends text in place of a user message; absent in transcripts that cannot be changed. */
   replace?: (message: SessionEvent, text: string, model?: string) => Promise<unknown>;
   /** Continues the last turn where it ended; absent where that is not possible. */
   resume?: (model?: string) => Promise<unknown>;
   /** Continues, and turns on continuing past the step limit; absent when that is already on. */
-  alwaysContinue?: () => Promise<unknown>;
+  neverPause?: () => Promise<unknown>;
   sendUnsent?: (messages: Unsent[]) => Promise<unknown>;
   branch?: (seq: number) => void;
 }
@@ -85,12 +88,13 @@ function Items({ items: all, running, liveOutput, workspace, showThinking, actio
         if (it.type === 'tool') {
           const first = items[i - 1]?.type !== 'tool';
           const last = items[i + 1]?.type !== 'tool';
+          const Row = it.name === 'subagent' ? SubagentStep : ToolStepRow;
           return (
             <Box key={it.call.seq} sx={{ position: 'relative', mt: first ? 0.5 : 0, mb: last ? 1 : 0 }}>
               {!(first && last) && (
                 <Box aria-hidden sx={{ position: 'absolute', left: 12, width: '2px', top: first ? 19 : 0, bottom: last ? 'auto' : 0, height: last ? 19 : 'auto', bgcolor: m3Tokens.outlineVariant }} />
               )}
-              <ToolStepRow step={it} running={running} live={liveOutput[it.callId]} workspace={workspace} onInspect={actions.inspect} onOpenSession={actions.openSession} />
+              <Row step={it} running={running} live={liveOutput[it.callId]} workspace={workspace} onInspect={actions.inspect} onOpenSession={actions.openSession} onPreloadSession={actions.preloadSession} />
             </Box>
           );
         }
@@ -189,7 +193,7 @@ export const TurnView = memo(function TurnView({ turn, last, running, streaming,
           models={models}
           modelLabels={modelLabels}
           onContinue={actions.resume}
-          onAlwaysContinue={actions.alwaysContinue}
+          onNeverPause={actions.neverPause}
           onStartOver={canRetry ? startOver : undefined}
         />
       )}

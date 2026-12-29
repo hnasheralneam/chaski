@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import InspectIcon from '@mui/icons-material/DataObject';
@@ -14,14 +14,18 @@ import { DiffView } from './DiffView';
 import { ChangeCount } from './FilesPanel';
 import { Loader } from './Shapes';
 
-interface Props {
+export interface ToolStepProps {
   step: ToolStep;
   running: boolean;
   live?: string;
   workspace: string;
   onInspect: (ev: SessionEvent) => void;
   onOpenSession: (id: string) => void;
+  onPreloadSession: (id: string) => void;
 }
+
+/** A step shows its output by itself once it has run on for this long; opening for a moment only makes the page jump. */
+const AUTO_OPEN_MS = 1000;
 
 const blockSx = {
   m: 0, px: 2, py: 1.5, fontFamily: mono, fontSize: 12.5, lineHeight: 1.55,
@@ -78,7 +82,7 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   office_export: 'Converted document',
 };
 
-export const ToolStepRow = memo(function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession }: Props) {
+export const ToolStepRow = memo(function ToolStepRow({ step, running, live, workspace, onInspect, onOpenSession, onPreloadSession }: ToolStepProps) {
   const { isDeveloper } = useExperience();
   const [toggled, setToggled] = useState<boolean | null>(null);
   const pending = !step.result && running;
@@ -87,7 +91,15 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
   const change: FileChange | undefined = step.result?.payload?.change;
   const child: string | undefined = step.activity.find((a) => a.payload?.session_id)?.payload.session_id;
   const activity = step.activity.filter((a) => !a.payload?.session_id);
-  const open = toggled ?? (pending && Boolean(live || activity.length));
+  const reporting = pending && Boolean(live || activity.length);
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    setLasting(false);
+    if (!reporting) return;
+    const timer = setTimeout(() => setLasting(true), AUTO_OPEN_MS);
+    return () => clearTimeout(timer);
+  }, [reporting]);
+  const open = toggled ?? (reporting && lasting);
   const output: string = step.result ? step.result.payload?.content ?? '' : live || '';
   const elapsed = step.result ? Date.parse(step.result.created_at) - Date.parse(step.call.created_at) : 0;
   const declined = step.approval === 'deny';
@@ -123,7 +135,7 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
         </ButtonBase>
         {child && (
           <Tooltip title="Open the subagent's transcript">
-            <IconButton size="small" aria-label="Open the subagent's transcript" onClick={() => onOpenSession(child)} sx={{ color: 'text.secondary' }}>
+            <IconButton size="small" aria-label="Open the subagent's transcript" onPointerEnter={() => onPreloadSession(child)} onFocus={() => onPreloadSession(child)} onClick={() => onOpenSession(child)} sx={{ color: 'text.secondary' }}>
               <OpenIcon sx={{ fontSize: 15 }} />
             </IconButton>
           </Tooltip>

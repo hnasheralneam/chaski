@@ -194,6 +194,7 @@ func main() {
 	shared := team.New(cfg)
 	reg.Team, cfg.TeamContext = shared, shared.ContextLine
 	mgr.SetCompactor(compaction.New(cfg, st, llmClient))
+	go reg.Sites.SaveFirst(ctx)
 	reg.OnSitesChanged = func() { mgr.Broadcast(agent.StreamEvent{Type: "sites_updated"}) }
 
 	mcpServers := mcp.New(ctx, filepath.Join(cfg.Workspace.ConfigDir, "mcp.json"), cfg.Workspace.Path, bl)
@@ -207,6 +208,7 @@ func main() {
 	pluginsUpdated := func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
 	mcpServers.PluginServers, mcpServers.OnPluginState = pluginMgr.MCPServers, pluginsUpdated
 	reg.MCP, reg.ResolveMCP, reg.PluginEnv = mcpServers.Call, mcpServers.Resolve, pluginMgr.EnvFor
+	reg.Opens = pluginMgr.Opens
 	cfg.ExtraTools = func() []config.ToolSpec {
 		return append(pluginMgr.Tools(), mcpServers.Tools()...)
 	}
@@ -243,6 +245,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("init peer manager: %v", err)
 	}
+	peerMgr.Sites = reg.Sites
 	if err := peerMgr.Start(); err != nil {
 		log.Printf("start peer manager: %v", err)
 	}
@@ -301,7 +304,7 @@ func main() {
 			shutdown()
 		},
 		Updates: upd,
-		Config:  cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
+		Config:  cfg, Store: st, Agent: mgr, Wiki: w, Team: shared, Blobs: bl, Sites: reg.Sites, Push: push, Schedules: schedules, MCP: mcpServers, Plugins: pluginMgr, Peers: peerMgr, Discord: discordMgr, Logs: serverLog, Web: webFS,
 	})
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 

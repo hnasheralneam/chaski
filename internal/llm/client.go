@@ -209,6 +209,7 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 	}
 
 	var contentBuf, reasoningBuf strings.Builder
+	var contentCheck, reasoningCheck runawayCheck
 	type toolAccum struct {
 		tc   store.WireToolCall
 		name strings.Builder
@@ -290,6 +291,9 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 			}
 			reasoningBuf.WriteString(r)
 			onDelta(StreamDelta{ReasoningDelta: r})
+			if reasoningCheck.hit(reasoningBuf.String()) {
+				return nil, ErrRunaway
+			}
 		}
 		if delta.Content != "" {
 			now := stampToken()
@@ -298,6 +302,9 @@ func (c *Client) streamOnce(ctx context.Context, to config.Endpoint, body []byte
 			}
 			contentBuf.WriteString(delta.Content)
 			onDelta(StreamDelta{ContentDelta: delta.Content})
+			if contentCheck.hit(contentBuf.String()) {
+				return nil, ErrRunaway
+			}
 		}
 		for _, tc := range delta.ToolCalls {
 			stampToken()

@@ -109,3 +109,14 @@ test('CSV keeps its separator, line ends, and quotes', (t) => {
   assert.equal(readFileSync(at, 'utf8'), '\uFEFFname;note\r\nInk;"a;b"\r\nPad;"say ""hi"""\r\n');
   assert.match(must('read', { path: at }), /2\tInk\ta;b/);
 });
+
+test('sheet applies to the whole call, and nothing unknown is ignored', (t) => {
+  const at = folder(t)('b.xlsx');
+  must('sheet', { path: at, add_sheets: ['Books', 'Guide'], edits: [{ cell: 'A1', value: 'Title' }] });
+  must('sheet', { path: at, sheet: 'Guide', edits: [{ cell: 'A1', value: 'Order' }, { sheet: 'Books', cell: 'B1', value: 'Author' }], append_rows: [{ rows: [['1']] }] });
+  assert.deepEqual([values(at, 'Books').A1.v, values(at, 'Books').B1.v, values(at, 'Guide').A1.v], ['Title', 'Author', 'Order']);
+  assert.ok(values(at, 'Guide').A2);
+  const before = readFileSync(at);
+  for (const args of [{ worksheet: 'Guide', edits: [{ cell: 'A1', value: 'x' }] }, { edits: [{ cell: 'A1', text: 'x' }] }, { sheet: 'Nope', edits: [{ cell: 'A1', value: 'x' }] }]) assert.equal(office('sheet', { path: at, ...args }).ok, false);
+  assert.deepEqual(readFileSync(at), before);
+});

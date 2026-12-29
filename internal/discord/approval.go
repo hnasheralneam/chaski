@@ -64,13 +64,16 @@ func (b *Bridge) showApproval(ctx context.Context, req *agent.Approval, status s
 
 func approvalText(req *agent.Approval) string {
 	text := fmt.Sprintf("**Approval needed:** %s (%s)", req.Reason, req.Tool)
+	if req.Explanation != "" {
+		text += "\nChaski says: " + req.Explanation
+	}
 	if req.Description != "" {
 		text += "\nIts server says: " + req.Description
 	}
 	if req.Subject == "" {
 		return text + "\nCalled without any arguments."
 	}
-	subject := strings.ReplaceAll(store.Truncate(req.Subject, 1500), "```", "'''")
+	subject := strings.ReplaceAll(store.Truncate(req.Subject, 1200), "```", "'''")
 	return text + "\n```\n" + subject + "\n```"
 }
 
@@ -80,6 +83,8 @@ func decisionLabel(status string) string {
 		return "Allowed once."
 	case agent.DecisionSession:
 		return "Allowed for this session."
+	case agent.DecisionAlways:
+		return "Always allowed."
 	case agent.DecisionDeny:
 		return "Declined."
 	}

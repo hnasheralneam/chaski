@@ -27,7 +27,7 @@ func TestApprovals(t *testing.T) {
 		if r.last().Role == "tool" {
 			return text("done: " + r.last().Content)
 		}
-		return call("execute", `{"command":"rm -f a.txt; echo removed"}`)
+		return call("execute", `{"command":"rm -f a.txt; echo removed","approval_reason":"I need this."}`)
 	})
 	ctx := context.Background()
 	notices := make(chan Notice, 10)
@@ -61,8 +61,43 @@ func TestApprovals(t *testing.T) {
 	}
 }
 
+// A request must come with the model's own sentence. A call without one goes back once, and never gets stuck.
+func TestApprovalsComeWithAnExplanation(t *testing.T) {
+	h := newHarness(t, &config.Config{}, func(n int, r wireReq) string {
+		switch n {
+		case 1, 4, 5:
+			return call("execute", `{"command":"rm -f a.txt; echo removed"}`)
+		case 2:
+			return call("execute", `{"command":"rm -f a.txt; echo removed","approval_reason":"The old build is in the way."}`)
+		}
+		return text("done: " + r.last().Content)
+	})
+	h.mgr.Queue(h.sess.ID, "one", "web")
+	req := h.approval()
+	if req.Explanation != "The old build is in the way." || req.Subject != "rm -f a.txt; echo removed" {
+		t.Fatalf("request = %+v", req)
+	}
+	_ = h.mgr.Decide(req.ID, DecisionAllow, "", "web")
+	evs := h.waitFor(store.KindAssistantMessage, "done: removed")
+	if count(evs, store.KindToolResult, "approval_reason") != 1 || count(evs, store.KindApprovalRequest, "") != 1 {
+		t.Fatal("the unexplained call must go back to the model without asking the user")
+	}
+
+	h.mgr.Queue(h.sess.ID, "two", "web")
+	if req = h.approval(); req.Explanation != "" {
+		t.Fatalf("request = %+v", req)
+	}
+	_ = h.mgr.Decide(req.ID, DecisionAllow, "", "web")
+	evs = h.wait("second answer", func(evs []store.Event) bool { return count(evs, store.KindAssistantMessage, "done: removed") == 2 })
+	if count(evs, store.KindToolResult, "approval_reason") != 2 {
+		t.Fatal("the model must be told once, not on every call")
+	}
+}
+
 func TestStopWhileWaitingForApproval(t *testing.T) {
-	h := newHarness(t, &config.Config{}, func(int, wireReq) string { return call("execute", `{"command":"sudo id"}`) })
+	h := newHarness(t, &config.Config{}, func(int, wireReq) string {
+		return call("execute", `{"command":"sudo id","approval_reason":"I need this."}`)
+	})
 	h.mgr.Queue(h.sess.ID, "go", "web")
 	h.approval()
 	h.mgr.Stop(h.sess.ID)
@@ -117,7 +152,7 @@ func TestSubagentIsAChildSession(t *testing.T) {
 		case n == 1:
 			return call("subagent", `{"description":"Count files","task":"count them"}`)
 		case strings.HasSuffix(r.last().Content, "count them"):
-			return call("execute", `{"command":"sudo ls"}`)
+			return call("execute", `{"command":"sudo ls","approval_reason":"I need this."}`)
 		case r.last().Role == "tool" && strings.Contains(r.last().Content, "declined"):
 			return text("could not count")
 		}
@@ -128,6 +163,9 @@ func TestSubagentIsAChildSession(t *testing.T) {
 	req := h.approval()
 	if req.RootID != h.sess.ID || req.SessionID == h.sess.ID {
 		t.Fatalf("a subagent's request must show in its parent: %+v", req)
+	}
+	if kids, err := h.st.ChildSessions(ctx, h.sess.ID); err != nil || len(kids) != 1 || kids[0].Turns != 1 {
+		t.Fatalf("a working subagent must report its turns: %+v %v", kids, err)
 	}
 	_ = h.mgr.Decide(req.ID, DecisionDeny, "", "web")
 	h.waitFor(store.KindAssistantMessage, "parent done")

@@ -26,6 +26,8 @@ type QueuedMessage struct {
 	Text        string             `json:"text"`
 	Source      string             `json:"source"`
 	Attachments []store.Attachment `json:"attachments,omitempty"`
+	// Steer hands the message to the running turn after its next tool call instead of waiting for the turn to end.
+	Steer bool `json:"steer,omitempty"`
 
 	// note follows Text for the model only.
 	note string

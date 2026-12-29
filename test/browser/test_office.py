@@ -51,6 +51,7 @@ def test_spreadsheet_follows_the_agent_and_the_user(browser, stacks, tmp_path):
     send(page, "make a budget")
     panel = page.get_by_role("complementary", name="Document Budget.xlsx")
     expect(panel).to_be_visible(timeout=20000)
+    expect(panel).to_have_css("animation-name", "slideIn")
     sheet = page.frame_locator("iframe[title='Office']")
     expect(sheet.get_by_role("gridcell", name="Rent", exact=True)).to_be_visible(timeout=20000)
     expect(sheet.get_by_role("gridcell", name="1200", exact=True)).to_be_visible()
@@ -137,3 +138,58 @@ def test_attached_documents_open_outside_the_project_folder(browser, stacks, tmp
     page.get_by_role("button", name="Broken.pdf").click()
     expect(view.get_by_text("This PDF is damaged and cannot be shown.")).to_be_visible(timeout=20000)
     assert errors == [], f"uncaught page errors: {errors}"
+
+
+def test_files_from_commands_open_and_the_agent_can_show_them(browser, stacks):
+    stack = stacks(scenario="office-command", plugins=("office",))
+    context = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    stack.login(context)
+    page.goto("/")
+    expect(page.get_by_role("textbox", name="Message")).to_be_visible(timeout=20000)
+    panel = page.get_by_role("complementary", name="Document List.csv")
+    cell = page.frame_locator("iframe[title='Office']").get_by_role("gridcell", name="Emma", exact=True)
+    for number, text in enumerate(("make a list", "show me"), 1):
+        send(page, text)
+        expect(cell).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Done.", exact=True)).to_have_count(number, timeout=20000)
+        if number == 1:
+            panel.get_by_role("button", name="Close").click()
+            expect(panel).to_have_count(0)
+
+    # The panel is still there after a visit to another page or session, and after a reload.
+    here = page.evaluate("location.hash")
+    other = context.request.post(f"{stack.base}/api/sessions", data={}, headers={"Origin": stack.base}).json()
+    for away in ("#/wiki", f"#/chat/{other.get('session', other)['id']}"):
+        page.evaluate("(hash) => { location.hash = hash; }", away)
+        expect(cell).to_be_hidden()
+        page.evaluate("(hash) => { location.hash = hash; }", here)
+        expect(cell).to_be_visible(timeout=20000)
+    page.reload()
+    expect(cell).to_be_visible(timeout=20000)
+
+    # Closed by the user, it stays closed.
+    panel.get_by_role("button", name="Close").click()
+    page.reload()
+    expect(page.get_by_text("Done.", exact=True)).to_have_count(2, timeout=20000)
+    page.wait_for_timeout(1000)
+    expect(panel).to_have_count(0)
+
+
+def test_suggestions_wait_for_a_file(browser, stacks):
+    stack = stacks(scenario="answer", plugins=("office",))
+    context = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
+    stack.login(context)
+    page = context.new_page()
+    page.goto("/#/plugin/office")
+    page.frame_locator("iframe[title='Office']").get_by_role("button", name="Summarize a PDF").click(timeout=20000)
+
+    # The prompt is in the message, unsent, and a file can join it.
+    message = page.get_by_role("textbox", name="Message")
+    expect(message).to_have_value("Summarize the PDF I attach: the main points, decisions, dates, and amounts, each with its page.", timeout=20000)
+    page.locator("input[type=file]").first.set_input_files({"name": "Report.pdf", "mimeType": "application/pdf", "buffer": tiny_pdf("First page")})
+    expect(page.get_by_text("Report.pdf")).to_be_visible(timeout=20000)
+    assert not context.request.get(f"{stack.base}/api/sessions").json().get("sessions")
+    message.press("Enter")
+    expect(page.get_by_text("Browser answer.")).to_be_visible(timeout=20000)
+    expect(page.get_by_role("button", name="Report.pdf")).to_be_visible()

@@ -311,7 +311,17 @@ func (m *Manager) Shutdown() {
 }
 
 func (m *Manager) Queue(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) QueuedMessage {
+	return m.queue(sessionID, newMessage(text, source, attachments))
+}
+
+// Steer hands a message to the running turn after its next tool call. Without one, it starts the next turn.
+func (m *Manager) Steer(sessionID uuid.UUID, text, source string, attachments ...store.Attachment) QueuedMessage {
 	msg := newMessage(text, source, attachments)
+	msg.Steer = true
+	return m.queue(sessionID, msg)
+}
+
+func (m *Manager) queue(sessionID uuid.UUID, msg QueuedMessage) QueuedMessage {
 	if _, ok := m.dispatch(sessionID, func(a *SessionActor) bool { return a.enqueue(msg) }); !ok {
 		msg.finish(TurnResult{Status: TurnStopped})
 		m.keepUnsent(sessionID, msg)

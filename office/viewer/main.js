@@ -23,11 +23,24 @@ const typeOf = (file) => file.name.split('.').pop().toLowerCase();
 
 function empty(...children) { $('bar').hidden = true; $('view').replaceChildren(h('div', { id: 'empty', role: 'status' }, ...children)); }
 
+/** A document icon on the app's cookie shape. */
+function shape() {
+  const el = h('div', { class: 'shape', 'aria-hidden': 'true' });
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  path.setAttribute('d', 'M8 16h8v2H8zm0-4h8v2H8zm6-10H6c-1.1 0-2 .9-2 2v16c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8zm4 18H6V4h7v5h5z');
+  svg.append(path);
+  el.append(svg);
+  return el;
+}
+
 function welcome() {
+  // The prompts need a file, so they are drafts. Older versions of the app can only send them.
   empty(
+    shape(),
     h('h2', { text: 'Office documents' }),
     'Attach a PDF, Excel, Word, or PowerPoint file to a message and click it. It opens beside the chat and follows every change.',
-    h('div', { class: 'tips' }, ...TIPS.map(([title, prompt]) => h('button', { type: 'button', onclick: () => chaski.openChat(prompt, title) }, title))),
+    h('div', { class: 'tips' }, ...TIPS.map(([title, prompt]) => h('button', { type: 'button', onclick: () => (chaski.draft ?? chaski.openChat)(prompt, title) }, title))),
   );
 }
 

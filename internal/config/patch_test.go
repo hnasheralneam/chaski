@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -73,6 +75,22 @@ func TestAppearanceSettings(t *testing.T) {
 		t.Fatalf("reloaded appearance = %+v, want %+v", got, want)
 	}
 
+	// A change to an appearance that is already set must reach the file too.
+	old, next, err := cfg.PatchSettings(json.RawMessage(`{"appearance":{"color":"#445566","backdrop":"bing","hidden":["tasks"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !appearanceEqual(old.Appearance, want) {
+		t.Errorf("the change altered the old appearance: %+v", old.Appearance)
+	}
+	if reloaded, err = Load(path); err != nil {
+		t.Fatal(err)
+	}
+	want.Color, want.Backdrop, want.Hidden = "#445566", "bing", []string{"tasks"}
+	if got := reloaded.Settings().Appearance; !appearanceEqual(got, want) || !appearanceEqual(next.Appearance, want) {
+		t.Fatalf("appearance after a second change = %+v, want %+v", got, want)
+	}
+
 	for _, bad := range []string{
 		`{"appearance":{"mode":"sepia"}}`,
 		`{"appearance":{"color":"not-a-color"}}`,
@@ -104,5 +122,42 @@ func TestSettingsApproval(t *testing.T) {
 	}
 	if got, _ := check(`{"action":"get","command":"ls"}`); got != ActionAsk {
 		t.Errorf("a malformed call must not pass as a read: %s", got)
+	}
+}
+
+func TestStepCheckSurvivesARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	load := func(yaml string) *Config {
+		t.Helper()
+		if yaml != "" {
+			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	check := func(c *Config, mode string, steps int) {
+		t.Helper()
+		if s := c.Settings(); s.StepCheck != mode || s.MaxSteps != steps {
+			t.Fatalf("got %s every %d, want %s every %d", s.StepCheck, s.MaxSteps, mode, steps)
+		}
+	}
+	check(load("agent:\n  max_steps: 40\n"), StepsPause, 40)
+	c := load("agent: {}\n")
+	check(c, StepsOff, 250)
+	// Only the number changes, which must not turn the limit on.
+	if err := c.ChangeSettings(func(s Settings) (Settings, error) { s.MaxSteps = 77; return s, nil }); err != nil {
+		t.Fatal(err)
+	}
+	check(load(""), StepsOff, 77)
+	if err := os.WriteFile(path, []byte("agent:\n  step_check: never\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("an unknown step_check was accepted")
 	}
 }

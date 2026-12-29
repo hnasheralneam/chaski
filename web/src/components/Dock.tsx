@@ -11,9 +11,11 @@ import ChevronIcon from '@mui/icons-material/ExpandLess';
 import DoneIcon from '@mui/icons-material/CheckCircle';
 import StopIcon from '@mui/icons-material/StopCircleOutlined';
 import OpenIcon from '@mui/icons-material/ChevronRight';
+import { plural } from '../lib/format';
 import type { Todo } from '../lib/turns';
 import { m3Tokens, mono, motion } from '../theme/m3';
 import type { Goal, Job, Session } from '../types';
+import { SubagentProgress } from './SubagentStep';
 
 interface PanelProps {
   label: string;
@@ -97,8 +99,6 @@ export function TodoPanel({ todos }: { todos: Todo[] }) {
   );
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 export function JobsPanel({ jobs, onKill }: { jobs: Job[]; onKill: (id: string) => void }) {
   const running = jobs.filter((j) => j.status === 'running');
   if (running.length === 0) return null;
@@ -120,21 +120,23 @@ export function JobsPanel({ jobs, onKill }: { jobs: Job[]; onKill: (id: string) 
 interface AgentsProps {
   agents: Session[];
   onOpen: (id: string) => void;
+  onPreload: (id: string) => void;
   onStop: (id: string) => void;
 }
 
-export function AgentsPanel({ agents, onOpen, onStop }: AgentsProps) {
+export function AgentsPanel({ agents, onOpen, onPreload, onStop }: AgentsProps) {
   const running = agents.filter((a) => a.status !== 'idle');
   if (running.length === 0) return null;
   return (
     <Panel label={`${plural(running.length, 'subagent')} working`} summary={running.map((a) => a.title).join(', ')} Icon={AgentIcon}>
       {running.map((a) => (
         <Stack key={a.id} direction="row" alignItems="center" spacing={1}>
-          <ButtonBase onClick={() => onOpen(a.id)} sx={{ flex: 1, minWidth: 0, height: 32, gap: 0.5, px: 0.5, borderRadius: 2, justifyContent: 'flex-start' }}>
+          <ButtonBase onPointerEnter={() => onPreload(a.id)} onFocus={() => onPreload(a.id)} onClick={() => onOpen(a.id)} sx={{ flex: 1, minWidth: 0, height: 32, gap: 0.5, px: 0.5, borderRadius: 2, justifyContent: 'flex-start' }}>
             <Typography variant="body2" noWrap>{a.title}</Typography>
             {a.status === 'waiting' && <Typography variant="caption" color="primary">needs you</Typography>}
             <OpenIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
           </ButtonBase>
+          <SubagentProgress agent={a} />
           <Tooltip title="Stop this subagent"><IconButton size="small" aria-label={`Stop ${a.title}`} onClick={() => onStop(a.id)}><StopIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
         </Stack>
       ))}

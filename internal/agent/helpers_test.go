@@ -90,6 +90,17 @@ func TestWaitingSubagentCanBeStopped(t *testing.T) {
 	if len(children) != 2 || !h.mgr.Actor(h.sess.ID).hasBackgroundWork() {
 		t.Fatalf("children = %+v", children)
 	}
+	working := func() bool {
+		list, err := h.st.ListSessions(t.Context(), 10)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("sessions = %+v (%v)", list, err)
+		}
+		h.mgr.MarkSubagentsWorking(list)
+		return list[0].SubagentsWorking
+	}
+	if !working() {
+		t.Fatal("a session with background subagents must be listed as having them at work")
+	}
 	for _, c := range children { // whichever waits, and the one that runs
 		h.mgr.Stop(c.ID)
 	}
@@ -98,5 +109,8 @@ func TestWaitingSubagentCanBeStopped(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("background work must end")
 		}
+	}
+	if working() {
+		t.Fatal("the subagents have ended")
 	}
 }

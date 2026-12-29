@@ -1,0 +1,24 @@
+{
+  "name": "office_show",
+  "description": "Open a PDF, Excel, CSV, Word, or PowerPoint file in the panel beside the user's chat.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "show"
+  ],
+  "timeout_sec": 20,
+  "read_only": true,
+  "shows": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "In the workspace, or an attachment."
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, Button, Chip, CircularProgress, IconButton, InputBase, List, ListItemButton,
+  Box, Button, Chip, IconButton, InputBase, List, ListItemButton,
   ListItemText, Paper, Stack, Tooltip,
 } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -11,6 +11,7 @@ import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
 import { api } from '../../api';
 import { m3Tokens } from '../../theme/m3';
 import type { PeerAttachment, PeerMember, PeerServer } from '../../types';
+import { Loader } from '../Shapes';
 
 interface Props {
   activeServer: PeerServer;
@@ -232,7 +233,7 @@ export function PeerComposer({
         {composerMode === 'human' && (
           <Tooltip title="Attach file or image">
             <IconButton size="small" disabled={!canSend || uploading} onClick={() => fileInputRef.current?.click()}>
-              {uploading ? <CircularProgress size={16} /> : <AttachFileIcon fontSize="small" />}
+              {uploading ? <Loader size={20} /> : <AttachFileIcon fontSize="small" />}
             </IconButton>
           </Tooltip>
         )}

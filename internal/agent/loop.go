@@ -136,16 +136,14 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 		return fail("model_missing", "This session's model is not set up. Continue with another one.", err)
 	}
 	fallbacks := a.mgr.cfg.FallbackModels(model)
-	maxSteps := a.mgr.cfg.Settings().MaxSteps
-	if maxSteps <= 0 {
-		maxSteps = 125
-	}
+	settings := a.mgr.cfg.Settings()
+	maxSteps, pauses, reminds := settings.MaxSteps, settings.StepCheck == config.StepsPause, settings.StepCheck == config.StepsRemind
 
 	about := a.aboutSession(sess)
 	overflowRetried, correcting := false, false
 	limit, stretch := maxSteps, planStretch{plan: a.plan()}
 	for step := 0; ; step++ {
-		if step >= limit {
+		if pauses && step >= limit {
 			if !a.continuePlan(&stretch, step) {
 				break
 			}
@@ -177,6 +175,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 				a.appendNotice("Compaction warning: %v", err)
 			}
 			if compacted {
+				a.repeats.forget()
 				surface, err = a.mgr.store.DeriveSurface(context.Background(), a.sessionID)
 				if err != nil {
 					return fail("failed", "The conversation could not be loaded.", err)
@@ -222,8 +221,16 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 			if errors.Is(err, llm.ErrContextOverflow) && a.mgr.compactor != nil && !overflowRetried {
 				overflowRetried = true
 				if ok, cerr := a.mgr.compactor.RepairOverflow(ctx, sess, about); cerr == nil && ok {
+					a.repeats.forget()
 					continue
 				}
+			}
+			if errors.Is(err, llm.ErrRunaway) && !correcting {
+				kept := llm.TrimRunaway(partial.String())
+				if kept != "" {
+					a.appendInterrupted(kept, "error")
+				}
+				return a.pauseLoop(runawayProblem, cmp.Or(kept, answer))
 			}
 			if partial.Len() == 0 {
 				if next, rest, ok := a.fallBack(model, fallbacks, err); ok {
@@ -257,7 +264,7 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 			} else if resp.Content == "" && !correcting {
 				return fail("empty", "The model returned an empty answer.", nil)
 			}
-			if sess.ParentID == nil && !correcting && step+1 < limit {
+			if sess.ParentID == nil && !correcting && !(pauses && step+1 >= limit) {
 				if broken := a.brokenImages(sess.WorkspacePath, resp.Content); broken != "" && a.askForImages(broken) {
 					correcting = true
 					continue
@@ -265,17 +272,70 @@ func (a *SessionActor) runSteps(ctx context.Context, sess *store.Session, preloa
 			}
 			return TurnResult{Status: TurnOK, Answer: answer}
 		}
-		if !a.runToolCalls(ctx, sess, resp.ToolCalls) {
+		a.repeats.announce(resp.Content, resp.Reasoning)
+		note := ""
+		if reminds && step+1 >= limit {
+			note = fmt.Sprintf(stepReminder, step+1)
+			limit += maxSteps
+		}
+		if !a.runToolCalls(ctx, sess, resp.ToolCalls, note) {
 			return stopped("")
 		}
-		if a.repeats.looping() {
-			a.appendProblem("paused", loopProblem, nil)
-			return TurnResult{Status: TurnPaused, Answer: answer, Problem: loopProblem, Looped: true}
+		if steered, err := a.steer(sess); err != nil {
+			return fail("failed", "The message could not be saved.", err)
+		} else if steered {
+			// The user stepped in, so what came before no longer counts.
+			correcting = false
+			limit, stretch = step+1+maxSteps, planStretch{plan: a.plan()}
+			continue
+		}
+		if problem := a.repeats.endStep(); problem != "" {
+			return a.pauseLoop(problem, answer)
 		}
 	}
 	problem := fmt.Sprintf("Paused after %d steps without a final answer.", limit)
 	a.appendPaused(problem)
 	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem}
+}
+
+// pauseLoop ends a turn whose model goes around in circles.
+func (a *SessionActor) pauseLoop(problem, answer string) TurnResult {
+	a.record(store.EventInput{
+		Kind: store.KindSystemNotice, Source: "system", SearchText: problem,
+		Payload: map[string]any{"message": problem, "problem": "paused", "looped": true},
+	})
+	return TurnResult{Status: TurnPaused, Answer: answer, Problem: problem, Looped: true}
+}
+
+// stepReminder goes with a tool result, so the turn is not interrupted.
+const stepReminder = "\n[This turn has taken %d steps. Check your progress against what the user asked for. If you are getting closer, carry on. If not, change your approach, or tell the user what is blocking you.]"
+
+const steerNote = "[The user sent this while you were working. Take it into account and carry on with the task, unless this message replaces it.]"
+
+// steer adds the messages sent for the running turn to the conversation, and reports whether there were any. They are
+// messages of their own rather than part of a tool result, so the model knows they come from the user.
+func (a *SessionActor) steer(sess *store.Session) (bool, error) {
+	taken := a.takeSteering()
+	for i, msg := range taken {
+		msg.note = steerNote
+		events, err := a.mgr.store.LiveEvents(context.Background(), a.sessionID)
+		if err == nil {
+			events = store.ActiveEvents(events)
+			payload := a.userPayload(sess, msg, events, store.BuildSurface(events))
+			payload["steered"] = true
+			_, err = a.mgr.store.AppendEvent(context.Background(), a.sessionID, store.EventInput{
+				Kind: store.KindUserMessage, Source: msg.Source, Payload: payload, SearchText: msg.Text,
+			})
+		}
+		if err != nil {
+			for _, lost := range taken[i:] {
+				a.appendUnsent(lost)
+			}
+			return false, err
+		}
+		a.repeats.begin(msg.ID)
+	}
+	return len(taken) > 0, nil
 }
 
 func (a *SessionActor) recordAnswer(sess *store.Session, model string, resp *llm.ChatResponse) bool {

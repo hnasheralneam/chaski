@@ -5,9 +5,17 @@ export function duration(ms: number): string {
   const s = ms / 1000;
   if (s < 10) return `${s.toFixed(1)}s`;
   if (s < 60) return `${Math.round(s)}s`;
-  const whole = Math.round(s);
-  return `${Math.floor(whole / 60)}m ${whole % 60}s`;
+  return clockTime(Math.round(s) * 1000);
 }
+
+/** A running clock in whole seconds, so that it ticks evenly. */
+export function clockTime(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const [d, h, m] = [Math.floor(s / 86_400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function compactNumber(n: number): string {
   if (n < 1000) return String(n);

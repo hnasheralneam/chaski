@@ -70,6 +70,8 @@ type ToolSpec struct {
 	UIOnly bool `json:"ui_only,omitempty"`
 	// Writes names the argument that holds the path of the file an exec tool writes, so the change can be undone.
 	Writes string `json:"writes,omitempty"`
+	// Shows names the argument that holds the path of the file an exec tool brings into view beside the chat.
+	Shows string `json:"shows,omitempty"`
 	// PluginID and BaseDir are set for tools loaded from a plugin directory.
 	PluginID string `json:"plugin_id,omitempty"`
 	BaseDir  string `json:"base_dir,omitempty"`

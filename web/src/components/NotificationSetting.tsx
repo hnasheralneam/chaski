@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Button, FormControlLabel, Stack, Switch, Typography } from '@mui/material';
+import { Button } from '@mui/material';
 import { api } from '../api';
 import { chime, chimeOn, setChime } from '../lib/chime';
 import { disablePush, enablePush, pushEnabled, pushProblem } from '../lib/push';
+import { SettingGroup, SwitchRow } from './SettingRows';
 
 /** Applies at once and only to this browser, unlike the settings around it. */
 export function NotificationSetting({ onError }: { onError: (e: unknown) => void }) {
@@ -30,16 +31,14 @@ export function NotificationSetting({ onError }: { onError: (e: unknown) => void
   };
 
   return (
-    <Stack spacing={0.5} alignItems="flex-start">
-      <Stack direction="row" alignItems="center">
-        <FormControlLabel control={<Switch checked={sound} onChange={(e) => toggleSound(e.target.checked)} />} label="Play a sound when Chaski needs my approval" />
-      </Stack>
-      <Typography variant="caption" color="text.secondary" sx={{ pb: 1 }}>While Chaski is open in this browser. Applies right away.</Typography>
-      <Stack direction="row" alignItems="center">
-        <FormControlLabel control={<Switch checked={on} disabled={busy || Boolean(problem)} onChange={(e) => toggle(e.target.checked)} />} label="Notify me in this browser" />
-        {on && <Button size="small" onClick={() => api.pushTest().catch(onError)}>Send a test</Button>}
-      </Stack>
-      <Typography variant="caption" color="text.secondary">{problem || 'When Chaski needs your approval, or finishes something while you are elsewhere. Applies right away.'}</Typography>
-    </Stack>
+    <SettingGroup>
+      <SwitchRow title="Play a sound when Chaski needs my approval" hint="While Chaski is open in this browser." checked={sound} onChange={toggleSound} />
+      <SwitchRow
+        title="Notify me in this browser" hint={problem || 'When Chaski needs your approval, or finishes something while you are elsewhere.'}
+        checked={on} disabled={busy || Boolean(problem)} onChange={(next) => void toggle(next)}
+      >
+        {on && <Button size="small" variant="tonal" onClick={() => api.pushTest().catch(onError)}>Send a test</Button>}
+      </SwitchRow>
+    </SettingGroup>
   );
 }

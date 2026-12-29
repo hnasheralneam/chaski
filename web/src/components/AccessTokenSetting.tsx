@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Button, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, IconButton, InputAdornment, Stack, TextField, Tooltip } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOffOutlined';
 import CasinoIcon from '@mui/icons-material/CasinoOutlined';
@@ -13,7 +13,7 @@ interface Props {
   authRequired: boolean;
   onChange: (response: SettingsResponse) => void;
   onError?: (e: unknown) => void;
-  /** Compact layout for onboarding. */
+  /** Outlined field for onboarding, where the other fields are too. */
   compact?: boolean;
 }
 
@@ -88,13 +88,6 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
 
   return (
     <Stack spacing={1.25}>
-      {!compact && (
-        <Typography variant="body2" color="text.secondary">
-          {authRequired
-            ? 'An access token is required to open Chaski. Changing it signs out other browsers and keeps this one signed in.'
-            : 'No access token is set — anyone who can reach this address has access. Set one to protect your sessions and API.'}
-        </Typography>
-      )}
       {authRequired && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
           <Stack
@@ -104,10 +97,11 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
             sx={{
               flex: 1,
               minWidth: 0,
-              px: 1.5,
+              pl: 1.5,
+              pr: 1,
               py: 0.75,
-              minHeight: 36,
-              borderRadius: 2,
+              minHeight: 48,
+              borderRadius: '14px',
               bgcolor: m3Tokens.surfaceContainerHigh,
             }}
           >
@@ -128,12 +122,10 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
             {showCurrent && currentToken && <CopyButton text={() => currentToken} label="Copy current access token" />}
           </Stack>
           <Button
-            variant="outlined"
-            size="small"
             startIcon={showCurrent ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
             disabled={loadingCurrent || saving}
             onClick={() => void toggleCurrent()}
-            sx={{ height: 36, whiteSpace: 'nowrap', flexShrink: 0 }}
+            sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, whiteSpace: 'nowrap', flexShrink: 0 }}
           >
             {showCurrent ? 'Hide token' : 'View token'}
           </Button>
@@ -142,6 +134,7 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
         <TextField
           fullWidth
+          variant={compact ? 'outlined' : 'filled'}
           size="small"
           type={show ? 'text' : 'password'}
           label={authRequired ? 'New access token' : 'Access token'}
@@ -171,12 +164,12 @@ export function AccessTokenSetting({ authRequired, onChange, onError, compact }:
             },
           }}
         />
-        <Stack direction="row" spacing={1} sx={{ flexShrink: 0, pt: { sm: 0.25 } }}>
-          <Button variant="contained" size="small" disabled={!token || saving} onClick={() => save(token)} sx={{ height: 36, whiteSpace: 'nowrap' }}>
+        <Stack direction="row" spacing={1} sx={{ flexShrink: 0, minHeight: compact ? 40 : 48, alignItems: 'center' }}>
+          <Button variant="contained" disabled={!token || saving} onClick={() => save(token)} sx={{ whiteSpace: 'nowrap' }}>
             {authRequired ? 'Update token' : 'Set token'}
           </Button>
           {authRequired && (
-            <Button variant="outlined" color="error" size="small" disabled={saving} onClick={() => setConfirmRemove(true)} sx={{ height: 36, whiteSpace: 'nowrap' }}>
+            <Button color="error" disabled={saving} onClick={() => setConfirmRemove(true)}>
               Remove
             </Button>
           )}

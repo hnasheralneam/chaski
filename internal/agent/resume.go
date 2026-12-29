@@ -17,6 +17,9 @@ var ErrNothingToResume = errors.New("there is nothing to continue: the last answ
 
 const resumePrompt = "[The user asked you to continue. Your last run ended early. Pick up exactly where it left off: do not repeat finished work or text you already wrote, and check what a call that was cut off had done before you run it again.]"
 
+// loopResumePrompt goes with a turn that was paused for a loop: sent again unchanged, the request would invite the same.
+const loopResumePrompt = "[The user asked you to continue. Your last run was paused because you were going in circles. Do not restate the plan or repeat earlier calls: take the next concrete step now, try something really different, or tell the user what is blocking you.]"
+
 // ResumeRestarted continues sessions whose last turn was stopped by a restart when auto_resume is enabled.
 func (m *Manager) ResumeRestarted(ctx context.Context) {
 	if !m.cfg.Settings().AutoResume {
@@ -100,6 +103,7 @@ type endPayload struct {
 	Truncated bool                 `json:"truncated"`
 	Problem   string               `json:"problem"`
 	Reason    string               `json:"reason"`
+	Looped    bool                 `json:"looped"`
 }
 
 // lastStep finds the newest event that says how far the last turn got, skipping notices and bookkeeping.
@@ -142,7 +146,9 @@ func resumeNote(events []store.Event, surface *store.Surface) string {
 	kind, p := lastStep(events)
 	n := len(surface.Messages)
 	cutOff := kind == store.KindRunInterrupted && p.Reason != "error"
-	if cutOff || len(notes) > 0 || n > 0 && surface.Messages[n-1].Role == "assistant" {
+	if p.Looped {
+		notes = append(notes, loopResumePrompt)
+	} else if cutOff || len(notes) > 0 || n > 0 && surface.Messages[n-1].Role == "assistant" {
 		notes = append(notes, resumePrompt)
 	}
 	return strings.Join(notes, "\n\n")

@@ -25,6 +25,7 @@ func loadPlugin(id, dir string, dotEnv map[string]string) *loaded {
 	m := &p.manifest
 	m.Name = cmp.Or(strings.TrimSpace(m.Name), id)
 	m.Nav = cmp.Or(strings.TrimSpace(m.Nav), m.Name)
+	m.Version = strings.TrimSpace(m.Version)
 	m.Icon = cmp.Or(strings.TrimSpace(m.Icon), "extension")
 	return p
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LruCache } from '../lib/cache';
 import { Feed } from '../lib/feed';
 import { instant } from '../lib/projects';
@@ -123,7 +123,8 @@ export function useSessions(
   const attemptedFocusRef = useRef<{ id: string; seq: number } | null>(null);
   // What the next delta fetch should ask the server to check, because the events that answer it arrived since.
   const checkRef = useRef(false);
-  const childrenRef = useRef(false);
+  // Counts the reasons to read the subagents again, and how many of them an applied response has answered.
+  const childrenRef = useRef({ wanted: 0, answered: 0 });
 
   const drawRef = useRef<number | undefined>(undefined);
   const outputRef = useRef<Record<string, string>>({});
@@ -164,9 +165,9 @@ export function useSessions(
     const req = ++detailRequestRef.current;
     const committed = commitRef.current;
     const wantCheck = checkRef.current;
-    const wantChildren = childrenRef.current;
+    const childrenWanted = childrenRef.current.wanted;
+    const wantChildren = childrenWanted > childrenRef.current.answered;
     checkRef.current = false;
-    childrenRef.current = false;
     try {
       const fSeq = focusSeqRef.current ?? 0;
       const have = detailRef.current?.session.id === id ? detailRef.current : null;
@@ -179,6 +180,7 @@ export function useSessions(
       if (fSeq > 0 && (!have || missingFocus)) {
         attemptedFocusRef.current = { id, seq: fSeq };
       }
+      childrenRef.current.answered = Math.max(childrenRef.current.answered, childrenWanted);
       setLoadError(null);
       next.events = next.events || [];
       // Events are immutable, so keep existing objects and let memoized rows skip rendering.
@@ -244,7 +246,6 @@ export function useSessions(
     } catch (e) {
       if (activeRef.current !== id || req !== detailRequestRef.current) return;
       checkRef.current = checkRef.current || wantCheck;
-      childrenRef.current = childrenRef.current || wantChildren;
       if (e instanceof UnauthorizedError) {
         onError(e);
         return;
@@ -312,7 +313,20 @@ export function useSessions(
     }
   }, [onError]);
 
-  useEffect(() => {
+  /** Loads a session that is likely to be opened next, so that it shows at once. */
+  const preload = useCallback(async (id: string) => {
+    if (id === activeRef.current || detailCacheRef.current.get(id)) return;
+    try {
+      const next = await api.getSession(id, 0, '', 150);
+      if (id === activeRef.current || detailCacheRef.current.get(id)) return;
+      detailCacheRef.current.set(id, { ...next, events: next.events || [] });
+    } catch {
+      // Opening it loads it again and reports what is wrong.
+    }
+  }, []);
+
+  // Before the paint, so that a session loaded earlier replaces the last one without an empty frame between them.
+  useLayoutEffect(() => {
     attemptedFocusRef.current = null;
     outputRef.current = {};
     setStream(NOTHING);
@@ -331,6 +345,8 @@ export function useSessions(
       const usable = cached && (!fSeq || cached.events.some((e) => e.seq === fSeq)) ? cached : null;
       detailRef.current = usable;
       setDetail(usable);
+      // Its subagents may have moved on while another session was open.
+      childrenRef.current.wanted++;
       refreshDetail();
     } else {
       detailRef.current = null;
@@ -347,6 +363,8 @@ export function useSessions(
     if (!ready) return;
     const queueList = coalesce(refreshSessions, 250);
     const queueDetail = coalesce(refreshDetail, 80);
+
+    const isChild = (id?: string) => Boolean(detailRef.current?.children?.some((c) => c.id === id));
 
     const onEvent = (ev: StreamEvent) => {
       const active = ev.session_id === activeRef.current;
@@ -385,8 +403,9 @@ export function useSessions(
           if (active) queueDetail.schedule();
           return;
         case 'children_updated':
+          queueList.schedule(); // it tells which sessions have subagents at work
           if (active) {
-            childrenRef.current = true;
+            childrenRef.current.wanted++;
             queueDetail.schedule();
           }
           return;
@@ -476,6 +495,11 @@ export function useSessions(
           return;
         }
         case 'pg_event': {
+          // A subagent of the open session started, or took another turn.
+          if (active ? ev.data?.kind === 'subagent/event' : ev.data?.kind === 'assistant/message' && isChild(ev.session_id)) {
+            childrenRef.current.wanted++;
+            queueDetail.schedule();
+          }
           // A persisted event makes the session unread again unless it is the one open.
           if (!active) {
             setSessions((list) => {
@@ -498,7 +522,9 @@ export function useSessions(
           setNoticesVersion((v) => v + 1);
           return;
         case 'pg_session_status':
-          if (active) queueDetail.schedule();
+          if (isChild(ev.session_id)) childrenRef.current.wanted++;
+          else if (!active) return;
+          queueDetail.schedule();
           return;
         case 'pg_session_created':
         case 'pg_session_updated':
@@ -516,7 +542,7 @@ export function useSessions(
         commitRef.current = null;
         // Anything may have changed while the socket was down.
         checkRef.current = true;
-        childrenRef.current = true;
+        childrenRef.current.wanted++;
         setSitesVersion((v) => v + 1);
         setSettingsVersion((v) => v + 1);
         setPluginsVersion((v) => v + 1);
@@ -537,5 +563,5 @@ export function useSessions(
     };
   }, [ready, refreshDetail, refreshSessions, nextPeerEventAt]);
 
-  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, live, schedulesVersion, sitesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, preload, live, schedulesVersion, sitesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
 }

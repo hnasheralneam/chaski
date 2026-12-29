@@ -26,6 +26,7 @@ type Settings struct {
 	CodingAgentModelAlias string                  `json:"coding_agent_model_alias"`
 	AutoTitleMode         string                  `json:"auto_title_mode"`
 	MaxSteps              int                     `json:"max_steps"`
+	StepCheck             string                  `json:"step_check"`
 	AutoContinue          bool                    `json:"auto_continue"`
 	MaxSubagents          int                     `json:"max_subagents"`
 	Threshold             float64                 `json:"compaction_threshold"`
@@ -175,6 +176,8 @@ func (c *Config) settingsLocked() Settings {
 	for alias, m := range c.LiteLLM.Models {
 		models[alias] = ModelSetting(m)
 	}
+	agent := c.Agent
+	agent.fillSteps()
 	return Settings{
 		DefaultAlias:          c.LiteLLM.DefaultAlias,
 		Models:                models,
@@ -183,7 +186,8 @@ func (c *Config) settingsLocked() Settings {
 		ClaudeCodeGateway:     c.ClaudeCode.Gateway,
 		CodexGateway:          c.Codex.Gateway,
 		AutoTitleMode:         c.Sessions.AutoTitleMode,
-		MaxSteps:              c.Agent.MaxSteps,
+		MaxSteps:              agent.MaxSteps,
+		StepCheck:             agent.StepCheck,
 		AutoContinue:          c.Agent.AutoContinue,
 		MaxSubagents:          cmp.Or(c.Agent.MaxSubagents, DefaultMaxSubagents),
 		Threshold:             c.Compaction.Threshold,
@@ -215,7 +219,8 @@ func (c *Config) ChangeSettings(change func(Settings) (Settings, error)) error {
 func (c *Config) changeSettings(change func(Settings) (Settings, error)) (old, next Settings, err error) {
 	c.sessionsMu.Lock()
 	old = c.settingsLocked()
-	if next, err = change(old); err == nil {
+	// change gets its own copy: decoding into the one compared against would hide what changed.
+	if next, err = change(c.settingsLocked()); err == nil {
 		next.adoptModels(old)
 		if len(next.Models) == 0 && len(old.Models) > 0 {
 			err = errors.New("at least one model must stay")
@@ -265,6 +270,7 @@ func (c *Config) applyLocked(old, next Settings) error {
 	c.CodingAgentModelAlias = next.CodingAgentModelAlias
 	c.Sessions.AutoTitleMode = next.AutoTitleMode
 	c.Agent.MaxSteps = next.MaxSteps
+	c.Agent.StepCheck = next.StepCheck
 	c.Agent.AutoContinue = next.AutoContinue
 	c.Agent.MaxSubagents = next.MaxSubagents
 	c.Compaction.Threshold = next.Threshold
@@ -336,6 +342,9 @@ func (s Settings) validate() error {
 	}
 	if s.MaxSteps < 1 || s.MaxSteps > 1000 {
 		return errors.New("steps per turn must be between 1 and 1000")
+	}
+	if err := checkStepCheck(s.StepCheck); err != nil {
+		return err
 	}
 	if s.MaxSubagents < 1 || s.MaxSubagents > 100 {
 		return errors.New("subagents at the same time must be between 1 and 100")
@@ -453,6 +462,8 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.CodexGateway != next.CodexGateway, "codex", "gateway", next.CodexGateway},
 		{old.AutoTitleMode != next.AutoTitleMode, "sessions", "auto_title_mode", next.AutoTitleMode},
 		{old.MaxSteps != next.MaxSteps, "agent", "max_steps", next.MaxSteps},
+		// Written along with max_steps, which alone would mean a limit.
+		{old.MaxSteps != next.MaxSteps || old.StepCheck != next.StepCheck, "agent", "step_check", next.StepCheck},
 		{old.AutoContinue != next.AutoContinue, "agent", "auto_continue", next.AutoContinue},
 		{old.MaxSubagents != next.MaxSubagents, "agent", "max_subagents", next.MaxSubagents},
 		{old.Threshold != next.Threshold, "compaction", "threshold", next.Threshold},

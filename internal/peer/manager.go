@@ -12,6 +12,7 @@ import (
 	"chaski/internal/agent"
 	"chaski/internal/config"
 	"chaski/internal/llm"
+	"chaski/internal/sites"
 	"chaski/internal/store"
 	"chaski/internal/wiki"
 
@@ -43,6 +44,9 @@ type Manager struct {
 	httpClient *http.Client
 	broadcast  func(agent.StreamEvent)
 	notify     func(agent.Notice)
+
+	// Sites saves a site before a group changes it. Set it before Start.
+	Sites *sites.Versions
 
 	mu    sync.Mutex
 	conns map[uuid.UUID]*serverConn

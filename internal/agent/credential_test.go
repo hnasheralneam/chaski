@@ -29,7 +29,7 @@ func TestCredentialTool(t *testing.T) {
 		case 1, 5:
 			return call("request_credential", ask)
 		case 2:
-			return call("execute", `{"command":"echo $PVE_HOST $PVE_TOKEN ${#PVE_TOKEN}","credentials":["proxmox"]}`)
+			return call("execute", `{"command":"echo $PVE_HOST $PVE_TOKEN ${#PVE_TOKEN}","credentials":["proxmox"],"approval_reason":"I need this."}`)
 		case 3:
 			return call("execute", `{"command":"echo none=$PVE_TOKEN."}`)
 		case 4:

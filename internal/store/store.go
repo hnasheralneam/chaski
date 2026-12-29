@@ -65,6 +65,11 @@ type SessionMeta struct {
 	Hidden       bool       `json:"hidden,omitempty"`
 	ParentID     *uuid.UUID `json:"parent_id,omitempty"`
 	ParentCallID string     `json:"parent_call_id,omitempty"`
+	// Turns counts the model responses of a subagent. Only ChildSessions sets it, and only while the subagent works.
+	Turns int `json:"turns,omitempty"`
+	// SubagentsWorking says that background subagents work for the session, which may itself be idle. Only the API's
+	// session lists set it.
+	SubagentsWorking bool `json:"subagents_working,omitempty"`
 	// BranchSeq is the last event copied from the session this one was branched from.
 	BranchSeq int64 `json:"branch_seq,omitempty"`
 	MemorySeq int64 `json:"-"`
@@ -308,9 +313,39 @@ func (s *Store) ShowSession(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// ChildSessions lists the subagent sessions a session started, oldest first, without their headers.
+// ChildSessions lists the subagent sessions a session started, oldest first, without their headers. Those at work
+// carry the number of turns they have taken.
 func (s *Store) ChildSessions(ctx context.Context, id uuid.UUID) ([]Session, error) {
-	return s.listSessions(ctx, `SELECT `+metaColumns+`, NULL::jsonb FROM sessions WHERE parent_id = $1 ORDER BY created_at`, id)
+	children, err := s.listSessions(ctx, `SELECT `+metaColumns+`, NULL::jsonb FROM sessions WHERE parent_id = $1 ORDER BY created_at`, id)
+	if err != nil {
+		return nil, err
+	}
+	working := map[uuid.UUID]*Session{}
+	var ids []uuid.UUID
+	for i := range children {
+		if c := &children[i]; c.Status != "idle" {
+			working[c.ID] = c
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return children, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT session_id, count(*) FROM session_events
+		WHERE session_id = ANY($1) AND kind = $2 GROUP BY session_id`, ids, KindAssistantMessage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var child uuid.UUID
+		var turns int
+		if err := rows.Scan(&child, &turns); err != nil {
+			return nil, err
+		}
+		working[child].Turns = turns
+	}
+	return children, rows.Err()
 }
 
 func (s *Store) listSessions(ctx context.Context, sql string, args ...any) ([]Session, error) {

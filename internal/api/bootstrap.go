@@ -61,6 +61,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		wg.Go(func() {
 			sessions, sessionsErr = s.store.ListSessions(ctx, 100, includeArchived)
 			if sessionsErr == nil && s.agent != nil {
+				s.agent.MarkSubagentsWorking(sessions)
 				approvals = s.pendingApprovals(r, sessions)
 			}
 		})

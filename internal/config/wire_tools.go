@@ -144,6 +144,7 @@ func buildWireTools(specs []ToolSpec) ([]wireTool, error) {
 		})
 	}
 
+	offerApprovalReason(wireTools, specs)
 	sort.Slice(wireTools, func(i, j int) bool { return wireTools[i].Function.Name < wireTools[j].Function.Name })
 	return wireTools, nil
 }

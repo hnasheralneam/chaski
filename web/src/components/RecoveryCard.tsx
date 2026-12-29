@@ -12,14 +12,14 @@ interface Props {
   modelLabels?: Record<string, string>;
   /** Continues from the last finished step, optionally with another model. Resolves once the server took it. */
   onContinue?: (model?: string) => Promise<unknown>;
-  /** Continues, and lets later runs pass the step limit by themselves while their plan is unfinished. */
-  onAlwaysContinue?: () => Promise<unknown>;
+  /** Continues, and turns the step limit off. */
+  onNeverPause?: () => Promise<unknown>;
   /** Takes back the turn's work and sends its message again. */
   onStartOver?: () => Promise<unknown>;
 }
 
 /** Says why a run ended early and offers the ways on. */
-export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onAlwaysContinue, onStartOver }: Props) {
+export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onNeverPause, onStartOver }: Props) {
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -51,9 +51,9 @@ export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onA
               {failed ? 'Repeat request' : 'Start over'}
             </Button>
           )}
-          {onAlwaysContinue && ending.planLeft && (
-            <Button size="small" color="inherit" disabled={busy} onClick={() => act(onAlwaysContinue)}>
-              Always continue
+          {onNeverPause && ending.stepLimit && (
+            <Button size="small" color="inherit" disabled={busy} onClick={() => act(onNeverPause)}>
+              Turn limit off
             </Button>
           )}
           {onContinue && <Button size="small" variant="contained" disabled={busy} onClick={() => act(() => onContinue())}>Continue</Button>}
@@ -64,11 +64,11 @@ export function RecoveryCard({ ending, models, modelLabels = {}, onContinue, onA
           )}
         </Stack>
       </Stack>
-      {(onStartOver || (onAlwaysContinue && ending.planLeft)) && (
+      {(onStartOver || (onNeverPause && ending.stepLimit)) && (
         <Typography variant="caption" component="p" sx={{ mt: 0.75, opacity: 0.85 }}>
           {[
             onStartOver && `“${failed ? 'Repeat request' : 'Start over'}” discards this run’s steps (file changes stay).`,
-            onAlwaysContinue && ending.planLeft && '“Always continue” turns on automatic continuing in Settings.',
+            onNeverPause && ending.stepLimit && '“Turn limit off” continues, and no longer pauses long runs.',
           ].filter(Boolean).join(' ')}
         </Typography>
       )}

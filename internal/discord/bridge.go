@@ -252,7 +252,7 @@ func (b *Bridge) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreat
 		b.pending[sess.ID.String()] = m.ChannelID + ":" + m.ID
 		b.mu.Unlock()
 	}
-	b.agent.Queue(sess.ID, content, agent.SourceDiscord, b.receive(ctx, m)...)
+	b.agent.Steer(sess.ID, content, agent.SourceDiscord, b.receive(ctx, m)...)
 }
 
 func (b *Bridge) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -451,6 +451,9 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 		}
 		if n.Type == "event" && n.Kind == store.KindUserMessage {
 			events, err := b.store.ReadEventsRange(ctx, id, n.Seq, n.Seq)
+			if err == nil && len(events) == 1 && events[0].Source == agent.SourceDiscord {
+				b.clearPendingReaction(n.SessionID)
+			}
 			if err == nil && len(events) == 1 && events[0].Source == "web" {
 				var p struct {
 					Content string `json:"content"`

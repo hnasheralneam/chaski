@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the plugin version check compares with the base commit
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -32,6 +34,11 @@ jobs:
           git diff --exit-code go.mod go.sum
       - name: Build every command
         run: go build ./...
+      - name: Check the desktop app on the systems it runs on
+        run: |
+          for os in linux darwin windows; do
+            GOOS="$os" go vet ./cmd/chaski-client
+          done
       - name: Install static analysis tools
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
@@ -53,13 +60,17 @@ jobs:
           "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml
       - name: Check shell syntax
         run: |
-          for f in install.sh scripts/*.sh desktop/start.sh; do
+          for f in install.sh scripts/*.sh desktop/start.sh packaging/client/*.sh; do
             sh -n "$f"
           done
       - name: Check Python syntax
         run: python3 -m py_compile test/*.py test/team/*.py test/browser/*.py test/relaypair/*.py scripts/*.py
       - name: Check release assets match install.sh
         run: python3 scripts/check-release.py
+      - name: Check changed plugins have a new version
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/check-plugin-versions.py "$BASE"
 
   go-test:
     runs-on: ubuntu-latest

@@ -8,7 +8,7 @@ import ApprovalIcon from '@mui/icons-material/FrontHandOutlined';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
-import { groupSessions, isUnread, type Grouping } from '../lib/projects';
+import { groupSessions, isUnread, isWorking, waitingOnUser, type Grouping } from '../lib/projects';
 import { m3Tokens, rounded } from '../theme/m3';
 import type { PendingApproval, Session } from '../types';
 import { Loader } from './Shapes';
@@ -43,9 +43,7 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
     try { localStorage.setItem(GROUPING, next); } catch { /* applies until the page closes */ }
   };
   const groups = groupSessions(sessions, grouping);
-  // A subagent's request leaves its main session running, so the session's own status does not tell.
-  const asking = new Set(approvals.map((a) => a.root_id));
-  const waits = (s: Session) => s.status === 'waiting' || asking.has(s.id);
+  const waits = waitingOnUser(approvals);
 
   return (
     <Stack component="aside" aria-label="Sessions" sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
@@ -109,16 +107,16 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
                 >
                   <ListItemButton selected={s.id === activeId} onClick={() => onSelect(s.id)} sx={{ minHeight: 42, py: 0.75, px: 1.75, gap: 1.25 }}>
                     {waits(s) && <ApprovalIcon titleAccess="Needs your approval" color="primary" sx={{ fontSize: 18 }} />}
-                    {s.status !== 'idle' && !waits(s) && (
-                      <Loader size={18} label={s.status} />
+                    {isWorking(s) && !waits(s) && (
+                      <Loader size={18} label={s.status === 'idle' ? 'subagents working' : s.status} />
                     )}
-                    {s.status === 'idle' && isUnread(s) && (
+                    {!isWorking(s) && isUnread(s) && (
                       <Box role="img" aria-label="Unread" title="Unread" sx={{ mx: '4px', width: 10, height: 10, flexShrink: 0, borderRadius: 9, bgcolor: m3Tokens.primary }} />
                     )}
                     <ListItemText
                       primary={s.title}
                       title={s.title}
-                      slotProps={{ primary: { variant: 'body2', fontWeight: s.id === activeId || (s.status === 'idle' && isUnread(s)) ? 600 : 450, sx: { opacity: s.archived_at ? 0.6 : 1, lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' } } }}
+                      slotProps={{ primary: { variant: 'body2', fontWeight: s.id === activeId || (!isWorking(s) && isUnread(s)) ? 600 : 450, sx: { opacity: s.archived_at ? 0.6 : 1, lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' } } }}
                     />
                     {s.discord_thread_id && <ForumIcon titleAccess="Linked to Discord" sx={{ fontSize: 15, opacity: 0.7 }} />}
                     {s.archived_at && <ArchiveIcon titleAccess="Archived" sx={{ fontSize: 15, opacity: 0.7 }} />}

@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"chaski/internal/store"
@@ -18,6 +20,8 @@ type SessionActor struct {
 	sessionID uuid.UUID
 	observer  *tools.FileObserver
 	repeats   repeatGuard
+	// askedReason is set once the model was told to explain a call, until it does, so that it is told only once.
+	askedReason atomic.Bool
 
 	// turnMu is held for a whole turn or compaction.
 	turnMu sync.Mutex
@@ -49,6 +53,7 @@ func newSessionActor(mgr *Manager, sessionID uuid.UUID) *SessionActor {
 		mgr:       mgr,
 		sessionID: sessionID,
 		observer:  tools.NewFileObserver(),
+		repeats:   repeatGuard{look: mgr.tools.Look},
 		wake:      make(chan struct{}, 1),
 		idleSince: time.Now(),
 	}
@@ -62,7 +67,12 @@ func (a *SessionActor) enqueue(msg QueuedMessage) bool {
 		a.mu.Unlock()
 		return false
 	}
-	a.queue = append(a.queue, msg)
+	at := len(a.queue)
+	if msg.Steer { // ahead of messages that wait for the turn to end
+		for at = 0; at < len(a.queue) && (a.queue[at].resume || a.queue[at].Steer); at++ {
+		}
+	}
+	a.queue = slices.Insert(a.queue, at, msg)
 	if msg.fromPerson() {
 		a.held = false
 	}
@@ -109,6 +119,28 @@ func (a *SessionActor) CancelQueued(id string) bool {
 		}
 	}
 	return false
+}
+
+// takeSteering removes and returns the messages meant for the running turn.
+func (a *SessionActor) takeSteering() []QueuedMessage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || a.held {
+		return nil
+	}
+	var taken, rest []QueuedMessage
+	for _, msg := range a.queue {
+		if msg.Steer {
+			taken = append(taken, msg)
+		} else {
+			rest = append(rest, msg)
+		}
+	}
+	if len(taken) > 0 {
+		a.queue = rest
+		a.broadcastQueueLocked()
+	}
+	return taken
 }
 
 // InterruptQueued cancels the active turn and moves a waiting message to the front so it runs next.

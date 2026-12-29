@@ -14,6 +14,7 @@ type Summary struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
+	Version     string   `json:"version,omitempty"`
 	Icon        string   `json:"icon"`
 	Nav         string   `json:"nav"`
 	HasUI       bool     `json:"has_ui"`
@@ -51,6 +52,19 @@ func (m *Manager) List() ([]Summary, error) {
 	return list, nil
 }
 
+// Opens returns the extensions of the files that the enabled plugins show beside a chat.
+func (m *Manager) Opens() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var exts []string
+	for _, p := range m.plugins {
+		if m.on(p) {
+			exts = append(exts, p.manifest.Opens...)
+		}
+	}
+	return exts
+}
+
 // summariesLocked describes every plugin. taken maps the tool names in use to who has them.
 func (m *Manager) summariesLocked(taken map[string]string) []Summary {
 	out := make([]Summary, 0, len(m.plugins))
@@ -60,6 +74,7 @@ func (m *Manager) summariesLocked(taken map[string]string) []Summary {
 			ID:          p.id,
 			Name:        p.manifest.Name,
 			Description: p.manifest.Description,
+			Version:     p.manifest.Version,
 			Icon:        p.manifest.Icon,
 			Nav:         p.manifest.Nav,
 			HasUI:       p.uiPath != "",

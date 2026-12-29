@@ -214,7 +214,10 @@ func tokens(messages []store.WireMessage) int {
 
 // ServeHTTP implements the OpenAI chat completions and model list endpoints.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		return // the client gave up while sending, which is no malformed request
+	}
 	if r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/models") || strings.HasSuffix(r.URL.Path, "/model/info")) {
 		g.record(Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Raw: raw})
 		model := g.Model

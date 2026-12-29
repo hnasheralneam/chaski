@@ -1,5 +1,6 @@
 # Binaries & build artifacts
 /chaski
+/gateway
 /bin/
 web/dist/*
 !web/dist/.gitkeep
