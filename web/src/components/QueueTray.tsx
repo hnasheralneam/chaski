@@ -73,7 +73,7 @@ export function QueueTray({ queue, running, sending, onSend, onInterrupt, onEdit
 
   const contents = (q: QueuedMessage) => (
     <>
-      <Typography variant="caption" color="text.secondary" sx={{ mr: 1, flexShrink: 0 }}>{running ? 'Queued' : 'On hold'}</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ mr: 1, flexShrink: 0 }}>{!running ? 'On hold' : q.steer ? 'With the next tool call' : 'When finished'}</Typography>
       {editing?.id === q.id ? (
         <InputBase
           autoFocus

@@ -14,7 +14,7 @@ import { SearchField } from './SearchField';
 import { SectionedPage } from './SectionedPage';
 import { ServerLog } from './ServerLog';
 import { ServerStats } from './ServerStats';
-import { Choice, NumberStepper, PercentRow, Section, SettingGroup, SettingRow, SwitchRow } from './SettingRows';
+import { Choice, NumberStepper, PercentRow, Pick, Section, SettingGroup, SettingRow, SwitchRow } from './SettingRows';
 import { Loader } from './Shapes';
 import { SystemSetting } from './SystemSetting';
 import { UpdateSetting } from './UpdateSetting';
@@ -35,6 +35,9 @@ interface Props {
 }
 
 const TITLES: { value: Draft['titles']; label: string }[] = [{ value: 'start', label: 'First message' }, { value: 'completion', label: 'First answer' }, { value: 'off', label: 'Never' }];
+
+const STEP_CHECKS: { value: Draft['stepCheck']; label: string }[] = [{ value: 'off', label: 'Keep working without a limit' }, { value: 'remind', label: 'Remind the model to check its progress' }, { value: 'pause', label: 'Pause and wait for me' }];
+const STEPS_LABEL = { off: '', remind: 'Remind every this many steps', pause: 'Pause after this many steps' };
 
 export function SettingsView({ updates, plugins, version, focusSection, onSaved, onError, onLogout, onConfig, onUpdates, onStartChat }: Props) {
   const [saved, setSaved] = useState<Draft | null>(null);
@@ -200,8 +203,9 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
               </SwitchRow>
             </SettingGroup>
             <SettingGroup label="Long work">
-              <SettingRow wide title="Steps per turn" hint="The agent stops after this many model calls." control={(ids) => <NumberStepper {...ids} label="Steps per turn" value={draft.maxSteps} min={1} max={1000} step={5} onChange={(maxSteps) => set({ maxSteps })} />} />
-              <SwitchRow title="Keep going while the plan is unfinished" hint="At the step limit, Chaski goes on by itself if its plan moved and has items left, at most five times per message." checked={draft.autoContinue} onChange={(autoContinue) => set({ autoContinue })} />
+              <SettingRow wide title="During long runs" hint="Chaski always pauses when it keeps repeating itself." control={(ids) => <Pick {...ids} value={draft.stepCheck} options={STEP_CHECKS} placeholder="Choose" onChange={(v) => set({ stepCheck: v as Draft['stepCheck'] })} />} />
+              {draft.stepCheck !== 'off' && <SettingRow wide title={STEPS_LABEL[draft.stepCheck]} hint="A step is one answer from the model, usually with a tool call." control={(ids) => <NumberStepper {...ids} label={STEPS_LABEL[draft.stepCheck]} value={draft.maxSteps} min={1} max={1000} step={5} onChange={(maxSteps) => set({ maxSteps })} />} />}
+              {draft.stepCheck === 'pause' && <SwitchRow title="Keep going while the plan is unfinished" hint="Instead of pausing, Chaski goes on by itself if its plan moved and has items left, at most five times per message." checked={draft.autoContinue} onChange={(autoContinue) => set({ autoContinue })} />}
               <SettingRow wide title="Subagents at the same time" hint="The others wait for their turn." control={(ids) => <NumberStepper {...ids} label="Subagents at the same time" value={draft.maxSubagents} min={1} max={100} onChange={(maxSubagents) => set({ maxSubagents })} />} />
               <SwitchRow title="Continue sessions stopped by restart" hint="When Chaski starts back up, sessions interrupted by a restart pick up where they left off." checked={draft.autoResume} onChange={(autoResume) => set({ autoResume })} />
             </SettingGroup>

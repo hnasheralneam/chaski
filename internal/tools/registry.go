@@ -138,6 +138,9 @@ func NewRegistry(cfg *config.Config, st *store.Store, w *wiki.Manager, bl *blobs
 	return r
 }
 
+// Look returns how an image looks, to compare it with others.
+func (r *Registry) Look(img store.Attachment) (blobs.Look, error) { return r.blobs.Look(img) }
+
 // Register adds a built-in tool. Packages that need the registry's callers, such as subagents, register their own.
 func (r *Registry) Register(name string, h Handler) {
 	r.builtins[name] = h

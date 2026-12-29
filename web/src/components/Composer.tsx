@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, Button, ButtonBase, IconButton, InputBase, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, ButtonGroup, IconButton, InputBase, ListItemText, Menu, MenuItem, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import AttachIcon from '@mui/icons-material/Add';
+import MoreIcon from '@mui/icons-material/ExpandMore';
 import SendIcon from '@mui/icons-material/ArrowUpward';
 import GoalIcon from '@mui/icons-material/FlagOutlined';
 import AsideIcon from '@mui/icons-material/QuestionAnswerOutlined';
@@ -14,7 +15,14 @@ import { Attachments } from './Attachments';
 
 const COMMAND_ICONS = { btw: AsideIcon, goal: GoalIcon };
 
-export type SendMode = 'queue' | 'interrupt';
+export type SendMode = 'queue' | 'steer' | 'interrupt';
+
+/** The ways to send a message while Chaski works. */
+const WHILE_BUSY: { mode: SendMode; label: string; keys: string }[] = [
+  { mode: 'steer', label: 'With the next tool call', keys: 'Enter' },
+  { mode: 'queue', label: 'When Chaski finishes', keys: 'Alt+Enter' },
+  { mode: 'interrupt', label: 'Stop and send now', keys: 'Alt+Shift+Enter' },
+];
 
 interface Props {
   /** Where the unsent message is kept: the session's ID, or NEW_SESSION. Fixed while mounted. */
@@ -45,6 +53,7 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // Continue a restored draft at its end.
@@ -112,7 +121,7 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
         fullWidth
         multiline
         maxRows={10}
-        placeholder={dragging ? 'Drop files to attach them' : busy ? 'Queue a follow-up' : 'Message Chaski'}
+        placeholder={dragging ? 'Drop files to attach them' : busy ? 'Add to what Chaski is doing' : 'Message Chaski'}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach([...e.clipboardData.files]); } }}
@@ -120,13 +129,9 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
         onKeyDown={(e) => {
           if (e.key === 'Tab' && !e.shiftKey && completing) { e.preventDefault(); complete(suggested[0].name); return; }
           if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-          if (e.shiftKey && e.altKey) {
-            e.preventDefault();
-            submit(busy ? 'interrupt' : 'queue');
-          } else if (!e.shiftKey) {
-            e.preventDefault();
-            submit('queue');
-          }
+          if (e.shiftKey && !e.altKey) return;
+          e.preventDefault();
+          submit(!busy ? 'queue' : !e.altKey ? 'steer' : e.shiftKey ? 'interrupt' : 'queue');
         }}
         sx={{ px: 1.25, py: 0.5, fontSize: 16 }}
       />
@@ -140,30 +145,23 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
           {options}
         </Stack>
         <Stack direction="row" alignItems="center" spacing={0.25} sx={{ ml: 'auto', flexShrink: 0 }}>
-          {busy && canSend && !command && (
-            <Tooltip title="Stop the current run and send this now">
-              <Button size="small" color="error" sx={{ whiteSpace: 'nowrap' }} onClick={() => submit('interrupt')}>Stop &amp; send now</Button>
-            </Tooltip>
-          )}
           {busy && (
             <Tooltip title="Stop">
               <IconButton aria-label="Stop" onClick={onStop} sx={{ width: 44, height: 40, borderRadius: '14px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer } }}><StopIcon fontSize="small" /></IconButton>
             </Tooltip>
           )}
           {(!busy || canSend) && (
-            <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? 'Queue message for when Chaski finishes (Enter)' : 'Send (Enter)'}>
+            <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? '' : 'Send (Enter)'}>
               <span>
                 {busy && !command ? (
-                  <Button
-                    variant="contained"
-                    aria-label="Queue message"
-                    disabled={!canSend}
-                    onClick={() => submit('queue')}
-                    endIcon={<SendIcon fontSize="small" />}
-                    sx={{ ml: 0.5, height: 40, px: 1.75, borderRadius: '20px', bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent }, '&.Mui-disabled': { bgcolor: m3Tokens.surfaceContainerHighest, color: m3Tokens.outline } }}
-                  >
-                    Queue
-                  </Button>
+                  <ButtonGroup variant="contained" disableElevation sx={{ ml: 0.5, height: 40, '& .MuiButton-root': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent } }, '& > :first-of-type': { borderRadius: '20px 0 0 20px' }, '& > :last-of-type': { borderRadius: '0 20px 20px 0', px: 0.5, minWidth: 36 } }}>
+                    <Tooltip title="Send with the next tool call (Enter)">
+                      <Button aria-label="Send with the next tool call" onClick={() => submit('steer')}><SendIcon fontSize="small" /></Button>
+                    </Tooltip>
+                    <Tooltip title="When to send">
+                      <Button aria-label="When to send" aria-haspopup="menu" onClick={(e) => setMenu(e.currentTarget)}><MoreIcon fontSize="small" /></Button>
+                    </Tooltip>
+                  </ButtonGroup>
                 ) : (
                   <IconButton
                     aria-label={sendLabel ? sendLabel : 'Send message'}
@@ -179,6 +177,14 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
           )}
         </Stack>
       </Stack>
+      <Menu anchorEl={menu} open={Boolean(menu) && busy} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        {WHILE_BUSY.map(({ mode, label, keys }) => (
+          <MenuItem key={mode} onClick={() => { setMenu(null); submit(mode); }}>
+            <ListItemText sx={{ mr: 3 }}>{label}</ListItemText>
+            <Typography variant="caption" color="text.secondary">{keys}</Typography>
+          </MenuItem>
+        ))}
+      </Menu>
     </Paper>
   );
 }

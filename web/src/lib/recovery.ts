@@ -11,6 +11,8 @@ export interface Ending {
   failed: boolean;
   /** Plan items the turn left unfinished when it reached the step limit. */
   planLeft?: number;
+  /** It paused because of the step limit. */
+  stepLimit?: boolean;
 }
 
 /** A queued message the server could not send before it stopped. */
@@ -27,14 +29,16 @@ export function noticeText(message: string): string {
 }
 
 function noticeEnding(ev: SessionEvent): Ending | undefined {
-  const { message = '', problem, detail, plan_left: planLeft } = ev.payload;
-  const paused = problem === 'paused' || /^Paused after \d+ steps/.test(message);
+  const { message = '', problem, detail, plan_left: planLeft, step_limit } = ev.payload;
+  const stepLimit = Boolean(step_limit) || /^Paused after \d+ steps/.test(message);
+  const paused = problem === 'paused' || stepLimit;
   if (!problem && !paused) return undefined;
   return {
     seq: ev.seq,
     title: noticeText(message),
     hint: planLeft ? `${planLeft} plan ${planLeft === 1 ? 'item is' : 'items are'} left. ${KEPT}` : KEPT,
     planLeft,
+    stepLimit,
     detail,
     failed: !paused && problem !== 'truncated',
   };

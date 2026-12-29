@@ -41,7 +41,9 @@ export interface Settings {
   codex_gateway: boolean;
   auto_title_mode: 'start' | 'completion' | 'off';
   max_steps: number;
-  /** Go on past max_steps while the plan has unfinished items. */
+  /** What a turn does every max_steps steps. */
+  step_check: 'off' | 'remind' | 'pause';
+  /** Go on past a pause at max_steps while the plan has unfinished items. */
   auto_continue: boolean;
   max_subagents: number;
   compaction_threshold: number;
@@ -137,6 +139,7 @@ export interface Draft {
   codexGateway: boolean;
   titles: Settings['auto_title_mode'];
   maxSteps: string;
+  stepCheck: Settings['step_check'];
   autoContinue: boolean;
   maxSubagents: string;
   thresholdPct: string;
@@ -159,6 +162,7 @@ export const toDraft = (s: Settings): Draft => ({
   codingAlias: s.coding_agent_model_alias,
   titles: s.auto_title_mode,
   maxSteps: String(s.max_steps),
+  stepCheck: s.step_check,
   autoContinue: s.auto_continue,
   maxSubagents: String(s.max_subagents),
   thresholdPct: String(Math.round(s.compaction_threshold * 1000) / 10),
@@ -203,7 +207,8 @@ export function toSettings(d: Draft): Settings {
     codex_gateway: d.codexGateway,
     coding_agent_model_alias: d.codingAlias.trim(),
     auto_title_mode: d.titles,
-    max_steps: whole('Steps per turn', d.maxSteps),
+    max_steps: whole('Steps', d.maxSteps),
+    step_check: d.stepCheck,
     auto_continue: d.autoContinue,
     max_subagents: whole('Subagents at the same time', d.maxSubagents),
     compaction_threshold: share('The compaction threshold', d.thresholdPct),
@@ -243,7 +248,7 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   Updates: 'installed version release git main automatic patches pin upgrade check for updates',
   Appearance: 'theme dark light system color shades accent chaski start page picture backdrop bing nasa daily sidebar hide plugins',
   Models: 'endpoints providers api key base url default model coding agent fallback chain context tokens alias text only vision claude code codex gateway retry',
-  Sessions: 'name sessions automatically title steps per turn max steps subagents keep going auto continue restart resume plan thinking thought memory remember lasting facts wiki user',
+  Sessions: 'name sessions automatically title during long runs step limit remind pause max steps subagents keep going auto continue restart resume plan thinking thought memory remember lasting facts wiki user',
   Notifications: 'play sound approval notify browser alert',
   Discord: 'bot token channel id thread slash commands approval buttons connect disconnect',
   Permissions: 'approval rules allow ask deny tool matches regular expression regex reason full access',

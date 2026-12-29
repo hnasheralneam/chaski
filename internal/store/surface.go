@@ -41,6 +41,8 @@ type SurfaceEntry struct {
 	// Said is what a user message says without the context sent along with it. For a checkpoint it is the request the
 	// agent was still working on.
 	Said string
+	// Steered marks a user message that was sent for a running turn, so it adds to an earlier request.
+	Steered bool
 }
 
 type Surface struct {
@@ -65,6 +67,7 @@ type textPayload struct {
 	Attachments []Attachment   `json:"attachments,omitempty"`
 
 	Note         string            `json:"note,omitempty"`
+	Steered      bool              `json:"steered,omitempty"`
 	Instructions map[string]string `json:"instructions,omitempty"`
 }
 
@@ -170,7 +173,7 @@ func BuildSurface(events []Event) *Surface {
 				said += "\n\n" + p.Note
 			}
 			entries = append(entries, SurfaceEntry{
-				Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind, Said: said,
+				Seq: ev.Seq, EndSeq: ev.Seq, Kind: ev.Kind, Said: said, Steered: p.Steered,
 				Message: WireMessage{Role: "user", Content: content, Images: imagesOf(p.Attachments)},
 			})
 

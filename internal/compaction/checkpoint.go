@@ -3,6 +3,7 @@ package compaction
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"chaski/internal/store"
@@ -140,10 +141,11 @@ func quote(step []store.SurfaceEntry) string {
 	return strings.Join(lines, "\n")
 }
 
-// currentRequest returns what the user asked for if the agent is still working on it and only span says so.
+// currentRequest returns what the user asked for if the agent is still working on it and only span says so. Messages sent
+// while it worked add to the request rather than replace it; at is where the request begins.
 func currentRequest(span, rest []store.SurfaceEntry) (request string, at int) {
 	for _, e := range rest {
-		if e.Kind == store.KindUserMessage || e.Message.Role == "assistant" && len(e.Message.ToolCalls) == 0 {
+		if e.Kind == store.KindUserMessage && !e.Steered || e.Message.Role == "assistant" && len(e.Message.ToolCalls) == 0 {
 			return "", -1
 		}
 	}
@@ -151,12 +153,22 @@ func currentRequest(span, rest []store.SurfaceEntry) (request string, at int) {
 	if len(rest) == 0 && last.Message.Role == "assistant" && len(last.Message.ToolCalls) == 0 {
 		return "", -1 // finished
 	}
+	var said []string
+	at = -1
 	for i := len(span) - 1; i >= 0; i-- {
-		if k := span[i].Kind; k == store.KindUserMessage || k == store.KindCompactionSum {
-			return store.CutMiddle(span[i].Said, requestHead, requestTail, "[… shortened …]"), i
+		if k := span[i].Kind; k != store.KindUserMessage && k != store.KindCompactionSum {
+			continue
+		}
+		at = i
+		if span[i].Said != "" {
+			said = append(said, span[i].Said)
+		}
+		if !span[i].Steered {
+			break
 		}
 	}
-	return "", -1
+	slices.Reverse(said)
+	return store.CutMiddle(strings.Join(said, "\n\n"), requestHead, requestTail, "[… shortened …]"), at
 }
 
 // openTodos writes down the agent's task list word for word, so a summary cannot lose track of the work.

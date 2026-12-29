@@ -24,7 +24,7 @@ func TestSamePlanWithoutActionPauses(t *testing.T) {
 	var g repeatGuard
 	step := func(i int, plan, thought string, kind callKind, res tools.Result) (note, problem string) {
 		g.announce(plan, thought)
-		note = g.note(namedCall("grep", fmt.Sprint(i)), kind, fmt.Sprint("new line ", i), res)
+		note = g.note(namedCall("grep", fmt.Sprint(i)), kind, fmt.Sprint("new line ", i), res, false)
 		return note, g.endStep()
 	}
 	for _, thinks := range []bool{false, true} {
@@ -91,13 +91,13 @@ func TestStepsWithoutNewsPause(t *testing.T) {
 	}
 	for name, step := range map[string]func(g *repeatGuard, i int) string{
 		"a missing page under ever new addresses": func(g *repeatGuard, i int) string {
-			return g.note(namedCall("web_read", fmt.Sprint("?utm=", i)), looksUp, missing, tools.Result{})
+			return g.note(namedCall("web_read", fmt.Sprint("?utm=", i)), looksUp, missing, tools.Result{}, false)
 		},
 		"shifting ranges of a file that was read": func(g *repeatGuard, i int) string {
 			if i == 1 {
-				return g.note(namedCall("read", "all"), looksUp, numbered(1, 100), tools.Result{})
+				return g.note(namedCall("read", "all"), looksUp, numbered(1, 100), tools.Result{}, false)
 			}
-			return g.note(namedCall("execute", fmt.Sprint("sed ", i)), runsCommand, numbered(i, i+20), tools.Result{})
+			return g.note(namedCall("execute", fmt.Sprint("sed ", i)), runsCommand, numbered(i, i+20), tools.Result{}, false)
 		},
 	} {
 		if reminders, paused := run(40, step); reminders != 2 || paused != stallPause+1 {
@@ -106,22 +106,22 @@ func TestStepsWithoutNewsPause(t *testing.T) {
 	}
 	for name, step := range map[string]func(g *repeatGuard, i int) string{
 		"actions that all answer the same": func(g *repeatGuard, i int) string {
-			return g.note(namedCall("browser", fmt.Sprint(i)), acts, "Active window: Editor", tools.Result{})
+			return g.note(namedCall("browser", fmt.Sprint(i)), acts, "Active window: Editor", tools.Result{}, false)
 		},
 		"commands that only say ok": func(g *repeatGuard, i int) string {
-			return g.note(namedCall("execute", fmt.Sprint(i)), runsCommand, "ok\n", tools.Result{})
+			return g.note(namedCall("execute", fmt.Sprint(i)), runsCommand, "ok\n", tools.Result{}, false)
 		},
 		"new images with the same text": func(g *repeatGuard, i int) string {
-			return g.note(namedCall("shot", fmt.Sprint(i)), looksUp, "shot", tools.Result{Images: []store.Attachment{{SHA256: fmt.Sprint(i)}}})
+			return g.note(namedCall("shot", fmt.Sprint(i)), looksUp, "shot", tools.Result{Images: []store.Attachment{{SHA256: fmt.Sprint(i)}}}, false)
 		},
 		"one new line now and then": func(g *repeatGuard, i int) string {
-			return g.note(namedCall("grep", fmt.Sprint(i)), looksUp, missing+fmt.Sprint("\nhit ", i/4), tools.Result{})
+			return g.note(namedCall("grep", fmt.Sprint(i)), looksUp, missing+fmt.Sprint("\nhit ", i/4), tools.Result{}, false)
 		},
 		"a compaction in between": func(g *repeatGuard, i int) string {
 			if i%4 == 0 {
 				g.forget()
 			}
-			return g.note(namedCall("read", fmt.Sprint(i)), looksUp, missing, tools.Result{})
+			return g.note(namedCall("read", fmt.Sprint(i)), looksUp, missing, tools.Result{}, false)
 		},
 	} {
 		if reminders, paused := run(40, step); reminders != 0 || paused != 0 {

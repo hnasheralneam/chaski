@@ -2,9 +2,11 @@ package agent
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
 
+	"chaski/internal/blobs"
 	"chaski/internal/config"
 	"chaski/internal/store"
 	"chaski/internal/tools"
@@ -43,7 +45,7 @@ func TestRepeatGuardIgnoresProgress(t *testing.T) {
 		var g repeatGuard
 		for i := range 30 {
 			text, res := result(i)
-			if note := g.note(tc, looksUp, text, res); note != "" || g.endStep() != "" {
+			if note := g.note(tc, looksUp, text, res, false); note != "" || g.endStep() != "" {
 				t.Fatalf("%s: call %d was flagged: %q", name, i, note)
 			}
 			if between != nil {
@@ -65,18 +67,18 @@ func TestRepeatGuardIgnoresProgress(t *testing.T) {
 		return e
 	}
 	quiet("edits in between", same, func(g *repeatGuard, i int) {
-		g.note(edit(fmt.Sprint(i)), acts, "ok", change(i))
+		g.note(edit(fmt.Sprint(i)), acts, "ok", change(i), false)
 	})
 	quiet("real work in between", same, func(g *repeatGuard, i int) {
 		for k := range 3 {
-			g.note(edit("read"), looksUp, strings.Repeat("x", i)+strings.Repeat("y", k), tools.Result{})
+			g.note(edit("read"), looksUp, strings.Repeat("x", i)+strings.Repeat("y", k), tools.Result{}, false)
 		}
 	})
 
 	var g repeatGuard
 	reminded := false
 	for i := range 12 { // the same two edits, back and forth
-		reminded = strings.Contains(g.note(edit(fmt.Sprint(i%2)), acts, "ok", change(i%2)), "back and forth") || reminded
+		reminded = strings.Contains(g.note(edit(fmt.Sprint(i%2)), acts, "ok", change(i%2), false), "back and forth") || reminded
 	}
 	if !reminded || g.endStep() == "" {
 		t.Fatal("repeated edits are a loop too")
@@ -92,19 +94,90 @@ func TestRepeatGuardIgnoresProgress(t *testing.T) {
 		}
 		t.Fatalf("%s: not noticed in %d steps", name, most)
 	}
-	loops("a cycle of six calls", 36, func(g *repeatGuard, i int) { g.note(edit(fmt.Sprint(i%6)), looksUp, "FAIL", tools.Result{}) })
+	loops("a cycle of six calls", 36, func(g *repeatGuard, i int) { g.note(edit(fmt.Sprint(i%6)), looksUp, "FAIL", tools.Result{}, false) })
 	loops("a clock in the output", 20, func(g *repeatGuard, i int) {
-		g.note(tc, looksUp, fmt.Sprintf("FAIL in %d ms", 100+i*7), tools.Result{})
+		g.note(tc, looksUp, fmt.Sprintf("FAIL in %d ms", 100+i*7), tools.Result{}, false)
 	})
 	loops("a check between two edits", 24, func(g *repeatGuard, i int) {
 		if i%2 == 0 {
-			g.note(edit(fmt.Sprint(i)), acts, "ok", change(i/2%2))
+			g.note(edit(fmt.Sprint(i)), acts, "ok", change(i/2%2), false)
 		} else {
-			g.note(tc, looksUp, "FAIL", tools.Result{})
+			g.note(tc, looksUp, "FAIL", tools.Result{}, false)
 		}
 	})
 	loops("one flip in each round of a goal", 12, func(g *repeatGuard, i int) {
 		g.begin("goal")
-		g.note(edit(fmt.Sprint(i)), acts, "ok", change(i%2))
+		g.note(edit(fmt.Sprint(i)), acts, "ok", change(i%2), false)
 	})
+}
+
+func TestRepeatGuardWatchesTheScreen(t *testing.T) {
+	// The first letter of a picture's hash says what it looks like; the rest is a clock.
+	guard := func() *repeatGuard {
+		return &repeatGuard{look: func(a store.Attachment) (l blobs.Look, err error) {
+			img := image.NewGray(image.Rect(0, 0, 64, 40))
+			for i := range img.Pix {
+				img.Pix[i] = a.SHA256[0]
+			}
+			return blobs.LookOf(img), nil
+		}}
+	}
+	click := func(g *repeatGuard, args string, look, i int) string {
+		var tc store.WireToolCall
+		tc.Function.Name, tc.Function.Arguments = "computer", args
+		shot := store.Attachment{SHA256: string([]byte{byte(look)}) + fmt.Sprint(i)}
+		return g.note(tc, acts, "Active window: x", tools.Result{Images: []store.Attachment{shot}}, false)
+	}
+	g, reminded := guard(), 0
+	for i := range screenPause {
+		if g.loop {
+			t.Fatalf("paused at %d", i)
+		}
+		if strings.Contains(click(g, fmt.Sprintf(`{"action":"click","x":%d}`, i), 'A', i), "looking the same") {
+			reminded++
+		}
+	}
+	if reminded != 2 || !g.loop {
+		t.Fatalf("clicks without effect: %d reminders, looping %v", reminded, g.loop)
+	}
+	g = guard()
+	for i := range 40 { // every click opens something else
+		if note := click(g, fmt.Sprintf(`{"action":"click","x":%d}`, i), 10+i*6, i); note != "" || g.loop {
+			t.Fatalf("progress was flagged at %d: %q", i, note)
+		}
+	}
+	g = guard()
+	for i := range 40 { // typing changes little to be seen, but each text is new
+		if note := click(g, fmt.Sprintf(`{"text":"%s"}`, strings.Repeat("a", i)), 'A', i); note != "" || g.loop {
+			t.Fatalf("typing was flagged at %d: %q", i, note)
+		}
+	}
+}
+
+func TestRepeatGuardCountsEqualFailures(t *testing.T) {
+	try := func(text string, failed bool) (reminders int, paused bool) {
+		var g repeatGuard
+		for i := range failurePause {
+			var tc store.WireToolCall
+			tc.Function.Name, tc.Function.Arguments = "execute", fmt.Sprint("variation ", i)
+			if strings.Contains(g.note(tc, looksUp, text, tools.Result{}, failed), "same way") {
+				reminders++
+			}
+		}
+		return reminders, g.loop
+	}
+	for _, c := range []struct {
+		text   string
+		failed bool
+		want   int
+	}{
+		{"connection refused\n[exit error: exit status 7]", false, 2},
+		{"Error: no such tool", true, 2},
+		{"\n[exit error: exit status 1]", false, 0}, // a search without matches
+		{"ok", false, 0},
+	} {
+		if n, paused := try(c.text, c.failed); n != c.want || paused != (c.want > 0) {
+			t.Errorf("%q: %d reminders, paused %v", c.text, n, paused)
+		}
+	}
 }

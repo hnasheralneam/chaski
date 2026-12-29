@@ -547,7 +547,6 @@ export function App() {
                   defaults={{ model_alias: config?.settings.default_alias ?? '', effort: '', approval: 'ask', workspace_path: config?.system.workspace_path ?? '' }}
                   effortLevels={config?.effort_levels ?? {}}
                   showThinking={config?.settings.show_thinking ?? false}
-                  autoContinue={config?.settings.auto_continue ?? true}
                   focusSeq={focusSeq}
                   siteFocus={siteFocus}
                   offerComputerApp={Boolean(config) && !config?.system.managed && acceptsComputers(location.hostname)}
