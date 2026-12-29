@@ -135,11 +135,12 @@ func TestStalledTurnPausesAndContinuesWithAWarning(t *testing.T) {
 		if strings.Contains(r.last().Content, loopResumePrompt) {
 			return text("I am blocked by the missing file.")
 		}
-		return call("read", fmt.Sprintf(`{"path":"missing.txt","offset":%d}`, n))
+		// Two files in turn, or the pause for calls that fail alike would come first.
+		return call("read", fmt.Sprintf(`{"path":"missing-%c.txt","offset":%d}`, 'a'+n%2, n))
 	})
 	ctx := context.Background()
 	r := h.mgr.Run(ctx, h.sess.ID, "go", "web")
-	if r.Status != TurnPaused || !r.Looped || r.Problem != stallProblem || len(h.reqs) != stallPause+1 {
+	if r.Status != TurnPaused || !r.Looped || r.Problem != stallProblem || len(h.reqs) != stallPause+2 {
 		t.Fatalf("result = %+v after %d requests", r, len(h.reqs))
 	}
 	if evs := h.waitFor(store.KindSystemNotice, stallProblem); count(evs, store.KindToolResult, "nothing you had not already seen") != 2 {
