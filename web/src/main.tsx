@@ -4,6 +4,14 @@ import '@fontsource-variable/google-sans-flex/rond.css';
 import '@fontsource-variable/google-sans-code/wght.css';
 import { App } from './App';
 import { AppTheme } from './theme/AppTheme';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { reloadForNewBuild } from './lib/chunkReload';
+
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadForNewBuild()) {
+    event.preventDefault();
+  }
+});
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -14,7 +22,9 @@ if ('serviceWorker' in navigator) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppTheme>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </AppTheme>
   </StrictMode>
 );

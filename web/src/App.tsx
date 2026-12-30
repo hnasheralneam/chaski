@@ -29,6 +29,7 @@ import { ChatPage } from './components/ChatPage';
 import { NoticePanel } from './components/NoticePanel';
 import { AuthDialog } from './components/AuthDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Loader } from './components/Shapes';
 
 const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
@@ -635,52 +636,64 @@ export function App() {
                   )}
                   {visitedViews.has('tasks') && (
                     <ViewSlot active={view === 'tasks'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />
-                      </Suspense>
+                      <ErrorBoundary resetKey={view}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <TasksView models={models} modelLabels={modelLabels} version={live.schedulesVersion} onOpen={openChat} attempt={attempt} onError={onError} />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   )}
                   {visitedViews.has('usage') && (
                     <ViewSlot active={view === 'usage'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />
-                      </Suspense>
+                      <ErrorBoundary resetKey={view}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <UsageView modelNames={modelNames} onOpen={(id, seq) => openSession(id, seq, true)} onError={onError} />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   )}
                   {visitedViews.has('wiki') && (
                     <ViewSlot active={view === 'wiki'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <WikiView isMobile={isMobile} onError={onError} />
-                      </Suspense>
+                      <ErrorBoundary resetKey={view}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <WikiView isMobile={isMobile} onError={onError} />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   )}
                   {visitedViews.has('tools') && (
                     <ViewSlot active={view === 'tools'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />
-                      </Suspense>
+                      <ErrorBoundary resetKey={view}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <ConfigView plugins={plugins} onPluginsChange={setPlugins} onOpenPlugin={(id) => navigate('plugin', id)} onError={onError} />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   )}
                   {visitedViews.has('settings') && (
                     <ViewSlot active={view === 'settings'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} onStartChat={startPluginChat} />
-                      </Suspense>
+                      <ErrorBoundary resetKey={view}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <SettingsView updates={canSeeUpdates ? updates : undefined} plugins={plugins} version={live.settingsVersion} focusSection={settingsFocus} onSaved={() => { setToast('Settings saved'); loadConfig(); }} onError={onError} onLogout={canLogout ? logout : undefined} onConfig={applyConfig} onUpdates={setUpdates} onStartChat={startPluginChat} />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   )}
                   {visitedPlugins.map((pid) => (
                     <ViewSlot key={pid} active={view === 'plugin' && pluginId === pid} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <PluginView
-                          pluginId={pid}
-                          plugin={plugins.find((p) => p.id === pid)}
-                          onStartChat={startPluginChat}
-                          onDraft={draftChat}
-                          onToast={setToast}
-                          onPalette={openPalette}
-                          onError={onError}
-                        />
-                      </Suspense>
+                      <ErrorBoundary resetKey={`${view}:${pluginId ?? ''}`}>
+                        <Suspense fallback={<ViewFallback />}>
+                          <PluginView
+                            pluginId={pid}
+                            plugin={plugins.find((p) => p.id === pid)}
+                            onStartChat={startPluginChat}
+                            onDraft={draftChat}
+                            onToast={setToast}
+                            onPalette={openPalette}
+                            onError={onError}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
                     </ViewSlot>
                   ))}
                 </>
