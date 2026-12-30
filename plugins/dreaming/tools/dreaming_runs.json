@@ -1,0 +1,14 @@
+{
+  "name": "dreaming_runs",
+  "description": "List recent dreaming runs (when, status, model, sessions scanned, issues). Pass run_id for that run's session summaries, warnings, and recommendation ids.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "runs"],
+  "timeout_sec": 30,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "run_id": {"type": "integer", "description": "Show details for this run"},
+      "limit": {"type": "integer", "description": "How many runs to list (default 20)"}
+    }
+  }
+}

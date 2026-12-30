@@ -1,0 +1,9 @@
+{
+  "name": "Dreaming",
+  "version": "0.2.0",
+  "description": "Uses a Chaski scheduled task to review quiet sessions and automatically apply safe wiki updates (holding risky changes for review).",
+  "icon": "nightlight",
+  "nav": "Dreaming",
+  "ui": "ui/index.html",
+  "env": ["AUTH_TOKEN"]
+}

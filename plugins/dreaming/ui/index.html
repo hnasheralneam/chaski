@@ -1,0 +1,462 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Dreaming</title>
+<style>
+  *{box-sizing:border-box} body{padding:18px;max-width:1100px;margin:auto} button,select,input{font:inherit}
+  button{border:1px solid var(--border);background:var(--surface-high);color:var(--fg);border-radius:10px;padding:7px 12px;cursor:pointer}
+  button:hover{filter:brightness(1.06)} button:disabled{opacity:.45;cursor:default} button.danger{color:var(--error)}
+  button.primary{background:var(--primary);color:var(--on-primary);border-color:transparent}
+  select{color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:7px 10px}
+  h1{font-size:20px;margin:0} h2{font-size:15px;margin:0}.muted{color:var(--muted)}
+  .header,.row,.actions{display:flex;gap:8px;align-items:center}.header{justify-content:space-between;margin-bottom:12px}
+  .grow{flex:1;min-width:0}
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;margin-top:12px}
+  .status{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+  .chip{display:inline-flex;gap:6px;align-items:center}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--muted)}
+  .dot.ok{background:var(--primary)} .dot.err{background:var(--error)} .dot.run{background:var(--accent)}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .controls label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+  .error{color:var(--error);white-space:pre-wrap;font-size:13px;margin-top:8px}
+  .warnings{color:var(--accent);white-space:pre-wrap;font-size:13px;margin-top:6px}
+  .section-head{display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px}
+  .entries{border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .entry{display:grid;grid-template-columns:150px 84px minmax(0,1.4fr) 58px 58px 58px 62px;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);font-size:13px}
+  .entry:last-child{border-bottom:0}.entry.head{background:var(--surface-high);font-size:12px;color:var(--muted)}
+  .entry.row-btn{cursor:pointer}.entry.row-btn:hover{background:var(--surface-high)}
+  .entry .num{text-align:right;color:var(--muted);font-size:12px}
+  .tag{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--border);display:inline-block}
+  .tag.ok{color:var(--primary);border-color:var(--primary)} .tag.err{color:var(--error);border-color:var(--error)}
+  .tag.run{color:var(--accent);border-color:var(--accent)} .tag.create{color:var(--primary);border-color:var(--primary)}
+  .tag.edit{color:var(--accent);border-color:var(--accent)}
+  .run-detail{grid-column:1/-1;padding:4px 0 10px;font-size:13px}
+  .run-detail pre,.preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:var(--bg);padding:10px;border-radius:10px;margin:8px 0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+  .card{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--surface)}
+  .card .card-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .card .slug{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+  .card .rationale{margin-top:6px;font-size:13px}
+  .card .actions{margin-top:10px}
+  .diff-box{border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-top:6px;background:var(--bg)}
+  .diff-stats{display:flex;gap:10px;align-items:center;font-size:11.5px;color:var(--muted);padding:5px 10px;background:var(--surface-high);border-bottom:1px solid var(--border);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .diff-stats .add{color:var(--primary)}.diff-stats .del{color:var(--error)}
+  .diff-lines{overflow:auto;max-height:340px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.55}
+  .diff-line{display:flex;white-space:pre-wrap;overflow-wrap:anywhere}
+  .diff-line .no{flex:0 0 34px;text-align:right;padding-right:8px;color:var(--muted);user-select:none;font-size:11px;border-right:1px solid var(--border);opacity:.75}
+  .diff-line .txt{padding:0 10px;flex:1;min-width:0}
+  .diff-line.ctx .txt{color:var(--muted)}
+  .diff-line.del{background:color-mix(in srgb,var(--error) 12%,transparent)}
+  .diff-line.del .txt{color:var(--error)}
+  .diff-line.ins{background:color-mix(in srgb,var(--primary) 14%,transparent)}
+  .diff-line.ins .txt{color:var(--primary)}
+  .diff-gap{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11.5px;padding:2px 10px;background:var(--surface-high);border-top:1px dashed var(--border);border-bottom:1px dashed var(--border);cursor:pointer;user-select:none}
+  .diff-gap:hover{color:var(--fg)}
+  .diff-empty{padding:10px;color:var(--muted);font-size:12.5px}
+  .diff-label{font-size:11px;color:var(--muted);margin:8px 0 3px}
+  .empty{text-align:center;padding:22px;color:var(--muted);border:1px dashed var(--border);border-radius:12px}
+  details.decided{margin-top:8px}
+  summary{cursor:pointer;color:var(--muted);font-size:13px}
+  @media(max-width:720px){.entry{grid-template-columns:110px 70px minmax(0,1fr) 54px}.entry .hide-narrow{display:none}.header{align-items:flex-start;gap:10px}}
+  /* Material 3 Expressive */
+  :root{--mono:"Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace}
+  body{max-width:1100px;padding:8px 24px 32px;font:14px/1.5 "Google Sans Flex","Roboto",system-ui,sans-serif}
+  h1{font-size:24px} h2{font-size:18px}
+  button{min-height:40px;padding:6px 20px;border:0;border-radius:20px;font-weight:600} button:hover{filter:none}
+  button:active{border-radius:10px} button.danger{background:none;color:var(--error)} button.danger:hover{background:var(--error-container);color:var(--on-error-container)}
+  button.primary{background:var(--action);color:var(--on-action)}
+  input:not([type=checkbox]),textarea,select{border:1px solid var(--outline);border-radius:14px;background-color:transparent;min-height:40px;padding:8px 14px}
+  select,.deck-toolbar select{padding-right:36px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-size:5px 5px;background-position:right 19px center,right 14px center;background-repeat:no-repeat}
+  .header h1{display:none} /* the app shows the name above the page */
+  .panel{border:0;border-radius:24px;padding:20px;margin-top:16px}
+  .empty{border:0;border-radius:20px;background:var(--surface);padding:48px 24px;font-size:15px}
+  .error:not(:empty):not(span){padding:12px 18px;margin:8px 0;border-radius:16px;background:var(--error-container);color:var(--on-error-container);font-size:14px}
+  pre{border-radius:14px;padding:14px 16px;font-family:var(--mono)}
+  .entries{border:0;border-radius:20px;display:grid;gap:2px} .entries>div:not(.entry){display:grid;gap:2px}
+  .entry{border:0;border-radius:6px;background:var(--surface);padding:12px 18px} 
+  .entry.head{background:var(--surface-high)} .entry.row-btn:hover{background:var(--surface-high)}
+  .tag{border:0;border-radius:10px;padding:3px 10px;font-weight:600;background:var(--surface-high)}
+  .tag.ok,.tag.create{background:var(--secondary-container);color:var(--on-secondary-container)} .tag.err{background:var(--error-container);color:var(--on-error-container)}
+  .tag.run,.tag.edit{background:var(--primary-container);color:var(--on-primary-container)}
+  .card{border:0;border-radius:20px;padding:18px 20px} .card .slug,.diff-stats,.diff-lines{font-family:var(--mono)}
+  .diff-box{border:0;border-radius:14px} .diff-stats{border:0;padding:8px 14px}
+  .dot.ok{background:var(--accent)} .controls{gap:16px;margin-top:16px} .controls label{gap:8px;font-size:14px} .status{font-size:13px}
+  .section-head{margin:28px 0 10px}
+</style></head>
+<body>
+  <div class="header">
+    <div><h1>Dreaming</h1><div class="muted">Scans your sessions, summarizes them, and automatically applies safe wiki updates (risky ones wait for review).</div></div>
+    <button id="refresh">Refresh</button>
+  </div>
+
+  <section class="panel">
+    <div id="status" class="status">Loading…</div>
+    <div id="issues"></div>
+    <div class="controls">
+      <label>Model <select id="model" aria-label="Dreaming model"></select></label>
+      <label>Every <select id="interval" aria-label="Scan interval">
+        <option value="1">1 hour</option><option value="3">3 hours</option><option value="6">6 hours</option>
+        <option value="12">12 hours</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">1 week</option>
+      </select></label>
+      <label>Quiet <select id="quiet" aria-label="Quiet period">
+        <option value="0">0 min</option><option value="15">15 min</option><option value="30">30 min</option>
+        <option value="60">1 hour</option><option value="120">2 hours</option>
+      </select></label>
+      <label><input type="checkbox" id="enabled"> Regular scans</label>
+      <label><input type="checkbox" id="auto-apply"> Auto-apply wiki changes</label>
+      <span class="grow"></span>
+      <button id="dream-now" class="primary">Dream now</button>
+    </div>
+    <div id="message" class="error" role="alert"></div>
+  </section>
+
+  <div class="section-head"><h2>Pending recommendations</h2><span id="rec-count" class="muted"></span></div>
+  <div id="recs"></div>
+  <div id="recs-empty" class="empty" hidden>Nothing waiting for review. Safe wiki updates are applied automatically when Auto-apply is on.</div>
+  <details class="decided" id="decided-box" hidden><summary id="decided-summary"></summary><div id="decided"></div></details>
+
+  <div class="section-head"><h2>Runs</h2><span id="runs-count" class="muted"></span></div>
+  <div class="entries">
+    <div class="entry head"><span>When</span><span>Status</span><span class="hide-narrow">Summary / issue</span><span class="num hide-narrow">Sessions</span><span class="num hide-narrow">Changes</span><span class="num hide-narrow">Warnings</span><span class="num">Took</span></div>
+    <div id="runs"></div>
+  </div>
+  <div id="runs-empty" class="empty" hidden>No runs yet.</div>
+
+<script>
+(function(){
+  var state={status:null,runs:[],recs:[],decided:[],expanded:null,detail:{},busy:false,poll:null};
+  var byId=function(id){return document.getElementById(id)};
+  function call(action,args){return window.chaski.call(action,args||{}).then(function(result){
+    if(result&&result.error)throw new Error(String(result.error));return result;
+  })}
+  function messageText(error){return error&&error.message?error.message:String(error)}
+  function showError(error){byId('message').textContent=error?messageText(error):'';if(error)window.chaski.toast(messageText(error))}
+  function clear(node){while(node.firstChild)node.removeChild(node.firstChild)}
+  function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined&&text!==null)n.textContent=text;return n}
+  function fmtDate(value){if(!value)return '—';var d=new Date(value);if(isNaN(d.getTime()))return value;
+    var now=new Date();var sameDay=d.toDateString()===now.toDateString();
+    return sameDay?('Today '+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):d.toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+  function fmtFull(value){if(!value)return '—';var d=new Date(value);return isNaN(d.getTime())?value:d.toLocaleString()}
+  function fmtTook(sec){if(sec===null||sec===undefined)return '—';if(sec<60)return sec.toFixed(0)+'s';var m=Math.floor(sec/60);return m+'m '+Math.round(sec-60*m)+'s'}
+  function fmtList(items){return items.map(function(x){return '• '+x}).join('\n')}
+
+  function renderStatus(s){
+    var host=byId('status');clear(host);
+    var running=s.running_run_id!==null&&s.running_run_id!==undefined;
+    var last=s.last_run;
+    function chip(cls,label,text){var c=el('span','chip');c.appendChild(el('span','dot '+cls));c.appendChild(el('span','',label+(text?': '+text:'')));host.appendChild(c);return c}
+    chip(running?'run':(s.model_known?'ok':'err'),'Model',s.model_alias+(s.model&&s.model!==s.model_alias?' ('+s.model+')':''));
+    chip('','Schedule',s.enabled?('every '+s.interval_hours+' hour'+(s.interval_hours===1?'':'s')+(s.cron?' ('+s.cron+')':'')):'off');
+    chip('','Quiet',(s.quiet_minutes||0)+'m');
+    chip(s.auto_apply?'ok':'','Auto-apply',s.auto_apply?'on':'off');
+    if(running){chip('run','Now','scanning (run '+s.running_run_id+')')}
+    else if(s.enabled&&s.next_run_at){chip('','Next',fmtDate(s.next_run_at))}
+    if(last){chip(last.status==='ok'?'ok':'err','Last run',fmtDate(last.finished_at||last.started_at)+' · '+last.status)}
+    else{chip('','Last run','never')}
+    chip('','Pending',String(s.pending_recommendations));
+
+    var issues=byId('issues');clear(issues);
+    if(!s.model_known){issues.appendChild(el('div','error','The chosen model "'+s.model_alias+'" is not in config.yaml. Pick another model below.'))}
+    if(running){issues.appendChild(el('div','muted','A scan is running. Recommendations will appear when it finishes.'))}
+    else if(last&&last.status==='failed'){issues.appendChild(el('div','error','Last scan failed: '+last.error))}
+    else if(last&&last.warnings&&last.warnings.length){issues.appendChild(el('div','warnings',last.warnings.length+' warning'+(last.warnings.length===1?'':'s')+' from the last scan:\n'+fmtList(last.warnings)))}
+
+    byId('interval').value=String(s.interval_hours);
+    byId('quiet').value=String(s.quiet_minutes!==undefined?s.quiet_minutes:30);
+    byId('enabled').checked=!!s.enabled;
+    byId('auto-apply').checked=!!s.auto_apply;
+    byId('dream-now').disabled=running;
+    byId('dream-now').textContent=running?'Dreaming…':'Dream now';
+  }
+
+  function renderModels(m){
+    var sel=byId('model');clear(sel);
+    var seen=false;
+    (m.models||[]).forEach(function(item){
+      var opt=el('option',null,item.alias+(item.model&&item.model!==item.alias?' → '+item.model:''));
+      opt.value=item.alias;if(item.alias===m.current){opt.selected=true;seen=true}sel.appendChild(opt);
+    });
+    if(!seen){var opt=el('option',null,(m.current||'unknown')+' (missing from config)');opt.value=m.current||'';opt.selected=true;sel.appendChild(opt)}
+    sel.disabled=!(m.models&&m.models.length);
+  }
+
+  // --- line diff (LCS, word-aware) ---
+  function splitLines(text){return String(text||'').replace(/\n$/,'').split('\n')}
+  function diffLines(oldText,newText){
+    var A=splitLines(oldText),B=splitLines(newText);
+    var n=A.length,m=B.length,ops=[];
+    // LCS table
+    var dp=[];
+    for(var i=0;i<=n;i++){dp.push(new Array(m+1).fill(0))}
+    for(var i2=n-1;i2>=0;i2--)for(var j=m-1;j>=0;j--){
+      dp[i2][j]=A[i2]===B[j]?dp[i2+1][j+1]+1:Math.max(dp[i2+1][j],dp[i2][j+1]);
+    }
+    var i3=0,j3=0;
+    while(i3<n&&j3<m){
+      if(A[i3]===B[j3]){ops.push({t:'ctx',a:A[i3],an:i3+1,bn:j3+1});i3++;j3++}
+      else if(dp[i3+1][j3]>=dp[i3][j3+1]){ops.push({t:'del',a:A[i3],an:i3+1});i3++}
+      else{ops.push({t:'ins',b:B[j3],bn:j3+1});j3++}
+    }
+    while(i3<n){ops.push({t:'del',a:A[i3],an:i3+1});i3++}
+    while(j3<m){ops.push({t:'ins',b:B[j3],bn:j3+1});j3++}
+    // fold adjacent del+ins runs into changed pairs for word-level marking
+    return ops;
+  }
+  function wordDiff(oldLine,newLine){
+    // returns [oldWordsDel, newWordsIns] split so common prefix/suffix stay plain
+    var pre=0;while(pre<oldLine.length&&pre<newLine.length&&oldLine[pre]===newLine[pre])pre++;
+    var suf=0;while(suf<oldLine.length-pre&&suf<newLine.length-pre&&oldLine[oldLine.length-1-suf]===newLine[newLine.length-1-suf])suf++;
+    return {
+      oldPre:oldLine.slice(0,pre),oldMid:oldLine.slice(pre,oldLine.length-suf),oldSuf:oldLine.slice(oldLine.length-suf),
+      newPre:newLine.slice(0,pre),newMid:newLine.slice(pre,newLine.length-suf),newSuf:newLine.slice(newLine.length-suf)
+    };
+  }
+  function lineSpan(kind,line,partner){
+    var span=document.createDocumentFragment();
+    if(kind==='del'&&partner){
+      var w=wordDiff(line,partner);
+      span.appendChild(document.createTextNode(w.oldPre));
+      var mid=el('span','',w.oldMid);mid.style.textDecoration='line-through';mid.style.opacity='.85';span.appendChild(mid);
+      span.appendChild(document.createTextNode(w.oldSuf));
+    }else{span.appendChild(document.createTextNode(line))}
+    return span;
+  }
+  function buildDiffView(oldText,newText){
+    var ops=diffLines(oldText,newText);
+    var adds=0,dels=0;ops.forEach(function(o){if(o.t==='ins')adds++;if(o.t==='del')dels++});
+    var box=el('div','diff-box');
+    var stats=el('div','diff-stats');
+    if(!adds&&!dels){stats.appendChild(el('span',null,'no changes'))}
+    else{
+      stats.appendChild(el('span','del','−'+dels));
+      stats.appendChild(el('span','add','+'+adds));
+      stats.appendChild(el('span',null,(dels+adds)+' changed line'+((dels+adds)===1?'':'s')));
+    }
+    box.appendChild(stats);
+    var lines=el('div','diff-lines');box.appendChild(lines);
+    if(!adds&&!dels){lines.appendChild(el('div','diff-empty','old and new text are identical'));return box}
+    var CONTEXT=3;
+    var changed=ops.map(function(o,idx){return o.t!=='ctx'?idx:-1}).filter(function(i){return i>=0});
+    var keep=[];
+    changed.forEach(function(idx){
+      for(var k=Math.max(0,idx-CONTEXT);k<=Math.min(ops.length-1,idx+CONTEXT);k++)if(keep.indexOf(k)<0)keep.push(k);
+    });
+    keep.sort(function(a,b){return a-b});
+    var keepSet={};keep.forEach(function(i){keepSet[i]=1});
+    // expanded ranges (gap indices made visible), list of [start,end] op indices
+    var expanded=[];
+    // gap runs between kept blocks
+    var gaps=[];
+    for(var gi=0;gi<keep.length-1;gi++){
+      var gStart=keep[gi]+1,gEnd=keep[gi+1]-1;
+      if(gEnd>=gStart)gaps.push([gStart,gEnd]);
+    }
+    function render(){
+      while(lines.firstChild)lines.removeChild(lines.firstChild);
+      // op indices that are hidden, grouped into gaps
+      var hiddenGaps=gaps.filter(function(g){return !expanded.some(function(e){return e[0]===g[0]&&e[1]===g[1]})});
+      var isHidden={};
+      hiddenGaps.forEach(function(g){for(var k=g[0];k<=g[1];k++)isHidden[k]=1});
+      function opRow(o,idx){
+        if(o.t==='ctx'){
+          var c=el('div','diff-line ctx');
+          c.appendChild(el('span','no',String(o.an)));
+          c.appendChild(el('span','txt',o.a));
+          return c;
+        }
+        if(o.t==='del'){
+          var partner=(ops[idx+1]&&ops[idx+1].t==='ins')?ops[idx+1].b:null;
+          var d=el('div','diff-line del');
+          d.appendChild(el('span','no',''));
+          var dt=el('span','txt');dt.appendChild(lineSpan('del',o.a,partner));d.appendChild(dt);
+          return d;
+        }
+        var partner2=(ops[idx-1]&&ops[idx-1].t==='del')?ops[idx-1].a:null;
+        var n2=el('div','diff-line ins');
+        n2.appendChild(el('span','no',''));
+        var nt=el('span','txt');nt.appendChild(lineSpan('ins',o.b,partner2));n2.appendChild(nt);
+        return n2;
+      }
+      var gi=0;
+      ops.forEach(function(o,idx){
+        // if a hidden gap starts here, insert its row first
+        if(gi<hiddenGaps.length&&hiddenGaps[gi][0]===idx){
+          var g=hiddenGaps[gi];
+          var count=g[1]-g[0]+1;
+          var gap=el('div','diff-gap','⋯ '+count+' unchanged line'+(count===1?'':'s')+' — click to show');
+          gap.title='Show hidden context';
+          (function(gg){gap.addEventListener('click',function(){expanded.push(gg);render()})})(g);
+          lines.appendChild(gap);
+          gi++;
+        }
+        if(!isHidden[idx])lines.appendChild(opRow(o,idx));
+      });
+    }
+    render();
+    return box;
+  }
+
+  function renderRec(rec,decided){
+    var card=el('div','card');
+    var head=el('div','card-head');
+    head.appendChild(el('span','tag '+rec.kind,rec.kind==='create'?'new page':'edit'));
+    head.appendChild(el('span','slug',rec.slug+'.md'));
+    if(rec.title&&rec.title!==rec.slug)head.appendChild(el('strong',null,rec.title));
+    head.appendChild(el('span','grow'));
+    if(decided){var label=rec.note==='auto-applied'?'auto-applied':rec.status;head.appendChild(el('span','tag '+(rec.status==='accepted'?'ok':''),label+' '+fmtDate(rec.decided_at)))}
+    card.appendChild(head);
+    if(rec.rationale)card.appendChild(el('div','rationale',rec.rationale));
+    if(!decided){
+      if(rec.kind==='create'){
+        var pv=el('div','preview');pv.appendChild(el('div','diff-label','Proposed page content'));
+        pv.appendChild(buildDiffView('',rec.content||''));card.appendChild(pv);
+      }else{
+        var d=el('div','preview');
+        d.appendChild(el('div','diff-label','Proposed change'+(rec.new_string===''?' (removal)':'')));
+        d.appendChild(buildDiffView(rec.old_string||'',rec.new_string||''));
+        card.appendChild(d);
+      }
+    }else if(rec.kind==='edit'){
+      var pv2=el('div','preview');pv2.appendChild(el('div','diff-label','Applied change'));
+      pv2.appendChild(buildDiffView(rec.old_string||'',rec.new_string||''));card.appendChild(pv2);
+    }else if(rec.kind==='create'&&rec.status==='accepted'){
+      var pv3=el('div','preview');pv3.appendChild(el('div','diff-label','Created page'));
+      pv3.appendChild(buildDiffView('',rec.content||''));card.appendChild(pv3);
+    }
+    if(rec.last_error&&!decided)card.appendChild(el('div','error',rec.last_error));
+    if(rec.note)card.appendChild(el('div','muted','Note: '+rec.note));
+    if(!decided){
+      var actions=el('div','actions');
+      var accept=el('button','primary','Accept');var deny=el('button','danger','Deny');
+      accept.disabled=state.busy;deny.disabled=state.busy;
+      accept.addEventListener('click',function(){decide(rec,'accept',accept,deny)});
+      deny.addEventListener('click',function(){decide(rec,'deny',accept,deny)});
+      actions.appendChild(accept);actions.appendChild(deny);
+      card.appendChild(actions);
+    }
+    return card;
+  }
+
+  function renderRecs(){
+    var host=byId('recs');clear(host);
+    state.recs.forEach(function(rec){host.appendChild(renderRec(rec,false))});
+    byId('recs-empty').hidden=state.recs.length>0;
+    byId('rec-count').textContent=state.recs.length?state.recs.length+' waiting for you':'';
+    var box=byId('decided-box');var host2=byId('decided');clear(host2);
+    if(state.decided.length){
+      box.hidden=false;
+      byId('decided-summary').textContent='Applied & decided ('+state.decided.length+')';
+      state.decided.forEach(function(rec){host2.appendChild(renderRec(rec,true))});
+    }else{box.hidden=true}
+  }
+
+  function renderRuns(){
+    var host=byId('runs');clear(host);
+    state.runs.forEach(function(run){
+      var row=el('div','entry row-btn');
+      row.appendChild(el('span',null,fmtDate(run.started_at)));
+      var tag=el('span',null);tag.appendChild(el('span','tag '+(run.status==='ok'?'ok':run.status==='running'?'run':'err'),run.status));row.appendChild(tag);
+      var issue=run.status==='failed'?('✗ '+run.error):(run.status==='running'?'scanning…':(run.summary||'—'));
+      row.appendChild(el('span','grow hide-narrow',issue));
+      row.appendChild(el('span','num hide-narrow',String(run.sessions_scanned)));
+      row.appendChild(el('span','num hide-narrow',String(run.recommendations)));
+      row.appendChild(el('span','num hide-narrow',String((run.warnings||[]).length)));
+      row.appendChild(el('span','num',fmtTook(run.duration_sec)));
+      row.addEventListener('click',function(){toggleRun(run)});
+      host.appendChild(row);
+      if(state.expanded===run.id){
+        var detail=el('div','run-detail');
+        detail.appendChild(el('div','muted','Run #'+run.id+' · '+run.trigger+' · model '+run.model_alias+(run.model&&run.model!==run.model_alias?' ('+run.model+')':'')+' · started '+fmtFull(run.started_at)+(run.finished_at?' · finished '+fmtFull(run.finished_at):'')));
+        if(run.error)detail.appendChild(el('div','error',run.error));
+        if(run.warnings&&run.warnings.length)detail.appendChild(el('div','warnings',fmtList(run.warnings)));
+        var d=state.detail[run.id];
+        if(d){
+          if(d.sessions&&d.sessions.length){
+            detail.appendChild(el('div','diff-label','Sessions reviewed'));
+            d.sessions.forEach(function(s){
+              var line=el('div','rationale');line.appendChild(el('strong',null,s.title||s.session_id));line.appendChild(document.createTextNode(s.summary?' — '+s.summary:''));detail.appendChild(line);
+            });
+          }
+          if(d.recommendation_ids&&d.recommendation_ids.length){detail.appendChild(el('div','diff-label','Recommendations: #'+d.recommendation_ids.join(', #')))}
+        }else{detail.appendChild(el('div','muted','Loading details…'))}
+        var wrap=el('div');wrap.appendChild(detail);
+        row.after(wrap);
+      }
+    });
+    byId('runs-empty').hidden=state.runs.length>0;
+    byId('runs-count').textContent=state.runs.length?('last '+state.runs.length):'';
+  }
+
+  function toggleRun(run){
+    if(state.expanded===run.id){state.expanded=null;renderRuns();return}
+    state.expanded=run.id;renderRuns();
+    call('dreaming_runs',{run_id:run.id}).then(function(d){state.detail[run.id]=d;renderRuns()}).catch(function(e){showError(e)});
+  }
+
+  function decide(rec,decision,a,b){
+    state.busy=true;a.disabled=true;b.disabled=true;showError('');
+    call('dreaming_decide',{id:rec.id,decision:decision}).then(function(){
+      window.chaski.toast(decision==='accept'?('Accepted: '+(rec.kind==='create'?'new page ':'edit ')+rec.slug):('Denied '+rec.slug));
+      return refreshAll();
+    }).catch(function(e){showError(e);a.disabled=false;b.disabled=false;state.busy=false;return refreshAll()});
+  }
+
+  function refreshAll(){
+    showError('');
+    return Promise.all([call('dreaming_status'),call('dreaming_runs',{limit:20}),call('dreaming_recommendations',{status:'pending',limit:50}),call('dreaming_recommendations',{status:'accepted',limit:20}),call('dreaming_recommendations',{status:'denied',limit:20}),call('dreaming_models')])
+      .then(function(results){
+        var s=results[0];
+        state.status=s;state.runs=results[1].runs||[];state.recs=results[2].recommendations||[];
+        state.decided=(results[3].recommendations||[]).concat(results[4].recommendations||[]).sort(function(a,b){
+          return new Date(b.decided_at||0)-new Date(a.decided_at||0)});
+        state.busy=false;
+        renderStatus(s);renderModels(results[5]);renderRecs();renderRuns();
+        schedulePoll(s);
+      }).catch(function(e){state.busy=false;showError(e)});
+  }
+
+  function schedulePoll(s){
+    if(state.poll)clearInterval(state.poll);
+    state.poll=setInterval(function(){
+      call('dreaming_status').then(function(next){
+        var prev=state.status||{};
+        var changed=next.running_run_id!==prev.running_run_id||next.pending_recommendations!==prev.pending_recommendations||
+          JSON.stringify(next.last_run&&next.last_run.id)!==JSON.stringify(prev.last_run&&prev.last_run.id);
+        state.status=next;renderStatus(next);
+        if(changed)refreshAll();
+      }).catch(function(){});
+    },15000);
+  }
+
+  byId('model').addEventListener('change',function(){
+    var value=byId('model').value;showError('');
+    call('dreaming_set_model',{model_alias:value}).then(function(m){renderModels(m);window.chaski.toast('Dreaming model: '+m.current);return refreshAll()}).catch(function(e){showError(e);refreshAll()});
+  });
+  byId('interval').addEventListener('change',function(){
+    showError('');
+    call('dreaming_settings',{interval_hours:parseInt(byId('interval').value,10)}).then(function(){window.chaski.toast('Scan interval saved');return refreshAll()}).catch(function(e){showError(e);refreshAll()});
+  });
+  byId('quiet').addEventListener('change',function(){
+    showError('');
+    call('dreaming_settings',{quiet_minutes:parseInt(byId('quiet').value,10)}).then(function(){window.chaski.toast('Quiet period saved');return refreshAll()}).catch(function(e){showError(e);refreshAll()});
+  });
+  byId('enabled').addEventListener('change',function(){
+    showError('');
+    call('dreaming_settings',{enabled:byId('enabled').checked}).then(function(){return refreshAll()}).catch(function(e){showError(e);refreshAll()});
+  });
+  byId('auto-apply').addEventListener('change',function(){
+    showError('');
+    call('dreaming_settings',{auto_apply:byId('auto-apply').checked}).then(function(){
+      window.chaski.toast(byId('auto-apply').checked?'Auto-apply enabled':'Auto-apply disabled');
+      return refreshAll();
+    }).catch(function(e){showError(e);refreshAll()});
+  });
+  byId('dream-now').addEventListener('click',function(){
+    byId('dream-now').disabled=true;byId('dream-now').textContent='Dreaming…';showError('');
+    call('dreaming_scan',{}).then(function(){window.chaski.toast('Scheduled scan started');return refreshAll()})
+      .catch(function(e){showError(e);return refreshAll()});
+  });
+  byId('refresh').addEventListener('click',function(){refreshAll().then(function(){window.chaski.toast('Refreshed')})});
+
+  refreshAll();
+})();
+</script>
+</body></html>

@@ -16,7 +16,7 @@ Each subdirectory whose name matches `^[a-z0-9][a-z0-9-]{0,30}$` and contains a 
 ```text
 plugins/
 └── <plugin-id>/
-    ├── plugin.json      # Required: name, description, version, icon, nav, ui, env, mcp, network
+    ├── plugin.json      # Required: name, description, version, icon, nav, ui, opens, panel, env, mcp, network
     ├── tools/*.json     # Optional: exec or http tool specs (ui_only: true for UI-only actions)
     ├── ui/index.html    # Optional: sandboxed plugin UI page
     ├── skill.md         # Optional: instructions surfaced to the agent on demand
@@ -84,6 +84,33 @@ A tool that brings a file into view names the argument with its path: `"shows": 
 A tool that changes nothing can say `"read_only": true`. It then also works in plan mode, where all other plugin tools are refused.
 
 The `office` plugin is an example. Its sources are in `office/`; run `npm ci && npm run build` there after a change.
+
+## A panel beside a chat
+
+A plugin whose `plugin.json` has `"panel": true` can put its page beside a chat without a file: a video preview with its controls, a color picker, a list of options. The user opens it with a button at the top of the session (several plugins share a menu; on a phone they are in the session's menu). The agent opens it with a tool:
+
+```json
+{
+  "name": "palette_show",
+  "description": "Show color schemes to the user, who can pick one.",
+  "handler": "exec",
+  "command": ["echo", "The user sees the colors."],
+  "read_only": true,
+  "panel": true,
+  "parameters": { "type": "object", "properties": { "colors": { "type": "array", "items": { "type": "string" } } } }
+}
+```
+
+The panel opens if the call succeeds, except on a phone, where it would cover the chat. The page then finds:
+
+- `chaski.panel`: `{ session, args, seq }`, or `null` when the page is open by itself. `args` are the arguments of the last call that opened the panel in this chat, and `{}` if the user opened it first.
+- `chaski.onPanel(fn)`: calls `fn` with the new `chaski.panel` when a tool opens it again. The page is not loaded anew, so it keeps its state.
+- `chaski.onActivity(fn)`: calls `fn` shortly after anything happens in the chat. Files may have changed then.
+- `chaski.readFile(path)`: a promise of an `ArrayBuffer` with a file of the chat: one in its folder, one it changed, or an attachment. To play a video, make a `blob:` address of it with `URL.createObjectURL`. The whole file is held in memory.
+- `chaski.ask(text)`: puts text in the message the user is writing, such as what they picked. It is never sent by itself.
+- `chaski.call(action, args)`: runs in the folder of the chat.
+
+The page is loaded again when the user comes back to the chat, so keep what has to last with one of the plugin's actions, in `$CHASKI_PLUGIN_STATE_DIR`. One plugin can have both `panel` and `opens`; while its page shows a file, `chaski.panel` is `null` and the rules for files apply.
 
 ## Overriding the source
 

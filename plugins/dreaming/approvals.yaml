@@ -1,0 +1,21 @@
+- action: allow
+  tool: dreaming_status
+  reason: Read dreaming plugin status
+- action: allow
+  tool: dreaming_runs
+  reason: Read dreaming run history
+- action: allow
+  tool: dreaming_recommendations
+  reason: Read pending wiki recommendations
+- action: allow
+  tool: dreaming_prepare
+  reason: Prepare quiet sessions and wiki context for a dreaming run
+- action: allow
+  tool: dreaming_commit
+  reason: Save dreaming summaries and apply safe wiki updates
+- action: ask
+  tool: dreaming_scan
+  reason: Triggers the dreaming scheduled task immediately
+- action: ask
+  tool: dreaming_decide
+  reason: Accepting writes to the wiki

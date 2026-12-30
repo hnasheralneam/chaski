@@ -47,7 +47,9 @@ type Info struct {
 	UpdateAvailable bool       `json:"update_available,omitempty"`
 	Spaces          []Space    `json:"spaces"`
 	MCPServers      []string   `json:"mcp_servers"`
-	ChatURL         string     `json:"chat_url"`
+	// Plugins are the official plugins the organization installs for this user.
+	Plugins []string `json:"plugins,omitempty"`
+	ChatURL string   `json:"chat_url"`
 }
 
 type Page struct {

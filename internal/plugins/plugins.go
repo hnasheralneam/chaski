@@ -32,6 +32,8 @@ type Manifest struct {
 	Env         []string `json:"env,omitempty"`
 	// Opens lists the file extensions, such as ".pdf", that the plugin's page shows beside a chat.
 	Opens []string `json:"opens,omitempty"`
+	// Panel says that the plugin's page can also be opened beside a chat, by the user or by a tool whose spec has panel.
+	Panel bool `json:"panel,omitempty"`
 
 	// MCP and Network need the user's approval; see access.go.
 	MCP     *MCPRequest `json:"mcp,omitempty"`
@@ -77,6 +79,8 @@ type Manager struct {
 
 	// NoNetwork refuses every page the network, whatever was approved.
 	NoNetwork bool
+	// APIURL is Chaski's local HTTP base URL, passed to plugins as CHASKI_API_URL.
+	APIURL string
 	// MCPState reports on the MCP server of a plugin.
 	MCPState func(id string) (state, problem string)
 
@@ -85,6 +89,9 @@ type Manager struct {
 
 	catalogMu sync.Mutex
 	catalog   *catalogCache
+
+	preinstalling sync.Mutex
+	attempts      map[string]attempt // failed ones, guarded by preinstalling
 
 	mu      sync.RWMutex
 	plugins map[string]*loaded
@@ -348,7 +355,7 @@ func (m *Manager) Action(id, action string) (config.ToolSpec, []string, error) {
 	if i < 0 {
 		return config.ToolSpec{}, nil, fmt.Errorf("action %q of plugin %q %w", action, id, ErrNotFound)
 	}
-	return p.tools[i], p.environ(), nil
+	return p.tools[i], m.environ(p), nil
 }
 
 // Info returns an enabled plugin's description and skill.md path for on-demand tool discovery.
@@ -367,7 +374,7 @@ func (m *Manager) EnvFor(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.environ(), nil
+	return m.environ(p), nil
 }
 
 // Secrets returns the secret-like values plugins declare, for redaction. Turning a plugin off does not make its
@@ -424,10 +431,13 @@ func (m *Manager) enabled() []*loaded {
 	return out
 }
 
-func (p *loaded) environ() []string {
+func (m *Manager) environ(p *loaded) []string {
 	stateDir := filepath.Join(p.dir, "state")
 	_ = os.MkdirAll(stateDir, 0o755)
 	env := []string{"CHASKI_PLUGIN_DIR=" + p.dir, "CHASKI_PLUGIN_STATE_DIR=" + stateDir}
+	if m.APIURL != "" {
+		env = append(env, "CHASKI_API_URL="+m.APIURL)
+	}
 	for k, v := range p.env {
 		env = append(env, k+"="+v)
 	}

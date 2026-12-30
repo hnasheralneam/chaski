@@ -1,0 +1,40 @@
+{
+  "name": "dreaming_commit",
+  "description": "Finish a Dreaming review run with session summaries and wiki recommendations. Safe changes are auto-applied (when auto_apply is on) using optimistic concurrency; risky ones are held as pending.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "commit"],
+  "timeout_sec": 60,
+  "parameters": {
+    "type": "object",
+    "required": ["run_id"],
+    "properties": {
+      "run_id": {"type": "integer", "description": "run_id returned by dreaming_prepare"},
+      "summary": {"type": "string", "description": "One or two sentences on what the reviewed sessions were about"},
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "session_id": {"type": "string"},
+            "summary": {"type": "string"}
+          }
+        }
+      },
+      "recommendations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string", "enum": ["create", "edit"]},
+            "slug": {"type": "string"},
+            "title": {"type": "string"},
+            "rationale": {"type": "string"},
+            "content": {"type": "string"},
+            "old_string": {"type": "string"},
+            "new_string": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}

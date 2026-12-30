@@ -1,0 +1,17 @@
+{
+  "name": "dreaming_settings",
+  "description": "Read or change dreaming's settings: interval_hours (1 to 168), quiet_minutes (0 to 1440), whether the scheduled task is enabled, and whether safe wiki changes are auto-applied.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "settings"],
+  "timeout_sec": 30,
+  "ui_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "interval_hours": {"type": "integer", "description": "Hours between automatic scans, 1 to 168"},
+      "quiet_minutes": {"type": "integer", "description": "Skip sessions updated within the last N minutes (0 to 1440)"},
+      "enabled": {"type": "boolean", "description": "Whether regular automatic scans run"},
+      "auto_apply": {"type": "boolean", "description": "Whether safe wiki updates are applied automatically"}
+    }
+  }
+}

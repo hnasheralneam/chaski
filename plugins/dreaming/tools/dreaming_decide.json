@@ -1,0 +1,16 @@
+{
+  "name": "dreaming_decide",
+  "description": "Accept or deny a dreaming wiki recommendation. Accepting writes or edits the wiki page; denying leaves the wiki unchanged. Only call this for a recommendation the user has accepted or denied.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "decide"],
+  "timeout_sec": 60,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "id": {"type": "integer", "description": "Recommendation id"},
+      "decision": {"type": "string", "enum": ["accept", "deny"]},
+      "note": {"type": "string", "description": "Optional note for why it was denied or accepted"}
+    },
+    "required": ["id", "decision"]
+  }
+}

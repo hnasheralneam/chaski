@@ -15,22 +15,28 @@ import (
 type state struct {
 	disabled map[string]bool
 	approved map[string]Grant
+	// preinstalled plugins came from the organization. They are remembered after the user removes them.
+	preinstalled map[string]bool
 }
 
 func (s state) clone() state {
-	out := state{disabled: maps.Clone(s.disabled), approved: maps.Clone(s.approved)}
+	out := state{disabled: maps.Clone(s.disabled), approved: maps.Clone(s.approved), preinstalled: maps.Clone(s.preinstalled)}
 	if out.disabled == nil {
 		out.disabled = map[string]bool{}
 	}
 	if out.approved == nil {
 		out.approved = map[string]Grant{}
 	}
+	if out.preinstalled == nil {
+		out.preinstalled = map[string]bool{}
+	}
 	return out
 }
 
 type stateFile struct {
-	Disabled []string         `json:"disabled"`
-	Approved map[string]Grant `json:"approved,omitempty"`
+	Disabled     []string         `json:"disabled"`
+	Approved     map[string]Grant `json:"approved,omitempty"`
+	Preinstalled []string         `json:"preinstalled,omitempty"`
 }
 
 func loadState(path string) (state, error) {
@@ -50,11 +56,18 @@ func loadState(path string) (state, error) {
 	for _, id := range sf.Disabled {
 		out.disabled[id] = true
 	}
+	for _, id := range sf.Preinstalled {
+		out.preinstalled[id] = true
+	}
 	return out, nil
 }
 
 func saveState(path string, s state) error {
-	raw, err := json.MarshalIndent(stateFile{Disabled: append([]string{}, slices.Sorted(maps.Keys(s.disabled))...), Approved: s.approved}, "", "  ")
+	raw, err := json.MarshalIndent(stateFile{
+		Disabled:     append([]string{}, slices.Sorted(maps.Keys(s.disabled))...),
+		Approved:     s.approved,
+		Preinstalled: slices.Sorted(maps.Keys(s.preinstalled)),
+	}, "", "  ")
 	if err != nil {
 		return err
 	}

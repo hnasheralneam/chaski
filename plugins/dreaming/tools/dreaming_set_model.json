@@ -1,0 +1,15 @@
+{
+  "name": "dreaming_set_model",
+  "description": "Choose which configured model alias dreaming uses for its scans.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "set_model"],
+  "timeout_sec": 30,
+  "ui_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "model_alias": {"type": "string", "description": "Model alias from config, or empty for the default"}
+    },
+    "required": ["model_alias"]
+  }
+}

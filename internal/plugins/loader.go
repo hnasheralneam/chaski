@@ -58,11 +58,22 @@ func (p *loaded) load(dotEnv map[string]string) error {
 	if len(p.manifest.Opens) > 0 && p.uiPath == "" {
 		return errors.New("opens needs a page (ui/index.html) to show the files")
 	}
+	if p.manifest.Panel && p.uiPath == "" {
+		return errors.New("panel needs a page (ui/index.html) to show")
+	}
 	if info, err := os.Stat(filepath.Join(p.dir, "skill.md")); err == nil && !info.IsDir() {
 		p.skillPath = filepath.Join(p.dir, "skill.md")
 	}
 	if p.tools, err = loadPluginTools(p.id, filepath.Join(p.dir, "tools")); err != nil {
 		return err
+	}
+	for _, t := range p.tools {
+		if t.Panel && !p.manifest.Panel {
+			return fmt.Errorf(`tool %s opens a panel, which needs "panel": true in plugin.json`, t.Name)
+		}
+		if t.Panel && t.Shows != "" {
+			return fmt.Errorf("tool %s can open the panel or show a file, not both", t.Name)
+		}
 	}
 	p.approvals, err = loadPluginApprovals(filepath.Join(p.dir, "approvals.yaml"))
 	return err

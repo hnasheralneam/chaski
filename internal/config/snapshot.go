@@ -72,6 +72,8 @@ type ToolSpec struct {
 	Writes string `json:"writes,omitempty"`
 	// Shows names the argument that holds the path of the file an exec tool brings into view beside the chat.
 	Shows string `json:"shows,omitempty"`
+	// Panel marks a plugin tool that opens the plugin's page beside the chat, which then gets the call's arguments.
+	Panel bool `json:"panel,omitempty"`
 	// PluginID and BaseDir are set for tools loaded from a plugin directory.
 	PluginID string `json:"plugin_id,omitempty"`
 	BaseDir  string `json:"base_dir,omitempty"`

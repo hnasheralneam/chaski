@@ -1,0 +1,8 @@
+{
+  "name": "dreaming_status",
+  "description": "Status of the Dreaming plugin: chosen model, scheduled task cron and next run, quiet period, auto-apply setting, whether a scan is running, the last run, issues, and how many wiki recommendations are pending.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "status"],
+  "timeout_sec": 30,
+  "parameters": {"type": "object", "properties": {}}
+}

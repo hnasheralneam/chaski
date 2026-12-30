@@ -144,7 +144,11 @@ func (s *Server) handlePluginCall(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("session") {
 		out, err = s.callOnFile(w, r, spec, raw, env)
 	} else {
-		out, err = tools.RunAction(r.Context(), s.cfg.Workspace.Path, s.cfg.Workspace.ConfigDir, spec, raw, env)
+		folder, ok := s.panelFolder(w, r)
+		if !ok {
+			return
+		}
+		out, err = tools.RunAction(r.Context(), folder, s.cfg.Workspace.ConfigDir, spec, raw, env)
 	}
 	if errors.Is(err, errAnswered) {
 		return
@@ -159,6 +163,25 @@ func (s *Server) handlePluginCall(w http.ResponseWriter, r *http.Request) {
 		resp["json"] = json.RawMessage(out)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// panelFolder returns the folder a page's action runs in: that of the session named by ?chat= for a page beside a
+// chat, otherwise the workspace. It answers the request itself when there is no such session.
+func (s *Server) panelFolder(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !r.URL.Query().Has("chat") {
+		return s.cfg.Workspace.Path, true
+	}
+	id, err := uuid.Parse(r.URL.Query().Get("chat"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid chat"))
+		return "", false
+	}
+	sess, err := s.store.GetSessionMeta(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return "", false
+	}
+	return sess.WorkspacePath, true
 }
 
 // errAnswered says that the response has been written.

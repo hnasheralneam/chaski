@@ -1,0 +1,8 @@
+{
+  "name": "dreaming_scan",
+  "description": "Start a dreaming scan right away: summarizes sessions with new messages and proposes wiki changes. Runs in the background on the chosen dreaming model, so it costs a model call.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "scan"],
+  "timeout_sec": 30,
+  "parameters": {"type": "object", "properties": {}}
+}

@@ -1,0 +1,9 @@
+{
+  "name": "dreaming_models",
+  "description": "List the models dreaming can use (aliases from Chaski's config) and the one currently selected.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "models"],
+  "timeout_sec": 30,
+  "ui_only": true,
+  "parameters": {"type": "object", "properties": {}}
+}

@@ -1,0 +1,8 @@
+{
+  "name": "dreaming_prepare",
+  "description": "Collect quiet Chaski sessions with new messages and the current wiki pages for a Dreaming review run. Returns run_id, instructions, wiki, and sessions.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "prepare"],
+  "timeout_sec": 60,
+  "parameters": {"type": "object", "properties": {}}
+}

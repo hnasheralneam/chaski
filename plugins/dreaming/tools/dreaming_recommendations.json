@@ -1,0 +1,14 @@
+{
+  "name": "dreaming_recommendations",
+  "description": "List proposed wiki changes from dreaming runs. Each is kind create (new page with content) or edit (existing page, old_string replaced by new_string), with a rationale.",
+  "handler": "exec",
+  "command": ["./bin/dreaming.py", "recommendations"],
+  "timeout_sec": 30,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "status": {"type": "string", "enum": ["pending", "accepted", "denied", "all"], "description": "Which recommendations to list; default pending"},
+      "limit": {"type": "integer", "description": "Maximum number to return (default 30)"}
+    }
+  }
+}
