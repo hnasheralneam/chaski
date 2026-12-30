@@ -26,6 +26,9 @@ func FileVersion(info os.FileInfo) string {
 // like one by write or edit, and can be undone.
 func (r *Registry) runExec(ctx context.Context, ec ExecContext, spec config.ToolSpec, args json.RawMessage, env []string) (Output, error) {
 	run := func(args json.RawMessage) (string, error) {
+		if spec.Panel { // a command that fails must not open the panel
+			return RunAction(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args, env)
+		}
 		return RunExecTool(ctx, ec.Workspace, r.cfg.Workspace.ConfigDir, spec, args, env)
 	}
 	var fields map[string]json.RawMessage

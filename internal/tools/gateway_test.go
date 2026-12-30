@@ -50,4 +50,22 @@ func TestResolveGateways(t *testing.T) {
 	if err != nil || spec.Name != "mcp__blender__render" || !spec.ReadOnly {
 		t.Fatalf("use_tool mcp resolve = (%+v, %v)", spec, err)
 	}
+
+	// Qualified plugin tool names ("plugin.tool", "plugin:tool", "plugin tool") resolve to the inner tool.
+	for _, q := range []string{"infra.infra_status", "infra:infra_status", "infra infra_status"} {
+		spec, args, err = r.Resolve(specs, UseToolName, json.RawMessage(`{"tool":"`+q+`","arguments":{"host":"pve1"}}`))
+		if err != nil || spec.Name != "infra_status" || string(args) != `{"host":"pve1"}` {
+			t.Fatalf("use_tool qualified %q resolve = (%s, %s, %v)", q, spec.Name, args, err)
+		}
+	}
+
+	// Passing a bare plugin id returns an error naming the plugin's actual tools instead of "not enabled".
+	if _, _, err = r.Resolve(specs, UseToolName, json.RawMessage(`{"tool":"infra","arguments":{}}`)); err == nil || err.Error() != `"infra" is a plugin, not a tool; pass one of its tool names: infra_status` {
+		t.Fatalf("use_tool plugin id error = %v", err)
+	}
+
+	// Unknown prefix does not resolve to another plugin's tool.
+	if _, _, err = r.Resolve(specs, UseToolName, json.RawMessage(`{"tool":"other.infra_status","arguments":{}}`)); err == nil {
+		t.Fatalf("expected error for mismatched plugin prefix")
+	}
 }

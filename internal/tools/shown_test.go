@@ -62,3 +62,21 @@ func TestToolThatShowsAFile(t *testing.T) {
 		t.Fatalf("shown = %q, %v", res.Shown, err)
 	}
 }
+
+func TestPluginToolOpensItsPanel(t *testing.T) {
+	r, ec := newTestRegistry(t, t.TempDir())
+	spec := config.ToolSpec{Name: "pick", Handler: "exec", Panel: true, PluginID: "palette", Command: []string{"sh", "-c", `test "$TOOL_ARG_COLOR" = red`}}
+	if res, err := r.Execute(context.Background(), ec, spec, json.RawMessage(`{"color":"blue"}`)); err == nil || res.Panel != nil {
+		t.Fatalf("a failed call opens a panel: %+v, %v", res.Panel, err)
+	}
+	args := `{"color":"red"}`
+	res, err := r.Execute(context.Background(), ec, spec, json.RawMessage(args))
+	if err != nil || res.Panel == nil || res.Panel.Plugin != "palette" || string(res.Panel.Args) != args {
+		t.Fatalf("panel = %+v, %v", res.Panel, err)
+	}
+	// The user's own tools have no page to open.
+	spec.PluginID = ""
+	if res, err := r.Execute(context.Background(), ec, spec, json.RawMessage(args)); err != nil || res.Panel != nil {
+		t.Fatalf("panel = %+v, %v", res.Panel, err)
+	}
+}

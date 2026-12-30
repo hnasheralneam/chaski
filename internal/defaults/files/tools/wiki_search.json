@@ -1,0 +1,19 @@
+{
+  "name": "wiki_search",
+  "description": "Search personal and shared wiki pages by keyword (case-insensitive) and return matching lines with context.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "Keywords that must all appear in the matching page."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "Maximum number of matching pages to return (default 20)."
+      }
+    },
+    "required": ["query"]
+  },
+  "handler": "builtin"
+}

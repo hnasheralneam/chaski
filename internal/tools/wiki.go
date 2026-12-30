@@ -45,6 +45,12 @@ func (r *Registry) registerWikiTools() {
 	}) (Output, error) {
 		return Text(r.listWiki(ctx, strings.TrimSpace(a.Query)))
 	}))
+	r.Register("wiki_search", Typed(func(ctx context.Context, _ ExecContext, a struct {
+		Query string `json:"query"`
+		Limit int    `json:"limit"`
+	}) (Output, error) {
+		return Text(r.searchWiki(ctx, strings.TrimSpace(a.Query), a.Limit))
+	}))
 	r.Register("wiki_read", Typed(func(ctx context.Context, ec ExecContext, a page) (Output, error) {
 		if team.IsRef(a.Slug) {
 			p, err := r.Team.Read(ctx, a.Slug)
@@ -177,6 +183,85 @@ func (r *Registry) listWiki(ctx context.Context, query string) (string, error) {
 		return "(no wiki pages)", nil
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// searchWiki searches personal and shared wiki pages for query words, returning matching lines with up to limit results.
+func (r *Registry) searchWiki(ctx context.Context, query string, limit int) (string, error) {
+	if query == "" {
+		return "", errors.New("query is required")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	pages, err := r.wiki.List()
+	if err != nil {
+		return "", err
+	}
+	words := strings.Fields(strings.ToLower(query))
+	var results []string
+	for _, slug := range pages {
+		if len(results) >= limit {
+			break
+		}
+		body, err := r.wiki.Read(slug)
+		if err != nil {
+			continue
+		}
+		if matches := matchingLines(slug, body, words); len(matches) > 0 {
+			results = append(results, slug+":\n  "+strings.Join(matches, "\n  "))
+		}
+	}
+	var sharedErr error
+	if len(results) < limit {
+		shared, err := r.Team.Pages(ctx, query)
+		sharedErr = err
+		for _, p := range shared {
+			if len(results) >= limit {
+				break
+			}
+			snippet := strings.Join(strings.Fields(p.Snippet), " ")
+			if snippet != "" {
+				results = append(results, p.Ref()+":\n  "+store.Truncate(snippet, 300))
+			} else {
+				results = append(results, p.Ref())
+			}
+		}
+	}
+	if sharedErr != nil {
+		results = append(results, "(shared pages are unavailable: "+sharedErr.Error()+")")
+	}
+	if len(results) == 0 {
+		return "(no wiki page matches)", nil
+	}
+	return strings.Join(results, "\n"), nil
+}
+
+func matchingLines(slug, body string, words []string) []string {
+	text := strings.ToLower(slug + "\n" + body)
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return nil
+		}
+	}
+	var lines []string
+	lineNum := 0
+	for line := range strings.Lines(body) {
+		lineNum++
+		lower := strings.ToLower(line)
+		for _, w := range words {
+			if strings.Contains(lower, w) {
+				lines = append(lines, fmt.Sprintf("L%d: %s", lineNum, store.Truncate(strings.TrimSpace(line), 200)))
+				break
+			}
+		}
+		if len(lines) >= 3 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "(matched page name)")
+	}
+	return lines
 }
 
 // matchPage reports whether a page contains every word of the query, and returns the first line with one of them.

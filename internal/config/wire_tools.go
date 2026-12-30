@@ -21,6 +21,7 @@ var coreWireTools = map[string]bool{
 
 var wikiWireTools = map[string]bool{
 	"wiki_list":   true,
+	"wiki_search": true,
 	"wiki_read":   true,
 	"wiki_write":  true,
 	"wiki_edit":   true,
@@ -213,5 +214,5 @@ func buildUseToolDescription(deferred []ToolSpec) string {
 	if len(mcps) > 0 {
 		sections = append(sections, "mcp: "+strings.Join(mcps, ", "))
 	}
-	return "Discover and run extra tools, plugins, and MCP servers. Call with describe:[names] first to get parameters, then run with tool and arguments. Available — " + strings.Join(sections, " | ")
+	return "Discover and run extra tools, plugins, and MCP servers. Call with describe:[names] first to get parameters, then run with tool and arguments. Pass the bare tool name (not the plugin name or a plugin.tool prefix). Available — " + strings.Join(sections, " | ")
 }

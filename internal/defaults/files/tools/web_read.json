@@ -1,6 +1,6 @@
 {
   "name": "web_read",
-  "description": "Fetch a URL as markdown.",
+  "description": "Fetch a URL as markdown or readable text.",
   "parameters": {
     "type": "object",
     "properties": {

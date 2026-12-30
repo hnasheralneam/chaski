@@ -136,13 +136,6 @@ func (c *Config) UnavailableTools() map[string]string {
 	if !lookPathCached(c.Browser.Binary) {
 		out["browser"] = "agent-browser is not installed (npm install -g agent-browser && agent-browser install)"
 	}
-	s := c.Settings()
-	if s.SearXNGURL == "" {
-		out["web_search"] = "No SearXNG address is set"
-	}
-	if s.FirecrawlURL == "" {
-		out["web_read"] = "No Firecrawl address is set"
-	}
 	return out
 }
 

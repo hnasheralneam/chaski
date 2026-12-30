@@ -88,6 +88,22 @@ func (r *Registry) resolveGateway(specs []config.ToolSpec, name string, args jso
 		}
 		i := slices.IndexFunc(specs, func(s config.ToolSpec) bool { return s.Name == target })
 		if i < 0 {
+			// Models sometimes qualify plugin tools as "plugin.tool", "plugin:tool", or "plugin tool".
+			if plugin, tool, ok := splitPluginTool(target); ok {
+				i = slices.IndexFunc(specs, func(s config.ToolSpec) bool { return s.PluginID == plugin && s.Name == tool })
+			}
+		}
+		if i < 0 {
+			var pluginTools []string
+			for _, s := range specs {
+				if s.PluginID == target {
+					pluginTools = append(pluginTools, s.Name)
+				}
+			}
+			if len(pluginTools) > 0 {
+				slices.Sort(pluginTools)
+				return config.ToolSpec{}, nil, true, fmt.Errorf("%q is a plugin, not a tool; pass one of its tool names: %s", target, strings.Join(pluginTools, ", "))
+			}
 			return config.ToolSpec{}, nil, true, fmt.Errorf("tool %q is not enabled in this session", target)
 		}
 		innerArgs := a.Arguments
@@ -101,4 +117,17 @@ func (r *Registry) resolveGateway(specs []config.ToolSpec, name string, args jso
 		return specs[i], innerArgs, true, nil
 	}
 	return config.ToolSpec{}, nil, false, nil
+}
+
+func splitPluginTool(target string) (plugin, tool string, ok bool) {
+	for _, sep := range []string{".", ":", "/", " "} {
+		if p, t, found := strings.Cut(target, sep); found {
+			p = strings.TrimSpace(p)
+			t = strings.TrimSpace(t)
+			if p != "" && t != "" {
+				return p, t, true
+			}
+		}
+	}
+	return "", "", false
 }

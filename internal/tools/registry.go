@@ -71,6 +71,13 @@ type Result struct {
 	Images []store.Attachment
 	Change *FileChange
 	Shown  string
+	Panel  *PanelCall
+}
+
+// PanelCall is a call that opens its plugin's page beside the chat. The page gets the arguments.
+type PanelCall struct {
+	Plugin string          `json:"plugin"`
+	Args   json.RawMessage `json:"args"`
 }
 
 type Registry struct {
@@ -205,6 +212,10 @@ func (r *Registry) Execute(ctx context.Context, ec ExecContext, spec config.Tool
 	if out.Change != nil {
 		out.Change.Diff = r.cfg.Redact(out.Change.Diff)
 	}
+	var panel *PanelCall
+	if spec.Panel && spec.PluginID != "" && err == nil {
+		panel = &PanelCall{Plugin: spec.PluginID, Args: args}
+	}
 	// Output produced before a failure is still returned: a failed command's log is what explains it.
-	return Result{SpillResult: r.spills.CapFor(ctx, ec.Workspace, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change, Shown: out.Shown}, err
+	return Result{SpillResult: r.spills.CapFor(ctx, ec.Workspace, r.cfg.Redact(out.Text)), Images: out.Images, Change: out.Change, Shown: out.Shown, Panel: panel}, err
 }
