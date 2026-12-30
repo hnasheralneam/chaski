@@ -30,7 +30,7 @@ Option                 Variable               Meaning
   --bin-dir FOLDER     CHASKI_INSTALL_DIR     direct: where the program goes
   --version VERSION    CHASKI_VERSION         a release such as v0.2.0, or latest
   --channel CHANNEL    CHASKI_CHANNEL         release (default), or git for the newest build of main
-  --auto-patch         CHASKI_AUTO_PATCH=yes  install patch releases every night (systemd on Linux, launchd on macOS, or cron on other Linux/BSD)
+  --auto-patch         CHASKI_AUTO_PATCH=yes  install patch releases every night (also in Settings, Updates)
                        CHASKI_UPDATE_CHECKS   no turns off the daily check for updates
   -h, --help                                  show this
 USAGE
@@ -838,7 +838,11 @@ load_updates() {
   CHECKS="${CHASKI_UPDATE_CHECKS:-$(env_value "$SETTINGS" CHASKI_UPDATE_CHECKS)}"
   CHECKS="$(yes_or_no "${CHECKS:-yes}" CHASKI_UPDATE_CHECKS)"
   AUTO="$(yes_or_no "${CHASKI_AUTO_PATCH:-$(env_value "$SETTINGS" CHASKI_AUTO_PATCH)}" CHASKI_AUTO_PATCH)"
-  if [ "$AUTO" = yes ] && ! auto_possible; then
+  AUTO_GIVEN="${CHASKI_AUTO_PATCH:+yes}"
+  IN_APP=no
+  if [ "$MODE" = direct ] && [ -z "$AUTO_GIVEN" ] && [ "$(env_value "$SETTINGS" CHASKI_HOST_UPDATER)" = no ]; then
+    IN_APP=yes # Settings in Chaski decides, and Chaski installs the patches itself
+  elif [ "$AUTO" = yes ] && ! auto_possible; then
     if is_yes "${CHASKI_AUTO_PATCH:-}" CHASKI_AUTO_PATCH; then die "$WHY."; fi
     AUTO=no # the pin, the channel, or the machine has changed since
   fi
@@ -859,9 +863,18 @@ save_updates() {
   set_env "$SETTINGS" CHASKI_PIN "$PIN"
   set_env "$SETTINGS" CHASKI_UPDATE_CHECKS "$CHECKS"
   set_env "$SETTINGS" CHASKI_AUTO_PATCH "$AUTO"
+  set_env "$SETTINGS" CHASKI_HOST_UPDATER "$UPDATER"
   if [ "$MODE" = container ] && grep -q '^CHASKI_PATCH_IMAGE=' "$SETTINGS"; then
     set_env "$SETTINGS" CHASKI_PATCH_IMAGE ""
   fi
+}
+
+# choose_updater sets UPDATER: whether a timer here installs the patches. A container cannot replace itself, so it always
+# gets one where that is possible. The timer does nothing until automatic patches are on, here or in Chaski's settings.
+choose_updater() {
+  UPDATER="$AUTO"
+  if [ "$IN_APP" = yes ]; then UPDATER=no; fi
+  if [ "$MODE" = container ] && [ "$DOCKER_SUDO" != yes ] && auto_possible; then UPDATER=yes; fi
 }
 
 # hold_patches keeps the nightly update from running at the same time.
@@ -881,7 +894,7 @@ hold_patches() {
     mkdir "$DIR/.patch.lock.d" 2>/dev/null || die "A patch is being installed right now. Run this script again in a few minutes."
     PATCH_LOCK_DIR="$DIR/.patch.lock.d"
   fi
-  if [ "$AUTO" = no ]; then
+  if [ "$UPDATER" = no ]; then
     if [ -f "$UNITS/$UNIT-patch.timer" ]; then
       systemctl $SC_SCOPE disable --now "$UNIT-patch.timer" >/dev/null 2>&1 || true
     fi
@@ -1000,7 +1013,7 @@ change_updates() {
   old="$PIN" PIN="" CHANNEL=release CHECKS=yes
   if auto_possible; then patches=yes; say "   4  Stable releases, and install patches at night by itself"; else patches=no; fi
   ask "Updates:" 1
-  AUTO=no VERSION=latest
+  AUTO=no VERSION=latest AUTO_GIVEN=yes IN_APP=no
   case "$REPLY$patches" in
     1*) ;;
     2*) CHECKS=no ;;
@@ -1229,6 +1242,7 @@ services:
       CHASKI_UPDATE_CHECKS: "\${CHASKI_UPDATE_CHECKS:-yes}"
       CHASKI_PIN: "\${CHASKI_PIN:-}"
       CHASKI_AUTO_PATCH: "\${CHASKI_AUTO_PATCH:-no}"
+      CHASKI_HOST_UPDATER: "\${CHASKI_HOST_UPDATER:-no}"
       DATABASE_URL: postgres://chaski:chaski@postgres:5432/chaski?sslmode=disable
       AUTH_TOKEN: \${AUTH_TOKEN:?is missing from .env}
       LITELLM_BASE_URL: \${LITELLM_BASE_URL:-}
@@ -1346,6 +1360,7 @@ start_containers() {
 install_container() {
   IMAGE="${CHASKI_IMAGE:-ghcr.io/$REPO:${VERSION#v}}"
   if adding_desktop; then save_desktop http://desktop:9000; fi
+  if [ "$UPDATER" = yes ] && [ "$AUTO" = no ]; then write_patcher; fi # first, as it may turn out not to work here
   save_updates
   write_compose_file container_compose_file
   if [ "$FANCY" = yes ] && [ -t 2 ]; then SHOW=yes; fi # Compose shows its progress on a terminal
@@ -1354,6 +1369,8 @@ install_container() {
   must "Start Chaski" start_containers
   must "Wait until Chaski answers" wait_for_chaski compose logs --no-color --tail 30 chaski
   start_at_boot
+  # A choice made for this run replaces the one made in Chaski's settings.
+  if [ -n "$AUTO_GIVEN" ]; then compose exec -T --user chaski chaski sed -i '/^CHASKI_AUTO_PATCH=/d' /data/.env </dev/null >/dev/null 2>&1 || true; fi
   if [ "$AUTO" = yes ]; then write_patcher; fi
   PLUGIN=no
   if adding_desktop && compose exec -T --user chaski chaski chaski plugin install -home /data desktop >/dev/null 2>&1; then PLUGIN=yes; fi
@@ -1458,7 +1475,7 @@ build_binary() {
 choose_bin_dir() {
   BIN_DIR="${CHASKI_INSTALL_DIR:-}"
   if [ -z "$BIN_DIR" ] && [ -f "$DIR/.chaski-bin-dir" ]; then BIN_DIR="$(cat "$DIR/.chaski-bin-dir")"; fi
-  if [ -z "$BIN_DIR" ] && [ "$AUTO" = yes ]; then BIN_DIR="$DIR/bin"; fi
+  if [ -z "$BIN_DIR" ] && [ "$UPDATER" = yes ]; then BIN_DIR="$DIR/bin"; fi
   if [ -z "$BIN_DIR" ]; then
     BIN_DIR=/usr/local/bin
     if [ ! -w "$BIN_DIR" ] && { [ "$STATE" != upgrade ] || [ ! -e "$BIN_DIR/chaski" ]; }; then BIN_DIR="$HOME/.local/bin"; fi
@@ -1466,7 +1483,7 @@ choose_bin_dir() {
   BIN_DIR="$(absolute "$BIN_DIR")"
   mkdir -p "$BIN_DIR" 2>/dev/null || true
   BIN="$BIN_DIR/chaski"
-  if [ "$AUTO" = yes ] && [ ! -w "$BIN_DIR" ]; then die "automatic patches need a program folder you can write to, and $BIN_DIR is not. Set CHASKI_INSTALL_DIR to another one."; fi
+  if [ "$UPDATER" = yes ] && [ ! -w "$BIN_DIR" ]; then die "automatic patches need a program folder you can write to, and $BIN_DIR is not. Set CHASKI_INSTALL_DIR to another one."; fi
 }
 
 place_binary() {
@@ -1634,15 +1651,15 @@ install_direct() {
 
   if [ "$ENGINE" = podman ] && [ -x "$DIR/compose" ]; then start_at_boot; fi
   if [ "$STATE" = upgrade ] && [ "${CHASKI_START:-}" != service ]; then START=no; fi
-  if [ -f "$UNITS/$UNIT.service" ] || { [ "$AUTO" = yes ] && service_possible; }; then START=service; fi
+  if [ -f "$UNITS/$UNIT.service" ] || { [ "$UPDATER" = yes ] && service_possible; }; then START=service; fi
   if [ "$START" = service ]; then
     service_possible || die "running in the background needs Linux with systemd. Set CHASKI_START=no, and start Chaski with: $START_WITH"
     write_service
     must "Start Chaski in the background" restart_service
     must "Wait until Chaski answers" wait_for_chaski journalctl $SC_SCOPE -u "$UNIT.service" -n 30 --no-pager
-    if [ "$AUTO" = yes ]; then write_patcher; fi
+    if [ "$UPDATER" = yes ]; then write_patcher; fi
     if [ -n "$SC_SCOPE" ]; then keep_running; fi
-  elif [ "$AUTO" = yes ]; then
+  elif [ "$UPDATER" = yes ]; then
     write_patcher
   fi
   rm -f "$DIR/.installing"
@@ -1713,10 +1730,19 @@ repo_lc="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
 if grep -qx CHASKI_ENGINE=podman "$settings"; then
   docker() { if [ "$1" = compose ]; then shift; ./compose "$@"; else podman "$@"; fi; }
 fi
-grep -qx CHASKI_AUTO_PATCH=yes "$settings" || exit 0
 grep -qx CHASKI_CHANNEL=release "$settings" || exit 0
 grep -qx CHASKI_UPDATE_CHECKS=yes "$settings" || exit 0
 grep -qx CHASKI_PIN= "$settings" || exit 0
+# In a container, Chaski's settings page saves its choice in /data/.env, and it wins over the installer's.
+choice=""
+if [ "$mode" = container ]; then
+  choice="$(docker compose exec -T --user chaski chaski sed -n 's/^CHASKI_AUTO_PATCH=//p' /data/.env 2>/dev/null </dev/null | sed -n 1p | tr -d '[:space:]' || true)"
+fi
+case "$choice" in
+  yes) ;;
+  no) exit 0 ;;
+  *) grep -qx CHASKI_AUTO_PATCH=yes "$settings" || exit 0 ;;
+esac
 
 checksum() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d ' ' -f1
@@ -1931,8 +1957,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-      must "Turn on automatic patches" start_patcher
-      say "    Check them with: systemctl ${SC_SCOPE:+$SC_SCOPE }status $UNIT-patch.timer" ;;
+      start_updater start_patcher "systemctl ${SC_SCOPE:+$SC_SCOPE }status $UNIT-patch.timer" ;;
     launchd)
       mkdir -p "$LAUNCH_AGENTS"
       PATCH_PLIST="$LAUNCH_AGENTS/io.chaski.$UNIT.patch.plist"
@@ -1970,13 +1995,21 @@ UNIT
 </dict>
 </plist>
 PLIST
-      must "Turn on automatic patches" start_launchd_patcher
-      say "    Check them with: launchctl print gui/$(id -u)/io.chaski.$UNIT.patch" ;;
+      start_updater start_launchd_patcher "launchctl print gui/$(id -u)/io.chaski.$UNIT.patch" ;;
     cron)
       CRON_LINE="0 4 * * * PATH=$(quoted "$DIR/runtime/bin:$PATH") cd $(quoted "$DIR") && /bin/sh .chaski-patch $(quoted "$MODE") $(quoted "$UNIT") $(quoted "$(local_address)/api/auth/status") $(quoted "${BIN:-}") $(quoted "$REPO") # chaski-patch:$UNIT"
-      must "Turn on automatic patches" start_cron_patcher
-      say "    Check them with: crontab -l | grep chaski-patch:$UNIT" ;;
+      start_updater start_cron_patcher "crontab -l | grep chaski-patch:$UNIT" ;;
   esac
+}
+
+# start_updater STEP CHECK turns the timer on. Without automatic patches it only waits for them, so it may fail.
+start_updater() {
+  if [ "$AUTO" = yes ]; then
+    must "Turn on automatic patches" "$1"
+    say "    Check them with: $2"
+  elif "$1" >>"$LOG" 2>&1 </dev/null; then
+    note "Patches can install themselves at night. Turn that on or off in Chaski: Settings, Updates."
+  else UPDATER=no; fi
 }
 
 start_patcher() { systemctl $SC_SCOPE daemon-reload && systemctl $SC_SCOPE enable --now "$UNIT-patch.timer"; }
@@ -2079,12 +2112,13 @@ main() {
       case "$REPLY" in q|Q|n|no) quit ;; esac
     fi
   fi
-  unset AUTH_TOKEN CHASKI_ENGINE CHASKI_BIND CHASKI_PORT CHASKI_CHANNEL CHASKI_PIN CHASKI_UPDATE_CHECKS CHASKI_AUTO_PATCH CHASKI_PATCH_IMAGE
+  unset AUTH_TOKEN CHASKI_ENGINE CHASKI_BIND CHASKI_PORT CHASKI_CHANNEL CHASKI_PIN CHASKI_UPDATE_CHECKS CHASKI_AUTO_PATCH CHASKI_HOST_UPDATER CHASKI_PATCH_IMAGE
   if [ "$MODE" = container ]; then unset LITELLM_BASE_URL LITELLM_MODEL LITELLM_API_KEY; fi
 
   say ""
   prepare
   if uses_engine; then choose_project; fi
+  choose_updater
   hold_patches
   desktop_image
   if [ "$STATE" != upgrade ]; then save_plan; fi

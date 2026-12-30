@@ -69,18 +69,18 @@ func TestPolicy(t *testing.T) {
 	t.Setenv("CHASKI_AUTO_PATCH", "yes")
 	t.Setenv("CHASKI_CHANNEL", "")
 	t.Setenv("CHASKI_UPDATE_CHECKS", "no")
-	s := New(t.Context(), t.TempDir(), "v1.2.0").Status()
+	s := New(t.Context(), t.TempDir(), "v1.2.0", false).Status()
 	if s.Automatic || s.State != "disabled" {
 		t.Fatal(s)
 	}
 	t.Setenv("CHASKI_UPDATE_CHECKS", "yes")
-	if New(t.Context(), t.TempDir(), "dev").Status().State != "unknown" {
+	if New(t.Context(), t.TempDir(), "dev", false).Status().State != "unknown" {
 		t.Fatal("dev build")
 	}
 	t.Setenv("CHASKI_PIN", "v1.2.0")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if New(ctx, t.TempDir(), "v1.2.0").Status().Automatic {
+	if New(ctx, t.TempDir(), "v1.2.0", false).Status().Automatic {
 		t.Fatal("pinned build")
 	}
 }
@@ -115,7 +115,7 @@ func TestRepoConfig(t *testing.T) {
 
 	t.Setenv("CHASKI_REPO", "")
 	t.Setenv("CHASKI_CONTAINER", "")
-	c := New(t.Context(), t.TempDir(), "v1.0.0")
+	c := New(t.Context(), t.TempDir(), "v1.0.0", false)
 	if c.Status().Repo != defaultRepo || c.baseURL != "https://api.github.com/repos/"+defaultRepo {
 		t.Fatalf("expected default repo, got %+v (base=%s)", c.Status(), c.baseURL)
 	}
@@ -124,7 +124,7 @@ func TestRepoConfig(t *testing.T) {
 	}
 
 	t.Setenv("CHASKI_REPO", "acme/chaski-fork")
-	c = New(t.Context(), t.TempDir(), "v1.0.0")
+	c = New(t.Context(), t.TempDir(), "v1.0.0", false)
 	if c.Status().Repo != "acme/chaski-fork" || c.baseURL != "https://api.github.com/repos/acme/chaski-fork" {
 		t.Fatalf("expected custom repo, got %+v (base=%s)", c.Status(), c.baseURL)
 	}
@@ -133,14 +133,14 @@ func TestRepoConfig(t *testing.T) {
 	}
 
 	t.Setenv("CHASKI_REPO", "not valid/repo/extra")
-	c = New(t.Context(), t.TempDir(), "v1.0.0")
+	c = New(t.Context(), t.TempDir(), "v1.0.0", false)
 	if c.Status().Repo != defaultRepo {
 		t.Fatalf("expected fallback to default repo on invalid value, got %q", c.Status().Repo)
 	}
 
 	t.Setenv("CHASKI_CONTAINER", "1")
 	t.Setenv("CHASKI_CHANNEL", "git")
-	c = New(t.Context(), t.TempDir(), strings.Repeat("a", 40))
+	c = New(t.Context(), t.TempDir(), strings.Repeat("a", 40), false)
 	if c.Status().Mode != "container" || c.Status().UpgradeCommand != "docker compose pull && docker compose up -d" {
 		t.Fatalf("expected container git mode, got %+v", c.Status())
 	}

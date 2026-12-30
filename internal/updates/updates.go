@@ -82,14 +82,18 @@ func truncateUTF8(s string, maxBytes int) string {
 }
 
 type Status struct {
-	Installed      string         `json:"installed"`
-	Channel        string         `json:"channel"`
-	State          string         `json:"state"`
-	Available      string         `json:"available,omitempty"`
-	Patch          string         `json:"patch,omitempty"`
-	Checked        string         `json:"checked,omitempty"`
-	Failed         bool           `json:"failed,omitempty"`
-	Automatic      bool           `json:"automatic"`
+	Installed string `json:"installed"`
+	Channel   string `json:"channel"`
+	State     string `json:"state"`
+	Available string `json:"available,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+	Checked   string `json:"checked,omitempty"`
+	Failed    bool   `json:"failed,omitempty"`
+	Automatic bool   `json:"automatic"`
+	// AutomaticBlocked says why automatic patches cannot be switched on or off here, if they cannot.
+	AutomaticBlocked string `json:"automatic_blocked,omitempty"`
+	// Managed says that Chaski Enterprise updates this instance, so it never updates itself.
+	Managed        bool           `json:"managed,omitempty"`
 	Pin            string         `json:"pin,omitempty"`
 	Outcome        string         `json:"outcome,omitempty"`
 	Repo           string         `json:"repo,omitempty"`
@@ -110,6 +114,8 @@ type Checker struct {
 	activeFn  func() int
 	restartFn func(interrupt bool)
 
+	hostUpdater bool // a timer on the host installs the patches
+
 	upgradeMu        sync.Mutex
 	upgradeCancel    context.CancelFunc
 	upgradeDone      chan struct{}
@@ -125,7 +131,8 @@ type Checker struct {
 var stable = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 var commit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
-func New(ctx context.Context, home, version string) *Checker {
+// New starts the update checks. A managed instance only reports what is new, as Chaski Enterprise updates it.
+func New(ctx context.Context, home, version string, managed bool) *Checker {
 	channel := os.Getenv("CHASKI_CHANNEL")
 	if channel == "" {
 		channel = "release"
@@ -143,18 +150,26 @@ func New(ctx context.Context, home, version string) *Checker {
 		Repo:           repo,
 		Mode:           mode,
 		UpgradeCommand: upgradeCommand(repo, channel, mode),
+		Managed:        managed,
+	}
+	if managed {
+		s.UpgradeCommand = ""
 	}
 	switch {
 	case os.Getenv("CHASKI_UPDATE_CHECKS") == "no":
 		s.State = "disabled"
 	case channel == "git" && commit.MatchString(version), channel == "release" && stable.MatchString(version):
-		s.Automatic = channel == "release" && s.Pin == "" && os.Getenv("CHASKI_AUTO_PATCH") == "yes"
+		// Comparable, so run checks it.
 	default:
 		s.State = "unknown"
 	}
-	c := &Checker{home: home, repo: repo, baseURL: apiBaseURL(repo), status: s}
+	c := &Checker{home: home, repo: repo, baseURL: apiBaseURL(repo), status: s, hostUpdater: os.Getenv(hostUpdaterEnv) == "yes"}
+	c.status.AutomaticBlocked = c.automaticBlocked()
 	if s.State == "checking" {
 		go c.run(ctx)
+		if mode == "direct" && !c.hostUpdater && c.status.AutomaticBlocked == "" {
+			go c.runAutomatic(ctx)
+		}
 	}
 	return c
 }
@@ -168,6 +183,7 @@ func (c *Checker) Status() Status {
 		s.Upgrade = &u
 	}
 	c.mu.RUnlock()
+	s.Automatic = c.automatic(s)
 	path := filepath.Join(c.home, ".update-result")
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		return s

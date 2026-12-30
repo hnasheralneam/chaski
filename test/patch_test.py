@@ -44,6 +44,7 @@ case "$*" in
   "inspect "*) echo id ;;
   "compose up"*) if [ -e fail ]; then rm fail; exit 1; fi ;;
   "compose exec -T --user chaski chaski chaski --version") echo chaski v1.2.4 ;;
+  "compose exec"*"sed -n"*) cat choice 2>/dev/null || true ;;
   "compose exec"*) cat >data/.update-result ;;
 esac
 ''')
@@ -56,7 +57,7 @@ esac
     def patch(self, mode="direct", want=0):
         result = subprocess.run(["sh", "patch", mode, "test", "url", str(self.root / "chaski")],
                                 cwd=self.root, env=dict(os.environ, PATH=f"{self.root}:/usr/bin:/bin"),
-                                capture_output=True, text=True, timeout=10)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, want, result.stdout + result.stderr)
 
     def test_installer_policy(self):
@@ -82,6 +83,66 @@ esac
             settings = (folder / "data/.env").read_text()
             self.assertIn("CHASKI_AUTO_PATCH=no", settings)
             self.assertIn(f"CHASKI_PIN={expected}\n", settings)
+
+    def install(self, **extra):
+        """Runs the installer with the programs of the test, and returns the settings of the installation."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CHASKI_", "COMPOSE_"))}
+        env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"), PATH=f"{self.root}:" + os.environ["PATH"],
+                   CHASKI_DIR=str(self.root / "installation"), CHASKI_DESKTOP="no", CHASKI_PORT="19252", CHASKI_WAIT="5", **extra)
+        installer = pathlib.Path(__file__).resolve().parents[1] / "install.sh"
+        result = subprocess.run(["sh", str(installer)], env=env, cwd=self.root, text=True, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20, start_new_session=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        file = self.root / "installation" / ("data/.env" if extra["CHASKI_MODE"] == "direct" else ".env")
+        return dict(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
+
+    def timers(self):
+        return list((self.root / "config").rglob("*-patch.timer"))
+
+    def test_installer_container_updater(self):
+        """A container gets a timer that waits for the choice in Chaski's settings."""
+        self.program("systemctl", 'echo "$*" >>actions; case "$*" in *enable*) [ ! -e broken ] ;; esac')
+        self.program("loginctl", "echo Linger=yes")
+        self.program("curl", """echo '{"required":true}'""")
+        self.program("docker", f'echo "$*" >>"{self.root}/actions"' + """
+case "$*" in
+  "volume inspect"*|"ps "*) exit 1 ;;
+  *"config --services") echo chaski; echo postgres ;;
+esac
+""")
+        options = dict(CHASKI_MODE="container", CHASKI_ENGINE="docker")
+        (self.root / "broken").touch()
+        self.assertEqual(self.install(**options)["CHASKI_HOST_UPDATER"], "no")
+        (self.root / "broken").unlink()
+        settings = self.install(**options)
+        self.assertEqual((settings["CHASKI_HOST_UPDATER"], settings["CHASKI_AUTO_PATCH"]), ("yes", "no"))
+        self.assertEqual(len(self.timers()), 1)
+        actions = self.root / "actions"
+        self.assertNotIn("sed -i", actions.read_text())
+        settings = self.install(CHASKI_AUTO_PATCH="yes", **options)
+        self.assertEqual((settings["CHASKI_HOST_UPDATER"], settings["CHASKI_AUTO_PATCH"]), ("yes", "yes"))
+        self.assertIn("sed -i", actions.read_text())
+        settings = self.install(CHASKI_VERSION="v1.2.3", **options)
+        self.assertEqual((settings["CHASKI_HOST_UPDATER"], settings["CHASKI_AUTO_PATCH"]), ("no", "no"))
+        self.assertIn("disable --now", actions.read_text())
+
+    def test_installer_keeps_choice_of_direct(self):
+        """Patches turned on in Chaski's settings add no timer and no service to a direct installation."""
+        self.program("pi", "exit 0")
+        self.program("node", "echo 22")
+        self.program("systemctl", "exit 0")
+        self.program("curl", 'cp "${2#file://}" "$4"')
+        asset = self.root / ("chaski-linux-" + {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine])
+        asset.write_bytes((self.root / "candidate").read_bytes())
+        (self.root / "SHA256SUMS").write_text(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
+        options = dict(CHASKI_MODE="direct", CHASKI_DATABASE_URL="postgres://localhost/chaski", CHASKI_START="no",
+                       CHASKI_INSTALL_DIR=str(self.root / "bin"), CHASKI_DOWNLOAD_URL=self.root.as_uri())
+        self.assertEqual(self.install(**options)["CHASKI_HOST_UPDATER"], "no")
+        file = self.root / "installation/data/.env"
+        file.write_text(file.read_text().replace("CHASKI_AUTO_PATCH=no", "CHASKI_AUTO_PATCH=yes"))
+        settings = self.install(**options)
+        self.assertEqual((settings["CHASKI_HOST_UPDATER"], settings["CHASKI_AUTO_PATCH"]), ("no", "yes"))
+        self.assertEqual(list((self.root / "config").rglob("*")), [])
 
     def test_direct(self):
         self.patch()
@@ -124,6 +185,20 @@ esac
             (self.root / "data/.env").write_text("\n".join(lines + ["CHASKI_" + setting]) + "\n")
             self.patch()
             self.assertFalse((self.root / "actions").exists())
+
+    def test_choice_in_container(self):
+        """What Chaski's settings page saved in the container wins over the installer's choice."""
+        updated = lambda: "@sha256:new" in (self.root / ".env").read_text()
+        (self.root / "choice").write_text("no\n")
+        self.patch("container")
+        self.assertFalse(updated())
+        (self.root / ".env").write_text(POLICY.replace("AUTO_PATCH=yes", "AUTO_PATCH=no"))
+        (self.root / "choice").write_text("")
+        self.patch("container")
+        self.assertFalse(updated())
+        (self.root / "choice").write_text("yes\n")
+        self.patch("container")
+        self.assertTrue(updated())
 
     def test_lock(self):
         import fcntl

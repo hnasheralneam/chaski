@@ -22,6 +22,9 @@ import (
 // ErrUpgradeInProgress is returned when an upgrade is already downloading or restarting.
 var ErrUpgradeInProgress = errors.New("an upgrade is already in progress")
 
+// ErrManaged is returned when a managed instance is asked to upgrade itself.
+var ErrManaged = errors.New("Chaski Enterprise updates this instance")
+
 // UpgradeStatus tracks the in-app upgrade lifecycle.
 type UpgradeStatus struct {
 	State          string `json:"state"` // "idle", "downloading", "waiting", "restarting", "failed"
@@ -85,6 +88,9 @@ func (c *Checker) StartUpgrade(target string, interrupt bool) (Status, error) {
 	}
 	c.mu.RUnlock()
 
+	if curStatus.Managed {
+		return c.Status(), ErrManaged
+	}
 	if target == "" {
 		target = curStatus.Available
 	}
@@ -193,6 +199,13 @@ func (c *Checker) CancelUpgrade() Status {
 	return c.Status()
 }
 
+func (c *Checker) binaryPath() (string, error) {
+	if c.execPath != "" {
+		return c.execPath, nil
+	}
+	return os.Executable()
+}
+
 func (c *Checker) isInterrupted(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
@@ -263,13 +276,10 @@ func (c *Checker) runDirectUpgrade(ctx context.Context, repo, target string, int
 		return
 	}
 
-	binPath := c.execPath
-	if binPath == "" {
-		binPath, err = os.Executable()
-		if err != nil {
-			fail(fmt.Errorf("locate executable: %w", err))
-			return
-		}
+	binPath, err := c.binaryPath()
+	if err != nil {
+		fail(fmt.Errorf("locate executable: %w", err))
+		return
 	}
 	binDir := filepath.Dir(binPath)
 

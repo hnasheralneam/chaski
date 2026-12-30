@@ -3,8 +3,10 @@ package config
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -62,6 +64,51 @@ func ReadDotEnv(path string) (map[string]string, error) {
 		}
 	}
 	return vars, sc.Err()
+}
+
+var dotEnvMu sync.Mutex // one SetDotEnv at a time
+
+// SetDotEnv replaces the entry for a name in a .env file, or adds it. Everything else in the file stays.
+func SetDotEnv(path, name, value string) error {
+	if strings.ContainsAny(value, "\x00\r\n") {
+		return fmt.Errorf("%s must be a single line", name)
+	}
+	dotEnvMu.Lock()
+	defer dotEnvMu.Unlock()
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var b strings.Builder
+	set := false
+	for line := range strings.Lines(string(raw)) {
+		if k, _, ok := strings.Cut(line, "="); !ok || strings.TrimSpace(k) != name {
+			b.WriteString(strings.TrimSuffix(line, "\n") + "\n")
+		} else if !set {
+			set = true
+			b.WriteString(name + "=" + value + "\n")
+		}
+	}
+	if !set {
+		b.WriteString(name + "=" + value + "\n")
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".env-*") // readable by the owner only
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.WriteString(b.String())
+	if err := errors.Join(werr, tmp.Chmod(mode), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // LoadDotEnv populates unset environment variables from a .env file if present.
