@@ -140,10 +140,6 @@ func (c *Checker) StartUpgrade(target string, interrupt bool) (Status, error) {
 	if repo == "" {
 		repo = defaultRepo
 	}
-	upgradeCmd := curStatus.UpgradeCommand
-	if upgradeCmd == "" {
-		upgradeCmd = upgradeCommand(repo, curStatus.Channel, mode)
-	}
 
 	initialState := "downloading"
 	initialMsg := "Downloading " + target + "..."

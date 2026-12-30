@@ -15,7 +15,10 @@ import (
 func TestAgentPublishesVersionsAndGoesBack(t *testing.T) {
 	cfg := &config.Config{Workspace: config.WorkspaceConfig{Path: t.TempDir()}}
 	r := NewRegistry(cfg, storetest.New(t), nil, nil)
-	dir := t.TempDir()
+	dir := filepath.Join(cfg.Workspace.Path, "demo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	index := filepath.Join(dir, "index.html")
 	call := func(tool, args, want string) {
 		t.Helper()

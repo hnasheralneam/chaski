@@ -98,9 +98,19 @@ func TestServeStaticSiteAndSPA(t *testing.T) {
 	}
 }
 
+// siteFolder is a folder that sites may be served from.
+func siteFolder(t *testing.T, s *site) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(s.cfg.Workspace.Path, "site-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestSiteLifecycle(t *testing.T) {
 	s := newSite(t, "")
-	dir := t.TempDir()
+	dir := siteFolder(t, s)
 	events, stop := s.mgr.Subscribe()
 	defer stop()
 	changed := func(what string) {
@@ -160,7 +170,7 @@ func TestSiteLifecycle(t *testing.T) {
 
 func TestSitePreviewTicket(t *testing.T) {
 	s := newSite(t, "secret")
-	dir := t.TempDir()
+	dir := siteFolder(t, s)
 	for name, text := range map[string]string{"index.html": "<head></head>APP", "app.js": "1"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
@@ -216,7 +226,7 @@ func TestSitePreviewTicket(t *testing.T) {
 
 func TestSiteVersionsPreviewAndRestore(t *testing.T) {
 	s := newSite(t, "")
-	dir := t.TempDir()
+	dir := siteFolder(t, s)
 	publish := func(text string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<head></head>"+text), 0o644); err != nil {

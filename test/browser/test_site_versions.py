@@ -6,16 +6,18 @@ from playwright.sync_api import expect
 from a11y import assert_accessible
 
 
-def test_view_and_go_back_to_a_version(browser, stacks, tmp_path):
+def test_view_and_go_back_to_a_version(browser, stacks):
     stack = stacks(scenario="answer")
     context = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
     page = context.new_page()
     stack.login(context)
+    folder = stack.home / "workspace" / "demo"  # sites are only served from the workspace or /projects
+    folder.mkdir(parents=True)
 
     def publish(text):
-        (tmp_path / "index.html").write_text(f"<!doctype html><title>x</title><h1>{text}</h1>")
+        (folder / "index.html").write_text(f"<!doctype html><title>x</title><h1>{text}</h1>")
         response = context.request.post("/api/sites", headers={"Origin": stack.base}, data={
-            "id": "demo", "title": "Demo", "kind": "static", "root_dir": str(tmp_path)})
+            "id": "demo", "title": "Demo", "kind": "static", "root_dir": str(folder)})
         assert response.status == 201, response.text()
 
     publish("First look")
@@ -45,4 +47,4 @@ def test_view_and_go_back_to_a_version(browser, stacks, tmp_path):
     expect(dialog.get_by_role("listitem").first).to_contain_text("Current")
     dialog.get_by_role("button", name="Done").click()
     expect(site.get_by_role("heading", name="First look")).to_be_visible(timeout=20000)
-    assert "First look" in (tmp_path / "index.html").read_text()
+    assert "First look" in (folder / "index.html").read_text()
