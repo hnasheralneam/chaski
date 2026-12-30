@@ -93,6 +93,17 @@ def test_spreadsheet_follows_the_agent_and_the_user(browser, stacks, tmp_path):
     expect(panel).to_have_count(0)
     page.get_by_role("link", name="your budget").first.click()
     expect(sheet.get_by_role("gridcell", name="Rent", exact=True)).to_be_visible(timeout=20000)
+
+    # So it does from its name in an answer, if there is such a file, and from the step that changed it.
+    send(page, "where is it")
+    expect(page.get_by_text("nothing is in")).to_be_visible(timeout=20000)
+    expect(page.get_by_role("link", name="Other.xlsx")).to_have_count(0)
+    page.get_by_role("button", name="Worked for").first.click()
+    for opener in (page.get_by_role("link", name="Budget.xlsx", exact=True), page.get_by_role("button", name="Open Budget.xlsx").first):
+        panel.get_by_role("button", name="Close").click()
+        expect(panel).to_have_count(0)
+        opener.click()
+        expect(sheet.get_by_role("gridcell", name="Rent", exact=True)).to_be_visible(timeout=20000)
     assert errors == [], f"uncaught page errors: {errors}"
 
 
@@ -140,6 +151,42 @@ def test_attached_documents_open_outside_the_project_folder(browser, stacks, tmp
     assert errors == [], f"uncaught page errors: {errors}"
 
 
+def test_slides_open_with_notes_and_follow_the_agent(browser, stacks, tmp_path):
+    # The slides are drawn by LibreOffice where there is one, and by the page where there is none. The version before a
+    # change is always drawn by the page.
+    stack = stacks(scenario="slides", plugins=("office",))
+    context = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    stack.login(context)
+    page.goto("/")
+    expect(page.get_by_role("textbox", name="Message")).to_be_visible(timeout=20000)
+    send(page, "make a deck")
+    expect(page.get_by_role("complementary", name="Document Plan.pptx")).to_be_visible(timeout=20000)
+    view = page.frame_locator("iframe[title='Office']")
+    expect(view.get_by_text("Slide 1 of 2")).to_be_visible(timeout=40000)
+    expect(view.get_by_role("note", name="Speaker notes")).to_have_text("Say hello.")
+    expect(page.get_by_role("link", name="your deck")).to_be_visible(timeout=20000)
+
+    send(page, "rename it")
+    before = view.get_by_role("button", name="Before")
+    expect(before).to_be_visible(timeout=40000)
+    expect(view.locator(".page").get_by_text("Second title")).to_be_attached(timeout=20000)
+    before.click()
+    slide = view.get_by_role("group", name="Slide 1", exact=True)
+    expect(slide.get_by_text("First title")).to_be_visible(timeout=20000)
+    page.screenshot(path=str(tmp_path / "slides.png"))
+    view.get_by_role("group", name="Slide 2", exact=True).click()
+    expect(view.get_by_text("Slide 2 of 2")).to_be_visible()
+    chart = view.get_by_role("group", name="Slide 2", exact=True).get_by_role("img", name="Chart. Cost: May 3, June 5")
+    expect(chart).to_be_visible(timeout=20000)
+    assert_accessible(page, "slides beside the chat", include=["aside[aria-label^='Document']"])
+    view.get_by_role("button", name="Ask Chaski").click()
+    expect(page.get_by_role("textbox", name="Message")).to_have_value("In Plan.pptx, slide 2: ")
+    assert errors == [], f"uncaught page errors: {errors}"
+
+
 def test_files_from_commands_open_and_the_agent_can_show_them(browser, stacks):
     stack = stacks(scenario="office-command", plugins=("office",))
     context = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
@@ -174,6 +221,31 @@ def test_files_from_commands_open_and_the_agent_can_show_them(browser, stacks):
     expect(page.get_by_text("Done.", exact=True)).to_have_count(2, timeout=20000)
     page.wait_for_timeout(1000)
     expect(panel).to_have_count(0)
+
+    # The toggle brings it back, also in a new tab, which remembers whether it was open.
+    page.get_by_role("button", name="Show side panel").click()
+    expect(cell).to_be_visible(timeout=20000)
+    page.close()
+    page = context.new_page()
+    page.goto(f"/{here}")
+    panel = page.get_by_role("complementary", name="Document List.csv")
+    expect(panel).to_be_visible(timeout=20000)
+    page.get_by_role("button", name="Hide side panel").click()
+    expect(panel).to_have_count(0)
+
+    # A phone does not cover the chat by itself, but has the toggle.
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.reload()
+    page.get_by_role("button", name="Show side panel").click(timeout=20000)
+    expect(page.frame_locator("iframe[title='Office']").get_by_role("gridcell", name="Emma", exact=True)).to_be_visible(timeout=20000)
+
+    # A browser that has not seen the session offers what the agent last worked on.
+    fresh = browser.new_context(base_url=stack.base, viewport={"width": 1440, "height": 900})
+    stack.login(fresh)
+    page = fresh.new_page()
+    page.goto(f"/{here}")
+    page.get_by_role("button", name="Show side panel").click(timeout=20000)
+    expect(page.get_by_role("complementary", name="Document List.csv")).to_be_visible(timeout=20000)
 
 
 def test_suggestions_wait_for_a_file(browser, stacks):

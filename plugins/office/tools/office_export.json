@@ -1,6 +1,6 @@
 {
   "name": "office_export",
-  "description": "Convert a document to the format of path: pdf, docx, xlsx, pptx, or csv.",
+  "description": "Convert a document to the format of path: pdf, docx, xlsx, pptx, odt, ods, odp, ott, ots, otp, or csv/tsv. Interactive .deck.html decks export directly to pixel-perfect PDF or editable PPTX via headless Chrome.",
   "handler": "exec",
   "command": [
     "./bin/office.mjs",

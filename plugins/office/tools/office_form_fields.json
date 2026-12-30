@@ -1,0 +1,23 @@
+{
+  "name": "office_form_fields",
+  "description": "Reads fillable form fields from a PDF for the viewer.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "form_fields"
+  ],
+  "timeout_sec": 60,
+  "ui_only": true,
+  "read_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

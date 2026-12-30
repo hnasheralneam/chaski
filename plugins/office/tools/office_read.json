@@ -1,6 +1,6 @@
 {
   "name": "office_read",
-  "description": "Read a PDF, Excel, CSV, Word, or PowerPoint file: text by page or slide, cells with their formulas, and form fields.",
+  "description": "Read a PDF, Excel, ODS, CSV, Word, ODT, PowerPoint, ODP, ODG, or ODF file: text by page or slide, cells with their formulas, and form fields.",
   "handler": "exec",
   "command": [
     "./bin/office.mjs",

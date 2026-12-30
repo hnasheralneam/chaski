@@ -4,31 +4,72 @@
   :root { --sel: var(--secondary-container, var(--primary-container)); --on-sel: var(--on-secondary-container, var(--on-primary-container)); --err: var(--error-container, var(--surface-high)); --on-err: var(--on-error-container, var(--error)); }
   h1, h2, h3, h4, button, summary { font-variation-settings: "ROND" 100; }
   [hidden] { display: none !important; }
-  button { min-height: 40px; font-size: 14px; padding: 4px 16px; white-space: nowrap; }
+  button { min-height: 36px; font-size: 13px; padding: 4px 12px; white-space: nowrap; }
+  button.icon-btn { min-width: 30px; min-height: 30px; padding: 0 7px; font-size: 17px; line-height: 1; }
   button[aria-pressed="true"], button[aria-selected="true"] { background: var(--sel); color: var(--on-sel); }
   :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-  #bar { display: flex; align-items: center; gap: 8px; padding: 4px 16px 12px; flex-wrap: wrap; flex-shrink: 0; }
-  #bar .grow { flex: 1; min-width: 0; }
-  #bar input[type="search"] { width: 150px; padding: 4px 16px; border-color: transparent; border-radius: 20px; background: var(--surface-high); }
-  .group { display: flex; gap: 2px; }
-  .group button { min-width: 44px; border-radius: 8px; }
-  .group button:first-child { border-radius: 20px 8px 8px 20px; }
-  .group button:last-child { border-radius: 8px 20px 20px 8px; }
-  .group button:active { border-radius: 14px; }
-  #info { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
+
+  #bar { display: flex; align-items: center; gap: 6px; padding: 2px 14px 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; min-height: 44px; }
+  #bar::-webkit-scrollbar { display: none; }
+  #bar > * { flex-shrink: 0; }
+  #bar .grow { flex: 1 1 8px; min-width: 8px; }
+  #bar button { min-height: 32px; padding: 0 11px; font-size: 12.5px; font-weight: 550; border-radius: 999px; background: transparent; color: var(--muted); }
+  #bar button:hover { background: var(--surface-high); color: var(--fg); }
+  #bar button[aria-pressed="true"], #bar button[aria-selected="true"] { background: var(--sel); color: var(--on-sel); }
+  #bar button.primary { background: var(--action); color: var(--on-action); padding: 0 14px; font-weight: 600; min-height: 32px; }
+  #bar button.primary:hover { background: color-mix(in srgb, var(--action) 90%, var(--on-action)); }
+  #bar button:disabled { opacity: 0.35; }
+
+  .pill-cluster, .group { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 999px; background: var(--surface-high); }
+  .pill-cluster button, .group button { min-height: 28px; min-width: 28px; padding: 0 9px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12.5px; }
+  .pill-cluster button:hover, .group button:hover { background: var(--surface-highest); color: var(--fg); }
+  .pill-cluster button[aria-pressed="true"], .group button[aria-pressed="true"] { background: var(--sel); color: var(--on-sel); }
+  .pill-cluster.pager button.icon-btn, .group.nav-group button { min-width: 26px; padding: 0 5px; font-size: 16px; }
+  .group button:first-child, .group button:last-child, .group button:active { border-radius: 999px; }
+
+  .find-box { display: inline-flex; align-items: center; gap: 1px; background: var(--surface-high); border-radius: 999px; padding: 2px; }
+  .find-box input[type="search"] { width: 88px; min-height: 28px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; font-size: 12.5px; transition: width 160ms ease; }
+  .find-box input[type="search"]:focus, .find-box input[type="search"]:not(:placeholder-shown) { width: 148px; }
+  .find-box input[type="search"]:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+  .find-box .find-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; white-space: nowrap; }
+  .find-box button.icon-btn { min-height: 26px; min-width: 24px; padding: 0 4px; font-size: 15px; background: transparent; border-radius: 999px; }
+  .find-box button.icon-btn:hover { background: var(--surface-highest); }
+
+  #info { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .page-label { min-height: 28px; padding: 0 6px; background: transparent; color: var(--fg); font-weight: 500; font-size: 12.5px; border-radius: 999px; }
+  .page-label:hover { background: var(--surface-highest); }
+  .page-jump { width: 52px; min-height: 26px; height: 26px; padding: 0 6px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; border-radius: 999px; }
+
   #note { margin: 0 16px 12px; padding: 10px 16px; border-radius: 16px; background: var(--surface-high); font-size: 14px; flex-shrink: 0; }
   #note.error { background: var(--err); color: var(--on-err); }
   #view { flex: 1; min-height: 0; position: relative; display: flex; overflow: auto; }
-  #empty { margin: auto; width: 100%; max-width: 560px; padding: 24px; text-align: center; color: var(--muted); font-size: 15px; }
+
+  #empty { margin: auto; width: 100%; max-width: 580px; padding: 28px 24px 36px; text-align: center; color: var(--muted); font-size: 15px; }
   #empty h2 { color: var(--fg); margin: 0 0 8px; font-size: 24px; }
-  #empty .shape { display: grid; place-items: center; width: 128px; height: 128px; margin: 0 auto 20px; border-radius: 40px; background: var(--sel); -webkit-mask: var(--shape-cookie) center / contain no-repeat; mask: var(--shape-cookie) center / contain no-repeat; }
-  #empty .shape svg { width: 52px; height: 52px; fill: var(--on-sel); }
-  #empty .tips { display: grid; gap: 2px; margin-top: 28px; border-radius: 20px; overflow: hidden; }
-  #empty .tips button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 8px 20px; border-radius: 6px; background: var(--surface); font-size: 15px; text-align: left; white-space: normal; }
+  #empty .lead { margin: 0 auto; max-width: 460px; line-height: 1.5; }
+  #empty .shape { display: grid; place-items: center; width: 112px; height: 112px; margin: 0 auto 18px; border-radius: 40px; background: var(--sel); -webkit-mask: var(--shape-cookie) center / contain no-repeat; mask: var(--shape-cookie) center / contain no-repeat; }
+  #empty .shape svg { width: 46px; height: 46px; fill: var(--on-sel); }
+  #empty .formats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+  #empty .chip { font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: var(--surface-high); color: var(--fg); }
+  #empty .section { margin-top: 22px; text-align: left; }
+  #empty .section-title { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px 8px; }
+  #empty .tips { display: grid; gap: 2px; border-radius: 20px; overflow: hidden; }
+  #empty .tips button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 10px 20px; border-radius: 6px; background: var(--surface); font-size: 15px; text-align: left; white-space: normal; }
   #empty .tips button:hover { background: var(--surface-high); }
   #empty .tips button:active { border-radius: 16px; }
   #empty .tips button:focus-visible { outline-offset: -2px; }
-  #empty .tips button::after { content: "›"; font-size: 22px; line-height: 1; color: var(--muted); }
+  #empty .tips button::after { content: "›"; font-size: 22px; line-height: 1; color: var(--muted); flex-shrink: 0; }
+  #empty .tip-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #empty .tip-text strong { font-weight: 650; color: var(--fg); }
+  #empty .tip-desc { font-size: 13px; font-weight: 400; color: var(--muted); }
+
+  .shape-loader { display: block; flex-shrink: 0; fill: var(--accent); animation: shape-turn 4.5s linear infinite; }
+  @keyframes shape-turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .shape-loader animate { display: none; } }
+
+  .loading-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: auto; padding: 32px 24px; color: var(--muted); font-size: 14px; }
+  .loading-pill { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 28px; border-radius: 999px; background: var(--surface-high); color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+
   .scroll { flex: 1; min-width: 0; overflow: auto; position: relative; }
   .text { padding: 20px 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -40,23 +81,87 @@
   .thumbs button:hover { background: var(--surface-high); }
   .thumbs button[aria-current] { background: var(--sel); color: var(--on-sel); }
   .thumbs canvas { display: block; width: 100%; background: #fff; margin-bottom: 4px; border-radius: 10px; }
+
+  .outline-panel { width: 220px; flex-shrink: 0; overflow-y: auto; padding: 4px 8px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .outline-item { display: block; width: 100%; min-height: 36px; padding: 6px 12px; text-align: left; font-weight: 500; font-size: 13px; background: none; border-radius: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+  .outline-item:hover { background: var(--surface-high); }
+
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 8px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+  .panel-head strong { font-size: 14px; }
+  .panel-head button { min-height: 34px; padding: 2px 14px; font-size: 13px; }
+  .form-panel { width: 260px; flex-shrink: 0; overflow-y: auto; padding: 8px 12px 20px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border-left: 1px solid var(--border); }
+  .form-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .form-field input, .form-field select { width: 100%; min-height: 38px; padding: 6px 10px; background: var(--bg); }
+  .form-check { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 4px 0; cursor: pointer; }
+  .sheet-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+  .changes-panel { width: 260px; border-left: 1px solid var(--border); background: var(--surface); padding: 8px 10px 16px; }
+  .change-item { white-space: normal; line-height: 1.35; padding: 6px 10px; font-variant-numeric: tabular-nums; }
+  .column.presenting .pages { scroll-snap-type: y mandatory; padding: 20px; background: #000; border-radius: 0; }
+  .column.presenting .page { scroll-snap-align: center; box-shadow: 0 4px 24px #0008; margin-bottom: 24px; }
+
+  .deck-column .deck-main-row { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+  .deck-stage-wrap { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: auto; padding: 14px; background: var(--surface); border-radius: 28px 28px 0 0; }
+  .deck-column.presenting .deck-stage-wrap { background: #000; border-radius: 0; padding: 16px; }
+  .deck-stage-box { position: relative; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 36px #0004; background: #000; flex-shrink: 0; }
+  .deck-iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+  .deck-thumbs { width: 176px; padding: 10px; }
+  .deck-thumbs button { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; }
+  .deck-thumb-box { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: #0b0f17; border: 1px solid var(--border); }
+  .deck-thumb-frame { width: 1920px; height: 1080px; border: 0; pointer-events: none; transform: scale(0.081); transform-origin: 0 0; position: absolute; top: 0; left: 0; }
+  .deck-thumb-meta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); min-width: 0; width: 100%; }
+  .deck-thumb-num { font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .deck-thumb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .presenter-hud { width: 320px; flex-shrink: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px; background: #10131a; color: #f1f5f9; border-left: 1px solid #ffffff1a; overflow-y: auto; }
+  .presenter-hud-top { display: flex; align-items: center; gap: 10px; }
+  .presenter-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: #38bdf822; color: #7dd3fc; }
+  .presenter-timer { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: auto; }
+  .presenter-mini-btn { min-height: 26px; padding: 2px 10px; font-size: 11.5px; background: #ffffff14; color: #e2e8f0; border-radius: 999px; }
+  .presenter-mini-btn:hover { background: #ffffff28; }
+  .presenter-next-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .presenter-next-label { font-size: 11.5px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+  .presenter-next-box { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; border: 1px solid #ffffff22; background: #000; }
+  .presenter-next-frame { width: 1920px; height: 1080px; border: 0; pointer-events: none; transform: scale(0.15); transform-origin: 0 0; position: absolute; top: 0; left: 0; }
+  .presenter-notes-wrap { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+  .presenter-notes { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: #e2e8f0; overflow-y: auto; flex: 1; }
+
   .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
   .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
   .textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
   .textLayer .markedContent { display: contents; }
   .textLayer ::selection { background: #1a73e855; }
   .textLayer .hit { background: #ffd54f88; }
-  @media (max-width: 560px) { .thumbs { display: none; } }
+
+  .column { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .slides { display: flex; flex: 1; min-height: 0; }
+  .notes { flex-shrink: 0; max-height: 28%; overflow-y: auto; padding: 14px 24px; background: var(--surface-high); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .slide { position: absolute; top: 0; left: 0; transform-origin: 0 0; overflow: hidden; background: #fff; color-scheme: light; user-select: text; -webkit-user-select: text; }
+  .slide .shape-box { position: absolute; }
+  .slide .outline { position: absolute; inset: 0; overflow: visible; }
+  .slide .body { position: absolute; inset: 0; display: flex; flex-direction: column; overflow-wrap: break-word; }
+  .slide .par { flex-shrink: 0; font-kerning: normal; }
+  .slide .mark { display: inline-block; text-indent: 0; }
+  .slide .crop { position: absolute; inset: 0; overflow: hidden; }
+  .slide .crop img { position: absolute; max-width: none; image-orientation: none; }
+  .slide table { border-collapse: collapse; table-layout: fixed; }
+  .slide th { text-align: inherit; font-weight: inherit; }
+  .slide .absent, .slide.absent { display: grid; place-items: center; background: #8883; border-radius: 8px; font-size: 16px; text-align: center; }
+  .thumbs .small { position: relative; overflow: hidden; border-radius: 10px; margin-bottom: 4px; background: #fff; }
 
   .word { background: var(--surface); border-radius: 28px 28px 0 0; }
-  .word .docx-wrapper { background: none; padding: 12px; }
-  .word .docx-wrapper > section.docx { box-shadow: 0 1px 3px #0003; border-radius: 4px; margin-bottom: 12px; color: #000; color-scheme: light; transform-origin: 0 0; }
+  .word .docx-wrapper { background: none; padding: 20px 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  .word .docx-wrapper > section.docx { box-shadow: 0 2px 10px #0004; border-radius: 6px; margin: 0; padding: 56px 64px; box-sizing: border-box; color: #1a1c1e; color-scheme: light; transform-origin: 0 0; }
+  mark.word-hit { background: #ffe082; color: #000; border-radius: 2px; }
+  mark.word-hit.current { background: #ffb300; outline: 2px solid #e65100; }
 
   .sheet { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .formula { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; font-size: 14px; }
-  .formula b { min-width: 72px; min-height: 40px; display: grid; place-items: center; padding: 0 12px; border-radius: 20px; background: var(--sel); color: var(--on-sel); font-weight: 600; }
-  .formula output { flex: 1; min-width: 0; padding: 9px 18px; border-radius: 20px; background: var(--surface-high); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 40px; }
-  .grid { flex: 1; overflow: auto; position: relative; font-size: 13px; line-height: 23px; margin: 0 16px 12px; border: 1px solid var(--border); border-radius: 20px; outline-offset: -2px; user-select: none; -webkit-user-select: none; }
+  .formula { display: flex; align-items: center; gap: 6px; padding: 0 16px 10px; font-size: 14px; }
+  .formula .cell-ref { width: 88px; min-height: 40px; padding: 4px 10px; text-align: center; border-color: transparent; border-radius: 20px; background: var(--sel); color: var(--on-sel); font-weight: 600; }
+  .formula .cell-ref:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .formula .formula-input { flex: 1; min-width: 0; padding: 8px 16px; border-color: transparent; border-radius: 20px; background: var(--surface-high); min-height: 40px; }
+  .formula .formula-input:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; background: var(--bg); }
+  .formula .formula-save { min-width: 40px; min-height: 40px; background: var(--primary); color: var(--on-primary); border-radius: 20px; }
+  .grid { flex: 1; overflow: auto; position: relative; font-size: 13px; line-height: 23px; margin: 0 16px 10px; border: 1px solid var(--border); border-radius: 20px; outline-offset: -2px; user-select: none; -webkit-user-select: none; }
   .grid .size { position: absolute; top: 0; left: 0; }
   .grid .cell, .grid .head { position: absolute; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); }
   .grid .num { text-align: right; }
@@ -64,17 +169,38 @@
   .grid .pending { color: var(--muted); font-style: italic; }
   .grid .in { background: var(--sel); color: var(--on-sel); }
   .grid .changed { background: color-mix(in srgb, var(--accent) 28%, var(--bg)); }
+  .grid .found { background: #ffe08266; }
   .grid .active { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 4px; }
   .grid .head { background: var(--surface-high); color: var(--muted); text-align: center; font-weight: 500; z-index: 2; }
   .grid .head.corner { z-index: 3; }
   .grid input { position: absolute; z-index: 1; border: 2px solid var(--primary); border-radius: 4px; min-height: 0; padding: 0 4px; font: inherit; background: var(--bg); }
-  .tabs { display: flex; gap: 4px; padding: 0 16px 12px; overflow-x: auto; flex-shrink: 0; }
+  .sheet-footer { display: flex; align-items: center; gap: 8px; padding: 0 16px 10px; flex-shrink: 0; min-height: 40px; }
+  .sheet-footer .grow { flex: 1; min-width: 0; }
+  .sheet-stats { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tabs { display: flex; gap: 4px; overflow-x: auto; flex-shrink: 0; }
   .tabs button { flex-shrink: 0; }
   .tabs button:not([aria-selected="true"]) { background: none; color: var(--muted); }
   .tabs button:not([aria-selected="true"]):hover { background: var(--surface-high); }
   .tabs :focus-visible { outline-offset: -2px; }
+
+  @media (max-width: 560px) {
+    .thumbs, .outline-panel, .side-toggle { display: none; }
+    .form-panel, .changes-panel { position: absolute; inset: auto 0 0 0; width: 100%; max-height: 55%; border-left: 0; border-top: 1px solid var(--border); border-radius: 20px 20px 0 0; z-index: 10; box-shadow: 0 -4px 20px #0003; }
+    #view { order: 1; }
+    #note { order: 2; margin: 6px 10px 4px; }
+    #bar { order: 3; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 6px; border-top: 1px solid var(--border); background: var(--bg); scrollbar-width: none; }
+    #bar::-webkit-scrollbar { display: none; }
+    #bar button { min-height: 44px; padding: 4px 12px; font-size: 13px; flex-shrink: 0; }
+    #bar .grow { display: none; }
+    .find-box { flex-shrink: 0; }
+    .find-box input[type="search"] { width: 112px; min-height: 44px; }
+    .formula { padding: 0 10px 8px; }
+    .formula .cell-ref { width: 68px; padding: 4px 6px; }
+    .grid { margin: 0 10px 8px; }
+    .sheet-footer { padding: 0 10px 10px; }
+  }
 </style>
 <div id="bar" role="toolbar" aria-label="Document" hidden></div>
 <div id="note" role="status" hidden></div>
-<div id="view"><div id="empty" role="status">Loading…</div></div>
+<div id="view"><div id="empty" role="status"><div class="loading-state"><svg class="shape-loader" viewBox="0 0 100 100" width="48" height="48" role="progressbar" aria-label="Loading document"><path d="M50.00 2.00L53.10 2.68L55.98 4.55L58.52 7.16L60.75 9.89L62.84 12.18L65.06 13.64L67.66 14.18L70.76 14.04L74.27 13.68L77.91 13.63L81.27 14.35L83.94 16.06L85.65 18.73L86.37 22.09L86.32 25.73L85.96 29.24L85.82 32.34L86.36 34.94L87.82 37.16L90.11 39.25L92.84 41.48L95.45 44.02L97.32 46.90L98.00 50.00L97.32 53.10L95.45 55.98L92.84 58.52L90.11 60.75L87.82 62.84L86.36 65.06L85.82 67.66L85.96 70.76L86.32 74.27L86.37 77.91L85.65 81.27L83.94 83.94L81.27 85.65L77.91 86.37L74.27 86.32L70.76 85.96L67.66 85.82L65.06 86.36L62.84 87.82L60.75 90.11L58.52 92.84L55.98 95.45L53.10 97.32L50.00 98.00L46.90 97.32L44.02 95.45L41.48 92.84L39.25 90.11L37.16 87.82L34.94 86.36L32.34 85.82L29.24 85.96L25.73 86.32L22.09 86.37L18.73 85.65L16.06 83.94L14.35 81.27L13.63 77.91L13.68 74.27L14.04 70.76L14.18 67.66L13.64 65.06L12.18 62.84L9.89 60.75L7.16 58.52L4.55 55.98L2.68 53.10L2.00 50.00L2.68 46.90L4.55 44.02L7.16 41.48L9.89 39.25L12.18 37.16L13.64 34.94L14.18 32.34L14.04 29.24L13.68 25.73L13.63 22.09L14.35 18.73L16.06 16.06L18.73 14.35L22.09 13.63L25.73 13.68L29.24 14.04L32.34 14.18L34.94 13.64L37.16 12.18L39.25 9.89L41.48 7.16L44.02 4.55L46.90 2.68Z"><animate attributeName="d" values="M50.00 2.00L53.10 2.68L55.98 4.55L58.52 7.16L60.75 9.89L62.84 12.18L65.06 13.64L67.66 14.18L70.76 14.04L74.27 13.68L77.91 13.63L81.27 14.35L83.94 16.06L85.65 18.73L86.37 22.09L86.32 25.73L85.96 29.24L85.82 32.34L86.36 34.94L87.82 37.16L90.11 39.25L92.84 41.48L95.45 44.02L97.32 46.90L98.00 50.00L97.32 53.10L95.45 55.98L92.84 58.52L90.11 60.75L87.82 62.84L86.36 65.06L85.82 67.66L85.96 70.76L86.32 74.27L86.37 77.91L85.65 81.27L83.94 83.94L81.27 85.65L77.91 86.37L74.27 86.32L70.76 85.96L67.66 85.82L65.06 86.36L62.84 87.82L60.75 90.11L58.52 92.84L55.98 95.45L53.10 97.32L50.00 98.00L46.90 97.32L44.02 95.45L41.48 92.84L39.25 90.11L37.16 87.82L34.94 86.36L32.34 85.82L29.24 85.96L25.73 86.32L22.09 86.37L18.73 85.65L16.06 83.94L14.35 81.27L13.63 77.91L13.68 74.27L14.04 70.76L14.18 67.66L13.64 65.06L12.18 62.84L9.89 60.75L7.16 58.52L4.55 55.98L2.68 53.10L2.00 50.00L2.68 46.90L4.55 44.02L7.16 41.48L9.89 39.25L12.18 37.16L13.64 34.94L14.18 32.34L14.04 29.24L13.68 25.73L13.63 22.09L14.35 18.73L16.06 16.06L18.73 14.35L22.09 13.63L25.73 13.68L29.24 14.04L32.34 14.18L34.94 13.64L37.16 12.18L39.25 9.89L41.48 7.16L44.02 4.55L46.90 2.68Z;M50.00 2.00L53.12 2.36L56.14 3.39L58.95 5.01L61.50 7.07L63.79 9.39L65.83 11.79L67.71 14.09L69.52 16.19L71.39 17.99L73.40 19.50L75.65 20.76L78.15 21.85L80.88 22.92L83.78 24.08L86.70 25.48L89.49 27.20L91.98 29.30L94.01 31.77L95.44 34.57L96.21 37.62L96.28 40.79L95.73 43.98L94.65 47.07L93.20 50.00L91.57 52.72L89.93 55.26L88.46 57.65L87.25 59.98L86.37 62.35L85.81 64.83L85.51 67.51L85.33 70.40L85.14 73.48L84.77 76.68L84.08 79.88L82.95 82.95L81.32 85.72L79.20 88.05L76.62 89.83L73.68 91.01L70.51 91.58L67.23 91.61L63.99 91.20L60.86 90.53L57.91 89.75L55.14 89.05L52.53 88.57L50.00 88.40L47.47 88.57L44.86 89.05L42.09 89.75L39.14 90.53L36.01 91.20L32.77 91.61L29.49 91.58L26.32 91.01L23.38 89.83L20.80 88.05L18.68 85.72L17.05 82.95L15.92 79.88L15.23 76.68L14.86 73.48L14.67 70.40L14.49 67.51L14.19 64.83L13.63 62.35L12.75 59.98L11.54 57.65L10.07 55.26L8.43 52.72L6.80 50.00L5.35 47.07L4.27 43.98L3.72 40.79L3.79 37.62L4.56 34.57L5.99 31.77L8.02 29.30L10.51 27.20L13.30 25.48L16.22 24.08L19.12 22.92L21.85 21.85L24.35 20.76L26.60 19.50L28.61 17.99L30.48 16.19L32.29 14.09L34.17 11.79L36.21 9.39L38.50 7.07L41.05 5.01L43.86 3.39L46.88 2.36Z;M50.00 2.00L53.14 2.16L56.24 2.64L59.26 3.42L62.19 4.51L64.98 5.86L67.62 7.47L70.07 9.31L72.32 11.34L74.36 13.54L76.19 15.87L77.80 18.30L79.19 20.81L80.38 23.36L81.37 25.93L82.18 28.49L82.84 31.04L83.35 33.55L83.75 36.02L84.04 38.44L84.25 40.82L84.40 43.16L84.49 45.46L84.54 47.74L84.56 50.00L84.54 52.26L84.49 54.54L84.40 56.84L84.25 59.18L84.04 61.56L83.75 63.98L83.35 66.45L82.84 68.96L82.18 71.51L81.37 74.07L80.38 76.64L79.19 79.19L77.80 81.70L76.19 84.13L74.36 86.46L72.32 88.66L70.07 90.69L67.62 92.53L64.98 94.14L62.19 95.49L59.26 96.58L56.24 97.36L53.14 97.84L50.00 98.00L46.86 97.84L43.76 97.36L40.74 96.58L37.81 95.49L35.02 94.14L32.38 92.53L29.93 90.69L27.68 88.66L25.64 86.46L23.81 84.13L22.20 81.70L20.81 79.19L19.62 76.64L18.63 74.07L17.82 71.51L17.16 68.96L16.65 66.45L16.25 63.98L15.96 61.56L15.75 59.18L15.60 56.84L15.51 54.54L15.46 52.26L15.44 50.00L15.46 47.74L15.51 45.46L15.60 43.16L15.75 40.82L15.96 38.44L16.25 36.02L16.65 33.55L17.16 31.04L17.82 28.49L18.63 25.93L19.62 23.36L20.81 20.81L22.20 18.30L23.81 15.87L25.64 13.54L27.68 11.34L29.93 9.31L32.38 7.47L35.02 5.86L37.81 4.51L40.74 3.42L43.76 2.64L46.86 2.16Z;M50.00 2.00L53.13 2.31L56.16 3.24L59.01 4.71L61.62 6.65L63.94 8.93L65.98 11.42L67.76 14.00L69.32 16.54L70.75 18.95L72.13 21.16L73.56 23.13L75.12 24.88L76.87 26.44L78.84 27.87L81.05 29.25L83.46 30.68L86.00 32.24L88.58 34.02L91.07 36.06L93.35 38.38L95.29 40.99L96.76 43.84L97.69 46.87L98.00 50.00L97.69 53.13L96.76 56.16L95.29 59.01L93.35 61.62L91.07 63.94L88.58 65.98L86.00 67.76L83.46 69.32L81.05 70.75L78.84 72.13L76.87 73.56L75.12 75.12L73.56 76.87L72.13 78.84L70.75 81.05L69.32 83.46L67.76 86.00L65.98 88.58L63.94 91.07L61.62 93.35L59.01 95.29L56.16 96.76L53.13 97.69L50.00 98.00L46.87 97.69L43.84 96.76L40.99 95.29L38.38 93.35L36.06 91.07L34.02 88.58L32.24 86.00L30.68 83.46L29.25 81.05L27.87 78.84L26.44 76.87L24.88 75.12L23.13 73.56L21.16 72.13L18.95 70.75L16.54 69.32L14.00 67.76L11.42 65.98L8.93 63.94L6.65 61.62L4.71 59.01L3.24 56.16L2.31 53.13L2.00 50.00L2.31 46.87L3.24 43.84L4.71 40.99L6.65 38.38L8.93 36.06L11.42 34.02L14.00 32.24L16.54 30.68L18.95 29.25L21.16 27.87L23.13 26.44L24.88 24.88L26.44 23.13L27.87 21.16L29.25 18.95L30.68 16.54L32.24 14.00L34.02 11.42L36.06 8.93L38.38 6.65L40.99 4.71L43.84 3.24L46.87 2.31Z;M50.00 2.00L53.08 2.94L55.89 5.27L58.41 7.74L60.93 9.20L63.85 9.20L67.27 8.31L70.86 7.71L74.00 8.43L76.20 10.79L77.47 14.20L78.41 17.61L79.87 20.13L82.39 21.59L85.80 22.53L89.21 23.80L91.57 26.00L92.29 29.14L91.69 32.73L90.80 36.15L90.80 39.07L92.26 41.59L94.73 44.11L97.06 46.92L98.00 50.00L97.06 53.08L94.73 55.89L92.26 58.41L90.80 60.93L90.80 63.85L91.69 67.27L92.29 70.86L91.57 74.00L89.21 76.20L85.80 77.47L82.39 78.41L79.87 79.87L78.41 82.39L77.47 85.80L76.20 89.21L74.00 91.57L70.86 92.29L67.27 91.69L63.85 90.80L60.93 90.80L58.41 92.26L55.89 94.73L53.08 97.06L50.00 98.00L46.92 97.06L44.11 94.73L41.59 92.26L39.07 90.80L36.15 90.80L32.73 91.69L29.14 92.29L26.00 91.57L23.80 89.21L22.53 85.80L21.59 82.39L20.13 79.87L17.61 78.41L14.20 77.47L10.79 76.20L8.43 74.00L7.71 70.86L8.31 67.27L9.20 63.85L9.20 60.93L7.74 58.41L5.27 55.89L2.94 53.08L2.00 50.00L2.94 46.92L5.27 44.11L7.74 41.59L9.20 39.07L9.20 36.15L8.31 32.73L7.71 29.14L8.43 26.00L10.79 23.80L14.20 22.53L17.61 21.59L20.13 20.13L21.59 17.61L22.53 14.20L23.80 10.79L26.00 8.43L29.14 7.71L32.73 8.31L36.15 9.20L39.07 9.20L41.59 7.74L44.11 5.27L46.92 2.94Z;M50.00 2.00L53.10 2.68L55.98 4.55L58.52 7.16L60.75 9.89L62.84 12.18L65.06 13.64L67.66 14.18L70.76 14.04L74.27 13.68L77.91 13.63L81.27 14.35L83.94 16.06L85.65 18.73L86.37 22.09L86.32 25.73L85.96 29.24L85.82 32.34L86.36 34.94L87.82 37.16L90.11 39.25L92.84 41.48L95.45 44.02L97.32 46.90L98.00 50.00L97.32 53.10L95.45 55.98L92.84 58.52L90.11 60.75L87.82 62.84L86.36 65.06L85.82 67.66L85.96 70.76L86.32 74.27L86.37 77.91L85.65 81.27L83.94 83.94L81.27 85.65L77.91 86.37L74.27 86.32L70.76 85.96L67.66 85.82L65.06 86.36L62.84 87.82L60.75 90.11L58.52 92.84L55.98 95.45L53.10 97.32L50.00 98.00L46.90 97.32L44.02 95.45L41.48 92.84L39.25 90.11L37.16 87.82L34.94 86.36L32.34 85.82L29.24 85.96L25.73 86.32L22.09 86.37L18.73 85.65L16.06 83.94L14.35 81.27L13.63 77.91L13.68 74.27L14.04 70.76L14.18 67.66L13.64 65.06L12.18 62.84L9.89 60.75L7.16 58.52L4.55 55.98L2.68 53.10L2.00 50.00L2.68 46.90L4.55 44.02L7.16 41.48L9.89 39.25L12.18 37.16L13.64 34.94L14.18 32.34L14.04 29.24L13.68 25.73L13.63 22.09L14.35 18.73L16.06 16.06L18.73 14.35L22.09 13.63L25.73 13.68L29.24 14.04L32.34 14.18L34.94 13.64L37.16 12.18L39.25 9.89L41.48 7.16L44.02 4.55L46.90 2.68Z" dur="3.6s" repeatCount="indefinite" calcMode="spline" keySplines="0.38 0 0.22 1;0.38 0 0.22 1;0.38 0 0.22 1;0.38 0 0.22 1;0.38 0 0.22 1"/></path></svg><span>Loading…</span></div></div></div>
 <script type="module">/*SCRIPT*/</script>

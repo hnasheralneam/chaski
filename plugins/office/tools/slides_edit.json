@@ -1,0 +1,183 @@
+{
+  "name": "slides_edit",
+  "description": "Create a .pptx, .odp, or .otp presentation from slides, or add, change, delete, and reorder slides of one. Keeps the deck's design. Slide numbers are those from before the change.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "slides"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "slides": {
+        "type": "array",
+        "description": "Slides to add, or with number, to change. A slide holds up to two of text, right, image, chart, and table, side by side.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "description": "The slide to write anew. With only notes, just the notes change. Without number, the slide is added."
+            },
+            "layout": {
+              "type": "string",
+              "enum": [
+                "title",
+                "section",
+                "content"
+              ],
+              "description": "Default: from what the slide holds."
+            },
+            "title": {
+              "type": "string"
+            },
+            "subtitle": {
+              "type": "string",
+              "description": "For title and section slides."
+            },
+            "text": {
+              "type": "string",
+              "description": "Markdown: lists, bold, italic, links."
+            },
+            "right": {
+              "type": "string",
+              "description": "Markdown for a second column."
+            },
+            "image": {
+              "type": "string",
+              "description": "Path of a PNG, JPEG, or GIF. Alone without a title it fills the slide."
+            },
+            "image_alt": {
+              "type": "string",
+              "description": "What the picture shows."
+            },
+            "chart": {
+              "type": "object",
+              "required": [
+                "type",
+                "categories",
+                "series"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "column",
+                    "bar",
+                    "line",
+                    "pie"
+                  ]
+                },
+                "categories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "series": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "values"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "format": {
+                  "type": "string",
+                  "description": "Number format, such as 0%."
+                }
+              }
+            },
+            "table": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {}
+              },
+              "description": "Rows of cells; the first is the header."
+            },
+            "notes": {
+              "type": "string",
+              "description": "What the speaker says."
+            }
+          }
+        }
+      },
+      "at": {
+        "type": "integer",
+        "description": "The number the first added slide gets. Default: after the last."
+      },
+      "replace": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "find",
+            "replace"
+          ],
+          "properties": {
+            "find": {
+              "type": "string",
+              "description": "Exact text within one paragraph; every match is replaced."
+            },
+            "replace": {
+              "type": "string"
+            },
+            "slide": {
+              "type": "integer",
+              "description": "Default: all slides."
+            }
+          }
+        }
+      },
+      "delete": {
+        "type": "string",
+        "description": "Slides, such as 2,5-6."
+      },
+      "order": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "description": "Every slide number once, in the new order."
+      },
+      "style": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark"
+        ]
+      },
+      "accent": {
+        "type": "string",
+        "description": "The main color, such as #2A7F62."
+      },
+      "font": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

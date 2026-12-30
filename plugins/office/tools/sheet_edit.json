@@ -1,6 +1,6 @@
 {
   "name": "sheet_edit",
-  "description": "Change cells of an .xlsx, .xlsm, or .csv file in place, or create the file. Keeps charts, macros, and styles.",
+  "description": "Change cells of an .xlsx, .xlsm, .ods, .ots, or .csv/.tsv file in place, or create the file. Keeps charts, macros, and styles.",
   "handler": "exec",
   "command": [
     "./bin/office.mjs",

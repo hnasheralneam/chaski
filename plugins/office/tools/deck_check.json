@@ -1,0 +1,30 @@
+{
+  "name": "deck_check",
+  "description": "Render every slide of a .deck.html presentation in headless Chrome at 1920x1080, audit overflow, clipping, out-of-bounds elements, small text, low contrast, broken images, and JS errors, and save per-slide PNG screenshots.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "deck_check"
+  ],
+  "timeout_sec": 120,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "Path to the .deck.html file."
+      },
+      "screenshots": {
+        "type": "boolean",
+        "description": "Whether to save per-slide PNG screenshots (default true)."
+      },
+      "out_dir": {
+        "type": "string",
+        "description": "Optional directory where slide-01.png, slide-02.png, ... are saved."
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

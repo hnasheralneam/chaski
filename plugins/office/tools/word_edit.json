@@ -1,6 +1,6 @@
 {
   "name": "word_edit",
-  "description": "Replace text in a .docx file and keep its format, or create one from Markdown.",
+  "description": "Replace text in a .docx, .odt, or .ott file and keep its format, or create one from Markdown.",
   "handler": "exec",
   "command": [
     "./bin/office.mjs",

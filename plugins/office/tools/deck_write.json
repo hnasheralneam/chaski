@@ -1,0 +1,100 @@
+{
+  "name": "deck_write",
+  "description": "Create or edit a rich, self-contained interactive HTML/CSS/SVG slide presentation (.deck.html) on a 1920x1080 canvas with curated design themes, inline SVG diagrams, charts, grids, cards, tables, transitions, and speaker notes. Use this for all new presentations; use slides_edit only for existing .pptx files.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "deck_write"
+  ],
+  "timeout_sec": 120,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "File path ending in .deck.html."
+      },
+      "title": {
+        "type": "string",
+        "description": "Presentation title."
+      },
+      "theme": {
+        "type": "string",
+        "enum": [
+          "editorial",
+          "dark-tech",
+          "swiss",
+          "boardroom",
+          "academic",
+          "custom"
+        ],
+        "description": "Curated design system preset. Pick one that fits the topic."
+      },
+      "css": {
+        "type": "string",
+        "description": "Optional custom CSS layered on top of the theme (for custom palettes, keyframes, or bespoke slide layouts)."
+      },
+      "script": {
+        "type": "string",
+        "description": "Optional inline JS for interactive charts, hover tooltips, animated counters, or demos inside the deck."
+      },
+      "slides": {
+        "type": "array",
+        "description": "Slides to add, or with number, to update. Slide HTML sits inside a 1920x1080 <section class=\"slide\">.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "description": "1-based slide number to update. Omit to add a new slide."
+            },
+            "title": {
+              "type": "string",
+              "description": "Short slide title for navigation, thumbnails, and accessibility."
+            },
+            "classes": {
+              "type": "string",
+              "description": "Optional space-separated slide modifier classes (e.g. \"hero\", \"section-break\", \"center\", \"flush\")."
+            },
+            "html": {
+              "type": "string",
+              "description": "Inner HTML for the slide. Use layout helpers (.slide-head, .slide-body, .slide-foot, .grid-2, .grid-3, .grid-4, .split, .split-wide, .kpi-row, .kpi, .card, .badge, .callout, .timeline, .deck-table, .code), custom CSS, and crisp inline SVGs. Local <img src> paths are automatically inlined as data URIs."
+            },
+            "notes": {
+              "type": "string",
+              "description": "Speaker notes shown in Presenter Mode."
+            },
+            "transition": {
+              "type": "string",
+              "enum": [
+                "slide",
+                "fade",
+                "none"
+              ],
+              "description": "Optional transition override for this slide."
+            }
+          }
+        }
+      },
+      "at": {
+        "type": "integer",
+        "description": "1-based index where newly added slides are inserted. Default: append."
+      },
+      "delete": {
+        "type": "string",
+        "description": "Slides to delete, such as \"2,5-6\"."
+      },
+      "order": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "description": "Reorder all slides: every existing slide number exactly once."
+      }
+    },
+    "required": [
+      "path"
+    ]
+  }
+}

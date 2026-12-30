@@ -1,0 +1,28 @@
+{
+  "name": "office_fill_form",
+  "description": "Saves filled form field values to a PDF from the viewer.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "fill_form"
+  ],
+  "timeout_sec": 120,
+  "ui_only": true,
+  "writes": "path",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "fields": {
+        "type": "object",
+        "description": "Form values keyed by field name."
+      }
+    },
+    "required": [
+      "path",
+      "fields"
+    ]
+  }
+}

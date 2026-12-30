@@ -1,6 +1,6 @@
 {
   "name": "office_show",
-  "description": "Open a PDF, Excel, CSV, Word, or PowerPoint file in the panel beside the user's chat.",
+  "description": "Open a PDF, Excel, ODS, CSV, Word, ODT, PowerPoint, ODP, ODG, or ODF file in the panel beside the user's chat.",
   "handler": "exec",
   "command": [
     "./bin/office.mjs",

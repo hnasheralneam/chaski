@@ -5,7 +5,7 @@ import { cellName, inRange } from '../cli/cells.mjs';
 export function parseBook(bytes, type) {
   const plain = type === 'csv' || type === 'tsv';
   try {
-    const book = XLSX.read(plain ? new TextDecoder().decode(bytes) : bytes, { type: plain ? 'string' : 'array', raw: plain, cellFormula: true, cellNF: true, sheetStubs: true, cellHTML: false, cellText: true });
+    const book = XLSX.read(plain ? new TextDecoder().decode(bytes) : bytes, { type: plain ? 'string' : 'array', raw: plain, cellFormula: true, cellNF: true, cellStyles: true, sheetStubs: true, cellHTML: false, cellText: true });
     return { names: book.SheetNames.filter((n) => book.Sheets[n]?.['!type'] !== 'chart' && !book.Workbook?.Sheets?.find((s) => s.name === n)?.Hidden), sheets: book.Sheets, plain };
   } catch (e) {
     throw new Error(/password|encrypt/i.test(e.message) ? 'This workbook is protected with a password.' : 'This workbook is damaged and cannot be shown.');

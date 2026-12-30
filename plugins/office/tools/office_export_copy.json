@@ -1,0 +1,36 @@
+{
+  "name": "office_export_copy",
+  "description": "Exports a PDF, PPTX, ODT, ODS, ODP, CSV, or TSV copy of the open document for download from the viewer.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "export_copy"
+  ],
+  "timeout_sec": 120,
+  "ui_only": true,
+  "read_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "format": {
+        "type": "string",
+        "enum": [
+          "pdf",
+          "pptx",
+          "odt",
+          "ods",
+          "odp",
+          "csv",
+          "tsv"
+        ]
+      }
+    },
+    "required": [
+      "path",
+      "format"
+    ]
+  }
+}

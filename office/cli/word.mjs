@@ -1,4 +1,4 @@
-// Reads, changes, and creates Word documents, and reads PowerPoint files.
+// Reads, changes, and creates Word documents.
 import { marked } from 'marked';
 import { AlignmentType, Document, ExternalHyperlink, HeadingLevel, LevelFormat, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { Package, els, kid, kids, text } from './zip.mjs';
@@ -49,56 +49,46 @@ export function readDocx(bytes) {
   return lines.join('\n');
 }
 
-export function readPptx(bytes) {
-  const zip = new Package(bytes);
-  if (!zip.has('ppt/presentation.xml')) throw new Error('this is not a .pptx presentation');
-  const rels = zip.rels('ppt/presentation.xml');
-  const para = (path) => els(zip.xml(path), 'p').map((p) => els(p, 't').map(text).join('')).filter((t) => t.trim());
-  return els(zip.xml('ppt/presentation.xml'), 'sldId').map((s, i) => {
-    const path = rels.get(s.getAttribute('r:id'))?.path;
-    const notes = [...zip.rels(path).values()].find((r) => r.type === 'notesSlide');
-    const said = notes ? para(notes.path).filter((t) => !/^\d+$/.test(t)) : [];
-    return `## Slide ${i + 1}\n${para(path).join('\n')}${said.length ? `\n[Notes] ${said.join('\n')}` : ''}`;
-  }).join('\n\n');
+/** Replaces text wherever it stands in some parts, also where it is split over runs. It takes the format of its first letter. */
+export function replaceText(zip, paths, find, replace, what) {
+  if (!find) throw new Error('find is empty');
+  let count = 0;
+  for (const path of paths) {
+    let found = false;
+    for (const p of els(zip.xml(path), 'p')) {
+      const runs = runsOf(p);
+      const whole = runs.map(text).join('');
+      const hits = [];
+      for (let i = whole.indexOf(find); i >= 0; i = whole.indexOf(find, i + find.length)) hits.push(i);
+      for (const start of hits.reverse()) {
+        let at = 0, put = false;
+        for (const t of runs) {
+          const s = text(t), from = Math.max(0, start - at), to = Math.min(s.length, start + find.length - at);
+          at += s.length;
+          if (from >= s.length || to <= 0) continue;
+          t.textContent = s.slice(0, from) + (put ? '' : replace) + s.slice(to);
+          if (t.prefix === 'w') t.setAttribute('xml:space', 'preserve');
+          put = true;
+        }
+        count++;
+      }
+      found ||= hits.length > 0;
+    }
+    if (found) zip.touch(path);
+  }
+  if (!count) throw new Error(`"${find}" is not in the ${what}, so nothing was changed. Text to find has to lie within one paragraph and match exactly.`);
+  return count;
 }
 
-/** Replaces text wherever it stands, also where Word has split it over runs. It takes the format of its first letter. */
 export function replaceInDocx(bytes, replacements) {
   const zip = new Package(bytes);
   if (!zip.has('word/document.xml')) throw new Error('this is not a .docx document');
-  const log = [];
-  for (const { find, replace } of replacements) {
-    if (!find) throw new Error('find is empty');
-    let count = 0;
-    for (const path of partsOf(zip)) {
-      for (const p of els(zip.xml(path), 'p')) {
-        const runs = runsOf(p);
-        const whole = runs.map(text).join('');
-        const hits = [];
-        for (let i = whole.indexOf(find); i >= 0; i = whole.indexOf(find, i + find.length)) hits.push(i);
-        for (const start of hits.reverse()) {
-          let at = 0, put = false;
-          for (const t of runs) {
-            const s = text(t), from = Math.max(0, start - at), to = Math.min(s.length, start + find.length - at);
-            at += s.length;
-            if (from >= s.length || to <= 0) continue;
-            t.textContent = s.slice(0, from) + (put ? '' : replace) + s.slice(to);
-            t.setAttribute('xml:space', 'preserve');
-            put = true;
-          }
-          count++;
-        }
-        if (hits.length) zip.touch(path);
-      }
-    }
-    if (!count) throw new Error(`"${find}" is not in the document, so nothing was changed. Text to find has to lie within one paragraph and match exactly.`);
-    log.push({ find, replace, count });
-  }
+  const log = replacements.map(({ find, replace }) => ({ find, replace, count: replaceText(zip, partsOf(zip), find, replace, 'document') }));
   return { bytes: zip.bytes(), log };
 }
 
 const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
-const unescape = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
+export const unescape = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
 
 function inline(tokens = [], style = {}) {
   return tokens.flatMap((t) => {

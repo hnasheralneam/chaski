@@ -1,9 +1,9 @@
 {
   "name": "Office",
-  "description": "Open PDF, Excel, Word, and PowerPoint files beside the chat, and let Chaski read, edit, and create them.",
-  "version": "1.0.0",
+  "description": "Open PDF, Excel, Word, PowerPoint, OpenDocument (ODT, ODS, ODP, ODG, ODF), and interactive HTML slide decks beside the chat, and let Chaski read, edit, and create them.",
+  "version": "1.2.0",
   "icon": "description",
   "nav": "Office",
   "ui": "ui/index.html",
-  "opens": [".pdf", ".xlsx", ".xlsm", ".xlsb", ".xls", ".ods", ".csv", ".tsv", ".docx", ".doc", ".odt", ".rtf", ".pptx", ".ppt", ".odp"]
+  "opens": [".deck.html", ".pdf", ".xlsx", ".xlsm", ".xlsb", ".xls", ".ods", ".ots", ".csv", ".tsv", ".docx", ".doc", ".odt", ".ott", ".rtf", ".pptx", ".ppt", ".odp", ".otp", ".odg", ".odf"]
 }

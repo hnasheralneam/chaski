@@ -7,9 +7,10 @@ const ROW = 24, HEAD_W = 52, WIDTH = 88;
 const MAX_HEIGHT = 8e6;
 
 export class Grid {
-  constructor({ onSelect, onEdit }) {
+  constructor({ onSelect, onEdit, onBold }) {
     this.onSelect = onSelect;
     this.onEdit = onEdit;
+    this.onBold = onBold;
     this.size = h('div', { class: 'size' });
     this.layer = h('div');
     this.el = h('div', { class: 'grid', tabindex: '0', role: 'grid', 'aria-label': 'Cells' }, this.size, this.layer);
@@ -17,9 +18,11 @@ export class Grid {
     this.el.addEventListener('pointerdown', (e) => this.down(e));
     this.el.addEventListener('keydown', (e) => this.key(e));
     this.el.addEventListener('copy', (e) => this.copy(e));
+    this.el.addEventListener('paste', (e) => this.paste(e));
     this.resized = new ResizeObserver(() => this.draw());
     this.resized.observe(this.el);
     this.a = this.b = { row: 0, col: 0 };
+    this.highlight = null;
   }
 
   show(sheet, { changed = new Map(), keep } = {}) {
@@ -63,8 +66,9 @@ export class Grid {
       const c = this.sheet.cell(row, col), name = cellName(row, col), old = this.changed.get(name);
       const picked = row >= s1 && row <= s2 && col >= t1 && col <= t2;
       const active = row === this.a.row && col === this.a.col;
+      const hit = this.highlight && this.highlight.row === row && this.highlight.col === col;
       const el = h('div', {
-        class: ['cell', c?.kind, old !== undefined && 'changed', picked && !(s1 === s2 && t1 === t2) && 'in', active && 'active'].filter(Boolean).join(' '),
+        class: ['cell', c?.kind, old !== undefined && 'changed', hit && 'found', picked && !(s1 === s2 && t1 === t2) && 'in', active && 'active'].filter(Boolean).join(' '),
         role: 'gridcell', 'aria-colindex': col + 1, 'aria-selected': picked ? 'true' : undefined, id: active ? 'active-cell' : undefined,
         title: old !== undefined ? `Was: ${old || '(empty)'}` : undefined,
         style: { left: `${this.left[col] + HEAD_W}px`, top: `${yOf(row)}px`, width: `${this.left[Math.min(col + wide, this.cols)] - this.left[col]}px`, height: `${tall * ROW}px` },
@@ -107,6 +111,11 @@ export class Grid {
     this.onSelect(this.a, this.b);
   }
 
+  setHighlight(pos) {
+    this.highlight = pos;
+    this.draw();
+  }
+
   down(e) {
     if (e.target.tagName === 'INPUT' || e.button) return;
     const p = this.at(e);
@@ -130,6 +139,8 @@ export class Grid {
 
   key(e) {
     if (e.target.tagName === 'INPUT') return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'b' && this.onBold) { e.preventDefault(); this.onBold(); return; }
     const page = Math.max(1, Math.floor(this.el.clientHeight / ROW) - 2);
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-page, 0], PageDown: [page, 0] }[e.key];
     if (step) {
@@ -138,9 +149,19 @@ export class Grid {
       const to = { row: Math.min(this.rows - 1, Math.max(0, from.row + step[0])), col: Math.min(this.cols - 1, Math.max(0, from.col + step[1])) };
       this.reveal(to);
       if (e.shiftKey) this.select(this.a, to); else this.select(to);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      const to = mod ? { row: 0, col: 0 } : { row: this.a.row, col: 0 };
+      this.reveal(to);
+      this.select(to);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      const to = mod ? { row: Math.max(0, this.sheet.rows - 1), col: Math.max(0, this.sheet.cols - 1) } : { row: this.a.row, col: Math.max(0, this.sheet.cols - 1) };
+      this.reveal(to);
+      this.select(to);
     } else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); this.edit(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.clear(); }
-    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.edit(e.key); }
+    else if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); this.edit(e.key); }
   }
 
   reveal({ row, col }) {
@@ -198,6 +219,23 @@ export class Grid {
     for (let r = r1; r <= Math.min(r2, this.sheet.rows); r++) lines.push(Array.from({ length: c2 - c1 + 1 }, (_, i) => this.sheet.cell(r, c1 + i)?.text ?? '').join('\t'));
     e.clipboardData.setData('text/plain', lines.join('\n'));
     e.preventDefault();
+  }
+
+  paste(e) {
+    if (!this.sheet.editable || e.target.tagName === 'INPUT') return;
+    const raw = e.clipboardData?.getData('text/plain');
+    if (!raw) return;
+    e.preventDefault();
+    const rows = raw.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
+    const edits = [];
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < rows[r].length; c++) {
+        const destRow = this.a.row + r, destCol = this.a.col + c;
+        if (this.sheet.covered(destRow, destCol)) continue;
+        edits.push({ cell: cellName(destRow, destCol), ...this.sheet.parse(rows[r][c]) });
+      }
+    }
+    if (edits.length) this.onEdit(edits);
   }
 
   keep() { return { a: this.a, b: this.b, x: this.el.scrollLeft, y: this.el.scrollTop }; }
