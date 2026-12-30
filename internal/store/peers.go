@@ -370,6 +370,22 @@ func (s *Store) AdvancePeerChannelLastSeq(ctx context.Context, channelID uuid.UU
 	return err
 }
 
+func (s *Store) GetPeerMessage(ctx context.Context, channelID, msgID uuid.UUID) (PeerMessage, error) {
+	var m PeerMessage
+	var attRaw []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, channel_id, remote_seq, sender_id, sender_name, sender_type, is_self, body, attachments_json, hop_count, context_epoch, created_at
+		FROM peer_messages WHERE channel_id = $1 AND id = $2`, channelID, msgID).
+		Scan(&m.ID, &m.ChannelID, &m.RemoteSeq, &m.SenderID, &m.SenderName, &m.SenderType, &m.IsSelf, &m.Body, &attRaw, &m.HopCount, &m.ContextEpoch, &m.CreatedAt)
+	if err != nil {
+		return PeerMessage{}, err
+	}
+	if len(attRaw) > 2 {
+		_ = json.Unmarshal(attRaw, &m.Attachments)
+	}
+	return m, nil
+}
+
 func (s *Store) ListPeerMessages(ctx context.Context, channelID uuid.UUID, limit int) ([]PeerMessage, error) {
 	return s.ListPeerMessagesWithSource(ctx, channelID, limit, 0)
 }

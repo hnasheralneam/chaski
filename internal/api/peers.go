@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"chaski/internal/config"
 	"chaski/internal/peer"
 	"chaski/internal/store"
 
@@ -27,6 +28,8 @@ func (s *Server) registerPeerRoutes(mux *routeMux) {
 	mux.HandleFunc("POST /api/peers/servers/{id}/channels", s.handlePeerCreateChannel)
 	mux.HandleFunc("GET /api/peers/channels/{id}/messages", s.handlePeerListMessages)
 	mux.HandleFunc("POST /api/peers/channels/{id}/messages", s.handlePeerSendMessage)
+	mux.HandleFunc("POST /api/peers/channels/{id}/credential", s.handlePeerSendCredential)
+	mux.HandleFunc("POST /api/peers/channels/{id}/messages/{msgID}/credential/save", s.handlePeerSaveCredential)
 	mux.HandleFunc("POST /api/peers/channels/{id}/read", s.handlePeerMarkRead)
 	mux.HandleFunc("POST /api/peers/channels/{id}/typing", s.handlePeerTyping)
 	mux.HandleFunc("PATCH /api/peers/channels/{id}", s.handlePeerUpdateChannel)
@@ -226,6 +229,19 @@ func (s *Server) handlePeerCreateChannel(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, ch)
 }
 
+type peerMessageView struct {
+	store.PeerMessage
+	Credential *peer.CredentialSummary `json:"credential,omitempty"`
+}
+
+func (s *Server) savedCredentialNames() map[string]bool {
+	names := map[string]bool{}
+	for _, c := range s.cfg.Credentials() {
+		names[c.Name] = true
+	}
+	return names
+}
+
 func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -242,6 +258,21 @@ func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	srv, srvErr := s.store.GetPeerServer(r.Context(), ch.ServerID)
+	savedNames := s.savedCredentialNames()
+	views := make([]peerMessageView, len(msgs))
+	for i, msg := range msgs {
+		v := peerMessageView{PeerMessage: msg}
+		if peer.IsCredentialBody(msg.Body) {
+			v.Body = ""
+			if s.peers != nil && srvErr == nil {
+				v.Credential = s.peers.SummarizeCredentialMessage(srv, msg.Body, savedNames)
+			} else {
+				v.Credential = &peer.CredentialSummary{CanDecrypt: false}
+			}
+		}
+		views[i] = v
+	}
 	grants, err := s.store.EffectivePeerGrants(r.Context(), ch)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -257,10 +288,89 @@ func (s *Server) handlePeerListMessages(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"channel":          ch,
-		"messages":         msgs,
+		"messages":         views,
 		"effective_grants": grants,
 		"pending_requests": reqs,
 	})
+}
+
+func (s *Server) handlePeerSendCredential(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var req struct {
+		Name   string                   `json:"name"`
+		Note   string                   `json:"note"`
+		Fields []config.CredentialField `json:"fields"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid credential request body"))
+		return
+	}
+	if err := s.peers.SendCredentialCard(r.Context(), id, peer.CredentialPayload{
+		Name:   req.Name,
+		Note:   req.Note,
+		Fields: req.Fields,
+	}); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handlePeerSaveCredential(w http.ResponseWriter, r *http.Request) {
+	channelID, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	msgID, err := uuid.Parse(r.PathValue("msgID"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid message id"))
+		return
+	}
+	if s.peers == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("peer service is unavailable"))
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	ch, err := s.store.GetPeerChannel(r.Context(), channelID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	srv, err := s.store.GetPeerServer(r.Context(), ch.ServerID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	msg, err := s.store.GetPeerMessage(r.Context(), channelID, msgID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	payload, err := s.peers.DecryptCredentialMessage(srv, msg.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	saveName := strings.TrimSpace(req.Name)
+	if saveName == "" {
+		saveName = payload.Name
+	}
+	if err := s.cfg.SaveCredential(saveName, payload.Fields); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": saveName})
 }
 
 func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {

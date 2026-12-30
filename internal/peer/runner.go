@@ -195,7 +195,11 @@ func buildPeerMessages(srv store.PeerServer, ch store.PeerChannel, granted []str
 		if msg.IsSelf {
 			tag += ",self"
 		}
-		fmt.Fprintf(&sb, "- [%s (%s)]: %s\n", msg.SenderName, tag, msg.Body)
+		body := msg.Body
+		if IsCredentialBody(body) {
+			body = "[Encrypted credential card — redacted from peer assistant]"
+		}
+		fmt.Fprintf(&sb, "- [%s (%s)]: %s\n", msg.SenderName, tag, body)
 	}
 	if ownerInstruction != "" {
 		fmt.Fprintf(&sb, "\n[Private instruction from your owner]: %s\n", ownerInstruction)

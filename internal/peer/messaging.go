@@ -196,20 +196,27 @@ func (m *Manager) handleIncomingMessage(ctx context.Context, serverID uuid.UUID,
 	if err != nil || !inserted {
 		return
 	}
-	m.emit("peer_message", map[string]any{"server_id": serverID, "channel_id": ch.ID, "message": msg})
-	if !isSelf && m.notify != nil && (ch.Kind == "dm" || strings.Contains(strings.ToLower(msg.Body), "@"+strings.ToLower(srv.DisplayName))) {
+	isCred := IsCredentialBody(msg.Body)
+	emitMsg := msg
+	if isCred {
+		emitMsg.Body = ""
+	}
+	m.emit("peer_message", map[string]any{"server_id": serverID, "channel_id": ch.ID, "message": emitMsg})
+	if !isSelf && m.notify != nil && (isCred || ch.Kind == "dm" || strings.Contains(strings.ToLower(msg.Body), "@"+strings.ToLower(srv.DisplayName))) {
 		title := fmt.Sprintf("%s in %s", msg.SenderName, ch.Name)
 		if ch.Kind == "dm" {
 			title = fmt.Sprintf("DM from %s", msg.SenderName)
 		}
 		preview := msg.Body
-		if preview == "" && len(msg.Attachments) > 0 {
+		if isCred {
+			preview = "Sent an encrypted credential"
+		} else if preview == "" && len(msg.Attachments) > 0 {
 			preview = fmt.Sprintf("Sent %d attachment(s)", len(msg.Attachments))
 		}
 		preview = store.Truncate(preview, 120)
-		m.notify(agent.Notice{Title: title, Body: preview, Urgent: ch.Kind == "dm"})
+		m.notify(agent.Notice{Title: title, Body: preview, Urgent: ch.Kind == "dm" || isCred})
 	}
-	if isSelf || !srv.Enabled || srv.Mode != "auto_reply" {
+	if isCred || isSelf || !srv.Enabled || srv.Mode != "auto_reply" {
 		return
 	}
 	if !shouldActivate(srv, ch, msg.Body) {
