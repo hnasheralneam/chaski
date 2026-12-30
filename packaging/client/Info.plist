@@ -14,5 +14,15 @@
 	<!-- The window belongs to the browser, so the app itself has none to put in the Dock. -->
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>dev.mychaski.client</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chaski</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

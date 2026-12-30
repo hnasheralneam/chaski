@@ -55,13 +55,20 @@ progress { width: 100%; height: 6px; accent-color: var(--teal); }
 
   <section id="server" hidden>
     <h1 tabindex="-1">Connect to your server</h1>
-    <p>The installer printed both of these when it finished.</p>
+    <p id="server-hint">Enter the pairing code shown in Chaski, or use your sign-in token.</p>
     <form id="form" novalidate>
       <label>Address<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://chaski.example.com" aria-describedby="server-error"></label>
-      <label>Sign-in token<input id="token" name="token" type="password" autocomplete="off" aria-describedby="server-error"></label>
+      <label id="code-wrap">Pairing code <small style="opacity:.75">(from Connect a computer)</small><input id="code" name="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" aria-describedby="server-error"></label>
+      <label id="token-wrap">Or sign-in token<input id="token" name="token" type="password" autocomplete="off" aria-describedby="server-error"></label>
       <div class="error" id="server-error" role="alert"></div>
       <div class="row"><button class="go" id="connect">Connect</button><button class="quiet" type="button" data-back>Back</button></div>
     </form>
+  </section>
+
+  <section id="pairing" hidden>
+    <h1 tabindex="-1">Connecting to Chaski…</h1>
+    <p id="pairing-host">Exchanging your one-time pairing code…</p>
+    <progress aria-label="Pairing"></progress>
   </section>
 
   <section id="blocked" hidden>
@@ -172,23 +179,52 @@ $('start-install').onclick = async () => {
   if (a.error) { $('install-error').textContent = a.error; return; }
   watchInstall();
 };
-$('form').onsubmit = async (e) => {
-  e.preventDefault();
+async function pairServer(url, code) {
   const button = $('connect');
   button.disabled = true; button.textContent = 'Connecting…'; $('server-error').textContent = '';
-  for (const f of ['url', 'token']) $(f).removeAttribute('aria-invalid');
-  const a = await call('/connect', { url: $('url').value, token: $('token').value.trim() });
+  for (const f of ['url', 'code', 'token']) $(f).removeAttribute('aria-invalid');
+  const a = await call('/pair', { url, code });
   if (a.go) return location.replace(a.go);
   button.disabled = false; button.textContent = 'Connect';
+  show('server');
+  $('url').value = url;
+  $('code').value = code;
   $('server-error').textContent = a.error;
-  if (a.field) { $(a.field).setAttribute('aria-invalid', 'true'); $(a.field).focus(); }
+  if (a.field && $(a.field)) { $(a.field).setAttribute('aria-invalid', 'true'); $(a.field).focus(); }
+}
+async function connectServer(url, token, useSavedToken) {
+  const button = $('connect');
+  button.disabled = true; button.textContent = 'Connecting…'; $('server-error').textContent = '';
+  for (const f of ['url', 'code', 'token']) $(f).removeAttribute('aria-invalid');
+  const a = await call('/connect', { url, token, useSavedToken });
+  if (a.go) return location.replace(a.go);
+  button.disabled = false; button.textContent = 'Connect';
+  if (useSavedToken && a.field === 'token') state.hasToken = false;
+  show('server');
+  $('server-error').textContent = a.error;
+  if (a.field && $(a.field)) { $(a.field).setAttribute('aria-invalid', 'true'); $(a.field).focus(); }
+}
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const url = $('url').value;
+  const code = $('code').value.trim();
+  const token = $('token').value.trim();
+  if (code && !token) return await pairServer(url, code);
+  const useSaved = !token && Boolean(state.hasToken) && url.trim() === (state.last || {}).url;
+  await connectServer(url, token, useSaved);
 };
 
 load().then(() => {
+  if (state.invite && state.invite.url && state.invite.code) {
+    $('pairing-host').textContent = 'Pairing with ' + state.invite.url + '…';
+    show('pairing');
+    return pairServer(state.invite.url, state.invite.code);
+  }
   const last = state.last || {};
   if (last.choice === 'server') $('url').value = last.url;
   if (state.installing) watchInstall();
   else if (state.missing || state.error) show('choose');
+  else if (last.choice === 'server' && state.hasToken) connectServer(last.url, '', true);
   else if (last.choice === 'server') show('server');
   else if (last.choice === 'local' && state.local) show('local');
   else show('choose');

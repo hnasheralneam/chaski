@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,12 +33,62 @@ const (
 type connection struct {
 	conn   *websocket.Conn
 	origin string
+	token  string
 }
 
-// remembered is kept between launches. Tokens are not.
+// pairInvite is parsed from a chaski://pair?server=...&code=... URI.
+type pairInvite struct {
+	URL  string `json:"url"`
+	Code string `json:"code"`
+}
+
+func parsePairURI(raw string) *pairInvite {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "chaski") {
+		return nil
+	}
+	q := u.Query()
+	server := strings.TrimSpace(q.Get("server"))
+	code := strings.TrimSpace(q.Get("code"))
+	if server == "" || code == "" {
+		return nil
+	}
+	return &pairInvite{URL: server, Code: code}
+}
+
+// remembered is kept between launches. Tokens are stored in the OS keyring.
 type remembered struct {
-	Choice string `json:"choice"` // server or local
-	URL    string `json:"url,omitempty"`
+	Choice         string          `json:"choice"` // server or local
+	URL            string          `json:"url,omitempty"`
+	ClientID       string          `json:"client_id,omitempty"`
+	TrustedServers map[string]bool `json:"trusted_servers,omitempty"`
+}
+
+func (r remembered) isTrusted(origin string) bool {
+	return r.TrustedServers != nil && r.TrustedServers[origin]
+}
+
+func ensureClientID() string {
+	r := recall()
+	if r.ClientID != "" {
+		return r.ClientID
+	}
+	r.ClientID = rand.Text()
+	r.save()
+	return r.ClientID
+}
+
+func setServerTrusted(origin string, trusted bool) {
+	r := recall()
+	if r.TrustedServers == nil {
+		r.TrustedServers = map[string]bool{}
+	}
+	if trusted {
+		r.TrustedServers[origin] = true
+	} else {
+		delete(r.TrustedServers, origin)
+	}
+	r.save()
 }
 
 func rememberedPath() string {
@@ -74,10 +126,11 @@ type welcome struct {
 	mu         sync.Mutex
 	key        string // opens the page once, since other users can see it among the arguments of the browser
 	secret     string // the cookie the key is exchanged for
-	busy       bool   // a connection is being made, or was
+	busy       bool // a connection is being made, or was
 	installing bool
 	problem    string // why the last installation failed
 	installed  bool   // the last installation finished
+	invite     *pairInvite
 }
 
 func newWelcome(ctx context.Context) (*welcome, error) {
@@ -90,6 +143,7 @@ func newWelcome(ctx context.Context) (*welcome, error) {
 	mux.HandleFunc("GET /{$}", w.page)
 	mux.HandleFunc("GET /state", w.state)
 	mux.HandleFunc("POST /connect", w.connect)
+	mux.HandleFunc("POST /pair", w.pair)
 	mux.HandleFunc("POST /local", w.local)
 	mux.HandleFunc("POST /install", w.install)
 	w.server = &http.Server{Handler: w.guard(mux), ReadHeaderTimeout: 5 * time.Second}
@@ -164,9 +218,14 @@ type answer struct {
 
 func (w *welcome) state(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
-	installing, installed, problem := w.installing, w.installed, w.problem
+	installing, installed, problem, invite := w.installing, w.installed, w.problem, w.invite
 	w.mu.Unlock()
-	out := map[string]any{"os": runtime.GOOS, "last": recall(), "missing": missing(), "installing": installing, "installed": installed, "problem": problem}
+	last := recall()
+	hasToken := last.Choice == "server" && loadToken(r.Context(), last.URL) != ""
+	out := map[string]any{"os": runtime.GOOS, "last": last, "hasToken": hasToken, "missing": missing(), "installing": installing, "installed": installed, "problem": problem}
+	if invite != nil {
+		out["invite"] = invite
+	}
 	if !installing {
 		if found := findInstallation(r.Context()); found != nil {
 			out["local"] = found.dir
@@ -177,8 +236,70 @@ func (w *welcome) state(rw http.ResponseWriter, r *http.Request) {
 	reply(rw, out)
 }
 
+func (w *welcome) pair(rw http.ResponseWriter, r *http.Request) {
+	var in struct {
+		URL  string `json:"url"`
+		Code string `json:"code"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, 16<<10)).Decode(&in) != nil {
+		http.Error(rw, "invalid request", http.StatusBadRequest)
+		return
+	}
+	u, err := endpoint(in.URL)
+	if err != nil {
+		reply(rw, answer{Error: err.Error(), Field: "url"})
+		return
+	}
+	code := strings.TrimSpace(in.Code)
+	if code == "" {
+		reply(rw, answer{Error: "Enter the pairing code.", Field: "code"})
+		return
+	}
+	token, err := exchangePairCode(r.Context(), u, code)
+	if err != nil {
+		reply(rw, answer{Error: err.Error(), Field: "code", URL: u.String()})
+		return
+	}
+	// Clear one-shot invite once consumed.
+	w.mu.Lock()
+	w.invite = nil
+	w.mu.Unlock()
+	w.finish(rw, r, u, token, remembered{Choice: "server", URL: u.String()}, false)
+}
+
+func exchangePairCode(ctx context.Context, u *url.URL, code string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	payload, _ := json.Marshal(map[string]string{"code": code})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String()+"/api/devices/pair/exchange", bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", notice("Could not reach " + u.Host + ". Check the address, and that Chaski is running.")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", notice("That pairing code is invalid or expired. Generate a new one in Chaski.")
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&out) != nil || out.Token == "" {
+		return "", notice(u.Host + " did not return a valid pairing response.")
+	}
+	return out.Token, nil
+}
+
 func (w *welcome) connect(rw http.ResponseWriter, r *http.Request) {
-	var in struct{ URL, Token string }
+	var in struct {
+		URL           string
+		Token         string
+		UseSavedToken bool `json:"useSavedToken"`
+	}
 	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, 64<<10)).Decode(&in) != nil {
 		http.Error(rw, "invalid request", http.StatusBadRequest)
 		return
@@ -188,11 +309,17 @@ func (w *welcome) connect(rw http.ResponseWriter, r *http.Request) {
 		reply(rw, answer{Error: err.Error(), Field: "url"})
 		return
 	}
-	if in.Token == "" {
+	token := in.Token
+	usedSaved := false
+	if token == "" && in.UseSavedToken {
+		token = loadToken(r.Context(), u.String())
+		usedSaved = token != ""
+	}
+	if token == "" {
 		reply(rw, answer{Error: "Enter the sign-in token.", Field: "token"})
 		return
 	}
-	w.finish(rw, r, u, in.Token, remembered{Choice: "server", URL: u.String()})
+	w.finish(rw, r, u, token, remembered{Choice: "server", URL: u.String()}, usedSaved)
 }
 
 func (w *welcome) local(rw http.ResponseWriter, r *http.Request) {
@@ -211,11 +338,11 @@ func (w *welcome) local(rw http.ResponseWriter, r *http.Request) {
 		reply(rw, answer{Error: err.Error()})
 		return
 	}
-	w.finish(rw, r, u, found.token, remembered{Choice: "local", URL: u.String()})
+	w.finish(rw, r, u, found.token, remembered{Choice: "local", URL: u.String()}, false)
 }
 
 // finish connects, and sends the window on to Chaski, signed in.
-func (w *welcome) finish(rw http.ResponseWriter, r *http.Request, u *url.URL, token string, keep remembered) {
+func (w *welcome) finish(rw http.ResponseWriter, r *http.Request, u *url.URL, token string, keep remembered, usedSaved bool) {
 	if problem := missing(); problem != "" {
 		reply(rw, answer{Error: problem})
 		return
@@ -230,16 +357,26 @@ func (w *welcome) finish(rw http.ResponseWriter, r *http.Request, u *url.URL, to
 	}
 	conn, field, err := dial(r.Context(), u, token)
 	if err != nil {
+		if usedSaved && field == "token" {
+			deleteToken(r.Context(), u.String())
+		}
 		w.mu.Lock()
 		w.busy = false
 		w.mu.Unlock()
 		reply(rw, answer{Error: err.Error(), Field: field, URL: u.String()})
 		return
 	}
+	// Preserve client ID and trusted servers when updating last choice.
+	prev := recall()
+	keep.ClientID = prev.ClientID
+	keep.TrustedServers = prev.TrustedServers
 	keep.save()
+	if keep.Choice == "server" {
+		saveToken(r.Context(), u.String(), token)
+	}
 	// The part after # stays in the browser. Chaski's page takes it out of the address and signs in with it.
 	reply(rw, answer{Go: u.String() + "/#sign-in=" + url.QueryEscape(token)})
-	w.chosen <- connection{conn, u.String()}
+	w.chosen <- connection{conn, u.String(), token}
 }
 
 func (w *welcome) install(rw http.ResponseWriter, _ *http.Request) {
@@ -294,7 +431,16 @@ func dial(ctx context.Context, u *url.URL, token string) (*websocket.Conn, strin
 	ws.Scheme = map[string]string{"http": "ws", "https": "wss"}[u.Scheme]
 	ws.Path = "/api/devices/connect"
 	name, _ := os.Hostname()
-	ws.RawQuery = url.Values{"name": {name + " · " + runtime.GOOS}}.Encode()
+	clientID := ensureClientID()
+	q := url.Values{
+		"name":       {name + " · " + runtime.GOOS},
+		"client_id":  {clientID},
+		"auto_grant": {"1"},
+	}
+	if recall().isTrusted(u.String()) {
+		q.Set("trusted", "1")
+	}
+	ws.RawQuery = q.Encode()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
 	conn, response, err := dialer.DialContext(ctx, ws.String(), http.Header{"Authorization": {"Bearer " + token}})
 	switch {

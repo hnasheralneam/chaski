@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -127,4 +128,55 @@ func TestDeleteSessionRevokesPendingDeviceApproval(t *testing.T) {
 		}
 	}
 	s.do("GET", at+"/devices", "", http.StatusNotFound)
+}
+
+func TestDevicePairExchange(t *testing.T) {
+	s := newSite(t, "secret")
+	s.do("POST", "/api/devices/pair", "", http.StatusUnauthorized)
+	s.do("POST", "/api/auth/login", `{"token":"secret"}`, http.StatusOK)
+
+	raw := s.do("POST", "/api/devices/pair", "", http.StatusOK)
+	var pair struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal([]byte(raw), &pair); err != nil || pair.Code == "" {
+		t.Fatalf("invalid pair response: %s (%v)", raw, err)
+	}
+
+	// Reject exchange from a browser origin.
+	req, _ := http.NewRequest(http.MethodPost, s.url+"/api/devices/pair/exchange", strings.NewReader(`{"code":"`+pair.Code+`"}`))
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for browser Origin, got %d", resp.StatusCode)
+	}
+
+	// Valid non-browser exchange returns token once.
+	req, _ = http.NewRequest(http.MethodPost, s.url+"/api/devices/pair/exchange", strings.NewReader(`{"code":"`+pair.Code+`"}`))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ex struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ex); err != nil || resp.StatusCode != http.StatusOK || ex.Token != "secret" {
+		t.Fatalf("exchange failed: status=%d token=%q err=%v", resp.StatusCode, ex.Token, err)
+	}
+	resp.Body.Close()
+
+	// Single-use: second exchange must fail.
+	req, _ = http.NewRequest(http.MethodPost, s.url+"/api/devices/pair/exchange", strings.NewReader(`{"code":"`+pair.Code+`"}`))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on reused code, got %d", resp.StatusCode)
+	}
 }

@@ -32,8 +32,8 @@ class App:
         for name, body in {
             "google-chrome": f'exec "{browser.browser_type.executable_path}" --headless=new --no-sandbox --remote-debugging-port={self.port} "$@"',
             "xdg-terminal-exec": 'exec "$@" </dev/null >"$HOME/terminal.log" 2>&1',
-            # The notice stays until the app ends. A question is answered with yes.
-            "zenity": 'echo "$@" >>"$HOME/dialogs"\ncase "$*" in *--info*) exec sleep 600 ;; esac',
+            "zenity": 'echo "$@" >>"$HOME/dialogs"',
+            "secret-tool": 'file="$HOME/.fake-keyring"\ncase "$1" in\n  store) cat >"$file" ;;\n  lookup) [ -f "$file" ] && cat "$file" || exit 1 ;;\n  clear) rm -f "$file" ;;\nesac',
         }.items():
             (tools / name).write_text(f"#!/bin/sh\n{body}\n")
             (tools / name).chmod(0o755)
@@ -100,7 +100,7 @@ def test_connect_to_a_server(app, browser, stacks):
     box = page.get_by_role("textbox", name="Message")
     expect(box).to_be_visible(timeout=20000)  # signed in without a second question
     assert stack.auth_token not in page.url
-    eventually(lambda: "Connected to " + stack.base in first.dialogs(), message="the connection notice")
+    assert "Connected to " not in first.dialogs()
 
     box.fill("hello")
     box.press("Enter")
@@ -110,11 +110,11 @@ def test_connect_to_a_server(app, browser, stacks):
     expect(page.get_by_role("button", name="Computer access")).to_contain_text("linux")
     first.close()
 
-    # The address is remembered, the token is not.
-    page = app().page(browser)
-    expect(page.get_by_label("Address")).to_have_value(stack.base)
-    expect(page.get_by_label("Sign-in token")).to_have_value("")
+    # The token is saved in the keyring (not settings.json) and relaunch signs in automatically.
     assert all(stack.auth_token not in f.read_text() for f in (first.home / "config" / "chaski-client").iterdir())
+    page = app().page(browser)
+    page.wait_for_url(stack.base + "/**")
+    expect(page.get_by_role("textbox", name="Message")).to_be_visible(timeout=20000)
 
 
 def test_install_here(app, browser, stacks, tmp_path):
@@ -132,7 +132,7 @@ def test_install_here(app, browser, stacks, tmp_path):
     installer.write_text(f'mkdir -p "$3" && printf "AUTH_TOKEN={stack.auth_token}\\nCHASKI_PORT={stack.port}\\n" >"$3/.env"\n')
     page.get_by_role("button", name="Install", exact=True).click()
     page.wait_for_url(f"http://localhost:{stack.port}/**", timeout=20000)
-    eventually(lambda: "Connected to" in one.dialogs(), message="the connection notice")
+    assert "Connected to" not in one.dialogs()
     one.close()
 
     page = app().page(browser)

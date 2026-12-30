@@ -75,17 +75,24 @@ func (l *Link) Read(handle func(Message)) {
 
 type Computer struct {
 	*Link
-	ID       string
-	Name     string
-	mu       sync.Mutex
-	grants   map[string]string
-	requests map[string]string
-	pending  map[string]chan Message
+	ID        string
+	Name      string
+	ClientID  string
+	autoGrant bool
+	mu        sync.Mutex
+	trusted   bool
+	grants    map[string]string
+	requests  map[string]string
+	denied    map[string]bool
+	pending   map[string]chan Message
 }
 
 type Hub struct {
 	mu        sync.Mutex
 	computers map[string]*Computer
+	// trusted remembers client IDs that the user approved once, so future
+	// sessions and reconnects receive access automatically unless explicitly denied.
+	trusted map[string]bool
 	// revoked prevents an approval already in flight when a session is deleted
 	// from installing a grant afterwards. Session UUIDs are never reused.
 	revoked map[string]struct{}
@@ -94,7 +101,25 @@ type Hub struct {
 }
 
 func (h *Hub) Serve(link *Link, name string) {
-	c := &Computer{Link: link, ID: uuid.NewString(), Name: name, grants: map[string]string{}, requests: map[string]string{}, pending: map[string]chan Message{}}
+	h.ServeClient(link, name, "", false, false)
+}
+
+// ServeClient registers a desktop connection. When clientID is set and was
+// previously approved (or preApproved is true), the computer is trusted
+// immediately. When autoGrant is true, the client accepts "grant" messages for
+// auto-approved sessions.
+func (h *Hub) ServeClient(link *Link, name, clientID string, autoGrant, preApproved bool) {
+	c := &Computer{
+		Link:      link,
+		ID:        uuid.NewString(),
+		Name:      name,
+		ClientID:  clientID,
+		autoGrant: autoGrant,
+		grants:    map[string]string{},
+		requests:  map[string]string{},
+		denied:    map[string]bool{},
+		pending:   map[string]chan Message{},
+	}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -103,6 +128,15 @@ func (h *Hub) Serve(link *Link, name string) {
 	}
 	if h.computers == nil {
 		h.computers = map[string]*Computer{}
+	}
+	if preApproved || (clientID != "" && h.trusted[clientID]) {
+		c.trusted = true
+		if clientID != "" {
+			if h.trusted == nil {
+				h.trusted = map[string]bool{}
+			}
+			h.trusted[clientID] = true
+		}
 	}
 	h.computers[c.ID] = c
 	h.workers.Add(1)
@@ -180,16 +214,47 @@ type Target struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Machine string `json:"machine"`
+	Trusted bool   `json:"trusted,omitempty"`
 }
 
-func (h *Hub) List(session string) []Target {
+// Connected lists all currently connected computers regardless of session.
+func (h *Hub) Connected() []Target {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := []Target{}
 	for _, c := range h.computers {
 		c.mu.Lock()
-		out = append(out, Target{c.ID, c.Name, c.grants[session]})
+		out = append(out, Target{ID: c.ID, Name: c.Name, Trusted: c.trusted})
 		c.mu.Unlock()
+	}
+	return out
+}
+
+func (h *Hub) List(session string) []Target {
+	type pendingGrant struct {
+		computer *Computer
+		key      string
+	}
+	var toSend []pendingGrant
+
+	h.mu.Lock()
+	_, revoked := h.revoked[session]
+	out := []Target{}
+	for _, c := range h.computers {
+		c.mu.Lock()
+		key := c.grants[session]
+		if key == "" && !revoked && c.trusted && c.autoGrant && !c.denied[session] && c.requests[session] == "" {
+			key = uuid.NewString()
+			c.grants[session] = key
+			toSend = append(toSend, pendingGrant{computer: c, key: key})
+		}
+		out = append(out, Target{ID: c.ID, Name: c.Name, Machine: key, Trusted: c.trusted})
+		c.mu.Unlock()
+	}
+	h.mu.Unlock()
+
+	for _, g := range toSend {
+		_ = g.computer.Send(Message{Type: "grant", Session: g.key})
 	}
 	return out
 }
@@ -215,6 +280,7 @@ func (h *Hub) Access(ctx context.Context, id, session, title string, enable bool
 	// same order, so deletion cannot slip between checking and installing a grant.
 	c.mu.Lock()
 	if !enable {
+		c.denied[session] = true
 		key := c.grants[session]
 		if key == "" {
 			key = c.requests[session]
@@ -232,6 +298,14 @@ func (h *Hub) Access(ctx context.Context, id, session, title string, enable bool
 		c.mu.Unlock()
 		h.mu.Unlock()
 		return errors.New("access already granted or pending")
+	}
+	delete(c.denied, session)
+	if c.trusted && c.autoGrant {
+		key := uuid.NewString()
+		c.grants[session] = key
+		c.mu.Unlock()
+		h.mu.Unlock()
+		return c.Send(Message{Type: "grant", Session: key})
 	}
 	key := uuid.NewString()
 	c.requests[session] = key
@@ -251,6 +325,13 @@ func (h *Hub) Access(ctx context.Context, id, session, title string, enable bool
 	delete(c.requests, session)
 	if err == nil {
 		c.grants[session] = key
+		c.trusted = true
+		if c.ClientID != "" {
+			if h.trusted == nil {
+				h.trusted = map[string]bool{}
+			}
+			h.trusted[c.ClientID] = true
+		}
 	}
 	c.mu.Unlock()
 	h.mu.Unlock()

@@ -12,6 +12,10 @@ let retryTimer = null;
 let connecting = false;
 
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+const isCoarsePointer = () =>
+  typeof window.matchMedia === 'function'
+    ? window.matchMedia('(pointer: coarse)').matches
+    : isTouch;
 
 // X11 keysyms for special keys sent via rfb.sendKey(keysym, code, down).
 const KEYSYMS = {
@@ -59,9 +63,9 @@ function updateZoomUI() {
 }
 
 function updateRotateUI() {
-  const portrait = window.innerHeight > window.innerWidth;
-  $('rotate').hidden = !rfb || !isTouch || !portrait;
-  if (!portrait) $('rotate-hint').removeAttribute('data-show');
+  const showRotate = Boolean(rfb && isCoarsePointer() && window.innerHeight > window.innerWidth);
+  $('rotate').hidden = !showRotate;
+  if (!showRotate) $('rotate-hint').removeAttribute('data-show');
 }
 
 function updateToolbar() {
@@ -78,7 +82,7 @@ function setMine(on) {
   if (!on) {
     releaseMods();
     keysOpen = false;
-  } else if (isTouch) {
+  } else if (isCoarsePointer()) {
     keysOpen = true;
   }
   updateToolbar();

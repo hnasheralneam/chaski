@@ -142,3 +142,72 @@ func TestCloseDisconnectsComputers(t *testing.T) {
 		t.Fatalf("post-close computer received a message instead of closing: %+v", m)
 	}
 }
+
+func TestApprovedComputerAutoGrantsFutureSessions(t *testing.T) {
+	var hub Hub
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var up websocket.Upgrader
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		hub.ServeClient(New(conn), "my laptop", "client-1", true, false)
+	}))
+	t.Cleanup(func() {
+		hub.Close()
+		srv.Close()
+	})
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	s1 := uuid.NewString()
+	var comp Target
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if list := hub.List(s1); len(list) == 1 {
+			comp = list[0]
+			break
+		}
+	}
+	if comp.ID == "" || comp.Machine != "" {
+		t.Fatalf("expected unapproved computer initially, got %+v", comp)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- hub.Access(ctx, comp.ID, s1, "First chat", true) }()
+	ask := readTestMessage(t, conn)
+	if ask.Type != "ask" {
+		t.Fatalf("expected ask, got %+v", ask)
+	}
+	if err := conn.WriteJSON(Message{Type: "done", ID: ask.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("initial access failed: %v", err)
+	}
+
+	// A brand new session should automatically receive a grant without asking again.
+	s2 := uuid.NewString()
+	list := hub.List(s2)
+	if len(list) != 1 || list[0].Machine == "" || !list[0].Trusted {
+		t.Fatalf("expected auto-grant for second session, got %+v", list)
+	}
+	grant := readTestMessage(t, conn)
+	if grant.Type != "grant" || grant.Session != list[0].Machine {
+		t.Fatalf("expected grant message %q, got %+v", list[0].Machine, grant)
+	}
+
+	// Explicitly turning it off for s2 must keep it off for s2.
+	if err := hub.Access(ctx, comp.ID, s2, "Second chat", false); err != nil {
+		t.Fatalf("revoke failed: %v", err)
+	}
+	list = hub.List(s2)
+	if len(list) != 1 || list[0].Machine != "" {
+		t.Fatalf("expected denied session to stay off, got %+v", list)
+	}
+}

@@ -43,8 +43,19 @@ func openWelcome(t *testing.T) (*welcome, *http.Client) {
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "USERPROFILE"} {
 		t.Setenv(key, home)
 	}
-	if runtime.GOOS == "linux" { // approval needs it
+	if runtime.GOOS == "linux" { // approval needs zenity; keep keyring calls out of the user's session
 		if err := os.WriteFile(filepath.Join(home, "zenity"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fakeSecretTool := `#!/bin/sh
+file="$HOME/.fake-keyring"
+case "$1" in
+  store) cat >"$file" ;;
+  lookup) [ -f "$file" ] && cat "$file" || exit 1 ;;
+  clear) rm -f "$file" ;;
+esac
+`
+		if err := os.WriteFile(filepath.Join(home, "secret-tool"), []byte(fakeSecretTool), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -131,8 +142,8 @@ func TestConnectToServer(t *testing.T) {
 			t.Errorf("%s with %q: %+v", c.address, c.token, a)
 		}
 	}
-	if recall() != (remembered{}) {
-		t.Error("remembered a failed attempt")
+	if r := recall(); r.Choice != "" || r.URL != "" {
+		t.Errorf("remembered a failed attempt: %+v", r)
 	}
 
 	a := post(strings.TrimPrefix(srv.URL, "http://"), "right&token") // the scheme may be left out
@@ -141,8 +152,8 @@ func TestConnectToServer(t *testing.T) {
 	}
 	chosen := <-w.chosen
 	defer chosen.conn.Close()
-	if chosen.origin != srv.URL || recall() != (remembered{Choice: "server", URL: srv.URL}) {
-		t.Fatalf("chosen %q, remembered %+v", chosen.origin, recall())
+	if r := recall(); chosen.origin != srv.URL || r.Choice != "server" || r.URL != srv.URL {
+		t.Fatalf("chosen %q, remembered %+v", chosen.origin, r)
 	}
 	raw, err := os.ReadFile(rememberedPath())
 	if err != nil || strings.Contains(string(raw), "right") {
@@ -150,5 +161,87 @@ func TestConnectToServer(t *testing.T) {
 	}
 	if a := post(srv.URL, "right&token"); a.Go != "" {
 		t.Error("connected twice")
+	}
+}
+
+func TestSavedTokenInKeyring(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fake secret-tool is for Linux")
+	}
+	w, client := openWelcome(t)
+	srv := fakeChaski(t, true)
+	// Connect once with a token.
+	body, _ := json.Marshal(map[string]string{"url": srv.URL, "token": "right&token"})
+	_, a := choose(t, w, client, "/connect", w.origin(), string(body))
+	if a.Go == "" {
+		t.Fatalf("initial connect failed: %+v", a)
+	}
+	chosen := <-w.chosen
+	chosen.conn.Close()
+
+	// settings.json must not contain the token.
+	raw, err := os.ReadFile(rememberedPath())
+	if err != nil || strings.Contains(string(raw), "right&token") {
+		t.Fatalf("settings leaked token: %s, %v", raw, err)
+	}
+
+	// /state should report hasToken: true without leaking the raw token.
+	resp, err := client.Get(w.origin() + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(stateRaw), "right&token") {
+		t.Fatalf("/state leaked token: %s", stateRaw)
+	}
+	var st struct {
+		HasToken bool `json:"hasToken"`
+	}
+	if err := json.Unmarshal(stateRaw, &st); err != nil || !st.HasToken {
+		t.Fatalf("expected hasToken=true, got %s (%v)", stateRaw, err)
+	}
+
+	// A fresh welcome instance can connect using the saved keyring token.
+	w2, err := newWelcome(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w2.close)
+	jar, _ := cookiejar.New(nil)
+	client2 := &http.Client{Jar: jar}
+	resp, err = client2.Get(w2.address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	savedBody, _ := json.Marshal(map[string]any{"url": srv.URL, "token": "", "useSavedToken": true})
+	_, a = choose(t, w2, client2, "/connect", w2.origin(), string(savedBody))
+	if a.Go != srv.URL+"/#sign-in="+url.QueryEscape("right&token") {
+		t.Fatalf("saved token connect failed: %+v", a)
+	}
+	chosen2 := <-w2.chosen
+	chosen2.conn.Close()
+
+	// A rejected saved token is cleared from the keyring.
+	saveToken(t.Context(), srv.URL, "stale-token")
+	w3, err := newWelcome(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w3.close)
+	jar3, _ := cookiejar.New(nil)
+	client3 := &http.Client{Jar: jar3}
+	resp, err = client3.Get(w3.address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	_, a = choose(t, w3, client3, "/connect", w3.origin(), string(savedBody))
+	if a.Go != "" || a.Field != "token" {
+		t.Fatalf("expected token error for stale saved token, got %+v", a)
+	}
+	if got := loadToken(t.Context(), srv.URL); got != "" {
+		t.Fatalf("stale token was not cleared from keyring: %q", got)
 	}
 }

@@ -2,8 +2,9 @@
 Type=Application
 Name=Chaski
 Comment=Open your Chaski and let it use this computer
-Exec=/usr/bin/chaski-client
+Exec=/usr/bin/chaski-client %u
 Icon=chaski-client
 Terminal=false
+MimeType=x-scheme-handler/chaski;
 Categories=Utility;Development;
 Keywords=AI;agent;assistant;

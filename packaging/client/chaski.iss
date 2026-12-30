@@ -30,5 +30,10 @@ Source: "..\..\LICENSE"; DestDir: "{app}"
 [Icons]
 Name: "{autoprograms}\Chaski"; Filename: "{app}\chaski-client.exe"; IconFilename: "{app}\chaski.ico"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\chaski"; ValueType: string; ValueData: "URL:Chaski Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\chaski"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\chaski\shell\open\command"; ValueType: string; ValueData: """{app}\chaski-client.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\chaski-client.exe"; Description: "Open Chaski"; Flags: nowait postinstall skipifsilent

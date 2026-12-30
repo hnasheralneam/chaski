@@ -75,6 +75,9 @@ func open(ctx context.Context) error {
 		return err
 	}
 	defer screen.close()
+	if len(os.Args) > 1 {
+		screen.invite = parsePairURI(os.Args[1])
+	}
 
 	browserCtx, cancelBrowser := context.WithCancel(ctx)
 	window := exec.CommandContext(browserCtx, browser, "--app="+screen.address(), "--user-data-dir="+profile, "--window-size=1200,820", "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
@@ -95,17 +98,57 @@ func open(ctx context.Context) error {
 		return nil
 	}
 	screen.close() // the server's own pages have no business here
-	link := device.New(chosen.conn)
 	name, _ := os.Hostname()
-	finished := make(chan struct{})
-	go func() { defer close(finished); serve(ctx, link, chosen.origin, name, dialog) }()
-	control, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() { <-link.Done; cancel() }()
-	_, _ = dialog(control, "info", "Connected to "+chosen.origin+" as "+name+". Close this dialog to disconnect computer access.")
-	chosen.conn.Close()
-	<-finished
-	return nil
+	isTrusted := func() bool { return recall().isTrusted(chosen.origin) }
+	onTrust := func() { setServerTrusted(chosen.origin, true) }
+	u, _ := url.Parse(chosen.origin)
+	conn := chosen.conn
+	backoff := time.Second
+	for {
+		link := device.New(conn)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			serveWithTrust(ctx, link, chosen.origin, name, dialog, isTrusted, onTrust)
+		}()
+		select {
+		case <-closed:
+			conn.Close()
+			<-finished
+			return nil
+		case <-ctx.Done():
+			conn.Close()
+			<-finished
+			return nil
+		case <-link.Done:
+			conn.Close()
+			<-finished
+		}
+		if u == nil || chosen.token == "" {
+			return nil
+		}
+		// Reconnect with backoff while the window stays open.
+		select {
+		case <-closed:
+			return nil
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		next, field, err := dial(ctx, u, chosen.token)
+		if err != nil {
+			if field == "token" {
+				// Token changed on the server; stop retrying.
+				return nil
+			}
+			if backoff < 15*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
+		conn = next
+		backoff = time.Second
+	}
 }
 
 type active struct {
@@ -114,6 +157,10 @@ type active struct {
 }
 
 func serve(ctx context.Context, link *device.Link, origin, name string, prompt func(context.Context, string, string) (string, error)) {
+	serveWithTrust(ctx, link, origin, name, prompt, nil, nil)
+}
+
+func serveWithTrust(ctx context.Context, link *device.Link, origin, name string, prompt func(context.Context, string, string) (string, error), isTrusted func() bool, onTrust func()) {
 	ctx, stop := context.WithCancel(ctx)
 	var mu sync.Mutex
 	grants := map[string]bool{}
@@ -123,6 +170,10 @@ func serve(ctx context.Context, link *device.Link, origin, name string, prompt f
 		mu.Lock()
 		defer mu.Unlock()
 		switch m.Type {
+		case "grant":
+			if m.Session != "" && isTrusted != nil && isTrusted() {
+				grants[m.Session] = true
+			}
 		case "cancel":
 			if job, ok := jobs[m.ID]; ok {
 				job.cancel()
@@ -142,16 +193,28 @@ func serve(ctx context.Context, link *device.Link, origin, name string, prompt f
 				_ = link.Send(device.Message{Type: "done", ID: m.ID, Text: "access revoked"})
 				return
 			}
+			if m.Type == "ask" && isTrusted != nil && isTrusted() {
+				grants[m.Session] = true
+				_ = link.Send(device.Message{Type: "done", ID: m.ID})
+				return
+			}
 			task, cancel := context.WithCancel(ctx)
 			jobs[m.ID] = active{m.Session, cancel}
 			workers.Go(func() {
 				defer cancel()
 				var err error
 				if m.Type == "ask" {
-					_, err = prompt(task, "question", fmt.Sprintf("Allow %s to run shell commands as your user on %s for session %s? Regular approval rules apply, including full access. Commands may send output to the instance.", origin, name, m.Text))
+					msg := fmt.Sprintf("Allow %s to run commands on %s? Once approved, %s will automatically have access whenever Chaski is open.", origin, name, origin)
+					if m.Text != "" {
+						msg = fmt.Sprintf("Allow %s to run commands on %s (requested by %s)? Once approved, %s will automatically have access whenever Chaski is open.", origin, name, m.Text, origin)
+					}
+					_, err = prompt(task, "question", msg)
 					mu.Lock()
 					if err == nil && task.Err() == nil {
 						grants[m.Session] = true
+						if onTrust != nil {
+							onTrust()
+						}
 					} else {
 						err = errors.New("computer access declined")
 					}
