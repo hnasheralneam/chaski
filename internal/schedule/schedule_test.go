@@ -47,7 +47,7 @@ func newService(t *testing.T) (*Service, *store.Store) {
 func TestScheduleLifecycle(t *testing.T) {
 	s, st := newService(t)
 	ctx := context.Background()
-	sess, err := st.CreateSession(ctx, store.NewSession{WorkspacePath: "/w", Header: &config.RequestHeader{}})
+	sess, err := st.CreateSession(ctx, store.NewSession{WorkspacePath: t.TempDir(), Header: &config.RequestHeader{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestScheduleNotifierAndFormat(t *testing.T) {
 func TestCommandScheduleLifecycle(t *testing.T) {
 	s, st := newService(t)
 	ctx := context.Background()
-	sess, err := st.CreateSession(ctx, store.NewSession{WorkspacePath: "/w", Header: &config.RequestHeader{}})
+	sess, err := st.CreateSession(ctx, store.NewSession{WorkspacePath: t.TempDir(), Header: &config.RequestHeader{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -143,7 +143,7 @@ def test_attached_documents_open_outside_the_project_folder(browser, stacks, tmp
     expect(page.get_by_role("textbox", name="Message")).to_have_value("In Report.pdf, page 3: ")
 
     page.get_by_role("button", name="Offer.docx").click()
-    expect(view.get_by_text("Our offer")).to_be_visible(timeout=20000)
+    expect(view.get_by_role("article").get_by_text("Our offer")).to_be_visible(timeout=20000)
     page.screenshot(path=str(tmp_path / "word.png"))
 
     page.get_by_role("button", name="Broken.pdf").click()
