@@ -2,6 +2,7 @@ import { useContext, useState } from 'react';
 import { Box, ButtonBase, Chip, Dialog, Stack } from '@mui/material';
 import FileIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import { blobURL } from '../api';
+import { fileKindLabel } from '../lib/documents';
 import { m3Tokens } from '../theme/m3';
 import type { Attachment } from '../types';
 import { DocumentContext } from './DocumentPanel';
@@ -20,7 +21,7 @@ export function Attachments({ items, size = 160, onRemove }: Props) {
   return (
     <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-end">
       {items.map((a, i) => (!a.width ? (
-        <Chip key={i} icon={<FileIcon />} label={a.name} title={a.path} onClick={!onRemove && documents.canOpen(a.name) ? () => documents.open(a.path!, a.name) : undefined} onDelete={onRemove && (() => onRemove(i))} sx={{ maxWidth: 260, bgcolor: m3Tokens.surfaceContainerHighest }} />
+        <Chip key={i} icon={<FileIcon />} label={a.name} title={[fileKindLabel(a.name), a.path].filter(Boolean).join(' · ')} onClick={!onRemove && documents.canOpen(a.name) ? () => documents.open(a.path!, a.name) : undefined} onDelete={onRemove && (() => onRemove(i))} sx={{ maxWidth: 260, bgcolor: m3Tokens.surfaceContainerHighest }} />
       ) : (
         <Box key={i} sx={{ position: 'relative' }}>
           <ButtonBase onClick={() => setZoomed(a)} aria-label={`Open ${a.name}`} sx={{ borderRadius: 4, overflow: 'hidden', '&.Mui-focusVisible': { outline: `2px solid ${m3Tokens.primary}` } }}>

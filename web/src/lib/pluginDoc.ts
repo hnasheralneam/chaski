@@ -4,10 +4,11 @@ import type { Scheme, Tokens } from '../theme/m3';
 const ORIGIN = /^(https?|wss?):\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 
 /** The policy of a plugin's page. Scripts may connect only to the approved addresses. */
-export function pluginPolicy(network: string[], extraOrigins: string[] = []): string {
+export function pluginPolicy(network: string[], extraOrigins: string[] = [], allowSandboxedFrames = false): string {
   const allowed = [...network, ...extraOrigins].filter((n) => ORIGIN.test(n));
   const connect = Array.from(new Set(allowed)).join(' ') || "'none'";
-  return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src ${connect}; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+  const frameSrc = allowSandboxedFrames ? 'blob: data:' : "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src ${connect}; frame-src ${frameSrc}; form-action 'none'; base-uri 'none'`;
 }
 
 export function themeVars(c: Tokens): Record<string, string> {
@@ -76,8 +77,13 @@ a{color:var(--primary);}`;
 /** The file that a page shows, as the page gets to know it. */
 export interface PluginFile { name: string; path: string; version: string }
 
-const bridge = (frameId: string, network: string[], vncProxy = '', file: PluginFile | null = null) => `<script>(function(){
-var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null),watchers=[];
+/** The chat that a page is open beside. args are those of the tool call that last opened it, and seq tells calls apart. */
+export interface PluginPanel { session: string; args: Record<string, unknown>; seq: number }
+
+const inScript = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+
+const bridge = (frameId: string, network: string[], vncProxy = '', file: PluginFile | null = null, panel: PluginPanel | null = null) => `<script>(function(){
+var frameId=${JSON.stringify(frameId)},seq=0,pending=Object.create(null),watchers=[],panelWatchers=[],activityWatchers=[];
 function send(type,data){parent.postMessage(Object.assign({type:'chaski-plugin-'+type,frameId:frameId},data),'*');}
 window.addEventListener('message',function(e){
   var d=e.data;if(e.source!==parent||!d||d.frameId!==frameId)return;
@@ -87,6 +93,11 @@ window.addEventListener('message',function(e){
     Object.keys(d.vars).forEach(function(k){r.style.setProperty(k,d.vars[k]);});
   }else if(d.type==='chaski-plugin-file'){
     window.chaski.file=d.file;watchers.forEach(function(w){w(d.file);});
+  }else if(d.type==='chaski-plugin-panel'){
+    if(window.chaski.panel&&window.chaski.panel.seq===d.panel.seq)return;
+    window.chaski.panel=d.panel;panelWatchers.forEach(function(w){w(d.panel);});
+  }else if(d.type==='chaski-plugin-activity'){
+    activityWatchers.forEach(function(w){w();});
   }else if(d.type==='chaski-plugin-result'&&pending[d.reqId]){
     var p=pending[d.reqId];delete pending[d.reqId];
     if(d.error!==undefined)p.reject(new Error(d.error));else p.resolve(d.result);
@@ -106,9 +117,12 @@ function request(type,data){
   });
 }
 window.chaski={
-  file:${JSON.stringify(file).replace(/</g, '\\u003c')},
+  file:${inScript(file)},
+  panel:${inScript(panel)},
+  onPanel:function(fn){panelWatchers.push(fn);},
+  onActivity:function(fn){activityWatchers.push(fn);},
   onFile:function(fn){watchers.push(fn);},
-  readFile:function(){return request('read',{});},
+  readFile:function(path){return request('read',path===undefined?{}:{path:String(path)});},
   ask:function(text){send('ask',{text:String(text||'')});},
   network:${JSON.stringify(network.filter((n) => ORIGIN.test(n)))},
   vncProxy:${JSON.stringify(vncProxy)},
@@ -126,7 +140,7 @@ window.chaski={
  * The document of a plugin's frame. The policy, theme, and bridge come before everything the plugin wrote, so nothing
  * in it can run ahead of them. The parser merges a later <html>, <head>, or <body> tag into the document.
  */
-export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = '', file: PluginFile | null = null, fonts = ''): string {
+export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors: Tokens, network: string[] = [], vncProxy = '', file: PluginFile | null = null, fonts = '', panel: PluginPanel | null = null, allowSandboxedFrames = false): string {
   let extraOrigins: string[] = [];
   if (vncProxy) {
     try {
@@ -140,5 +154,5 @@ export function pluginDoc(html: string, frameId: string, scheme: Scheme, colors:
       vncProxy = '';
     }
   }
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins)}"><style>${fonts}${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy, file)}${html}`;
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pluginPolicy(network, extraOrigins, allowSandboxedFrames)}"><style>${fonts}${baseCss(scheme, colors)}</style>${bridge(frameId, network, vncProxy, file, panel)}${html}`;
 }

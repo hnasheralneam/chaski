@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { APP_DOWNLOADS, acceptsComputers, appSystem, reachableByApp, signInToken } from '../src/lib/desktopApp.ts';
+import { APP_DOWNLOADS, acceptsComputers, appSystem, chaskiPairUrl, reachableByApp, signInToken } from '../src/lib/desktopApp.ts';
 
 test('the download matches the computer, and phones get none', () => {
   assert.equal(appSystem('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows');
@@ -24,4 +24,11 @@ test('the token comes out of the address as it went in', () => {
   assert.equal(signInToken('#sign-in=a%2Bb+c%25%26d'), 'a+b c%&d'); // escaped by Go's url.QueryEscape
   assert.equal(signInToken('#sign-in='), '');
   assert.equal(signInToken('#/chat/sign-in=x'), '');
+});
+
+test('chaskiPairUrl encodes origin and pairing code safely', () => {
+  assert.equal(
+    chaskiPairUrl('https://chaski.example.com', 'ABCD-EFGH'),
+    'chaski://pair?server=https%3A%2F%2Fchaski.example.com&code=ABCD-EFGH',
+  );
 });

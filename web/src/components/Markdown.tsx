@@ -1,4 +1,4 @@
-import { isValidElement, memo, useContext, useRef, type ReactNode } from 'react';
+import { createContext, isValidElement, memo, useContext, useRef, type ReactNode } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -39,15 +39,30 @@ function language(children: ReactNode): string {
   return (children.props.className || '').split(/\s+/).find((c) => c.startsWith('language-'))?.slice(9) ?? '';
 }
 
+const InLink = createContext(false);
+
+/** Code in a line of text. The name of a file of the session opens it. */
+function InlineCode({ className, children }: { className?: string; children?: ReactNode }) {
+  const documents = useContext(DocumentContext);
+  const sessionId = useContext(MarkdownSession);
+  const linked = useContext(InLink);
+  // The code of a block ends with a line break.
+  const name = typeof children === 'string' && !children.includes('\n') ? children : '';
+  const path = sessionId && !linked && name ? documents.find(name) : undefined;
+  const code = <code className={className}>{children}</code>;
+  if (!path) return code;
+  return <a href={fileURL(sessionId!, path)} title="Open beside the chat" onClick={(e) => { e.preventDefault(); documents.open(path); }}>{code}</a>;
+}
+
 /** A link to a web page, or to a file of the session that opens beside the chat or downloads. */
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const documents = useContext(DocumentContext);
   const sessionId = useContext(MarkdownSession);
   const path = sessionId ? linkedPath(href) : '';
   if (path && documents.canOpen(path)) {
-    return <a href={fileURL(sessionId!, path)} onClick={(e) => { e.preventDefault(); documents.open(path, baseName(path)); }}>{children}</a>;
+    return <a href={fileURL(sessionId!, path)} onClick={(e) => { e.preventDefault(); documents.open(path, baseName(path)); }}><InLink value={true}>{children}</InLink></a>;
   }
-  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+  return <a href={href} target="_blank" rel="noreferrer"><InLink value={true}>{children}</InLink></a>;
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -83,6 +98,7 @@ const elements = (streaming: boolean): Components => ({
     return <CodeBlock>{children}</CodeBlock>;
   },
   a: MarkdownLink,
+  code: InlineCode,
   img: MarkdownImage,
   table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
 });

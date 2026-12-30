@@ -1,6 +1,6 @@
 import ComputerIcon from '@mui/icons-material/ComputerOutlined';
-import { useEffect, useState, type ReactNode } from 'react';
-import { ListItemText, Menu, MenuItem } from '@mui/material';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ListItemText, Menu, MenuItem, Tooltip } from '@mui/material';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import EffortIcon from '@mui/icons-material/PsychologyOutlined';
 import PlanIcon from '@mui/icons-material/AssignmentOutlined';
@@ -8,6 +8,7 @@ import AskIcon from '@mui/icons-material/ShieldOutlined';
 import FullIcon from '@mui/icons-material/GppMaybeOutlined';
 import { m3Tokens } from '../theme/m3';
 import type { ApprovalMode } from '../types';
+import { api } from '../api';
 import { ConnectComputerDialog, thisSystem } from './ConnectComputerDialog';
 import { FolderPicker } from './FolderPicker';
 import { ModelPicker } from './ModelPicker';
@@ -61,7 +62,7 @@ function Picker({ name, icon, prefix = '', value, choices, warn, yields, onPick 
   );
 }
 
-interface Computer { id: string; name: string; machine: string }
+interface Computer { id: string; name: string; machine: string; trusted?: boolean }
 
 function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: boolean }) {
   // Null until the first answer, so that the offer does not flash by.
@@ -69,6 +70,7 @@ function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: 
   const [connecting, setConnecting] = useState(false);
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
   const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/devices';
   useEffect(() => {
     const controller = new AbortController();
@@ -85,17 +87,20 @@ function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: 
         // Schedule only after completion so a slow response cannot overwrite
         // a newer poll (or a just-completed access change).
         if (!disposed && !controller.signal.aborted) {
-          timer = setTimeout(() => void refresh(), 10000);
+          timer = setTimeout(() => void refresh(), 3000);
         }
       }
     }
+    const onFocus = () => setRefreshTick((t) => t + 1);
+    window.addEventListener('focus', onFocus);
     void refresh();
     return () => {
       disposed = true;
+      window.removeEventListener('focus', onFocus);
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [url, pending]);
+  }, [url, pending, refreshTick]);
 
   async function toggle(id: string) {
     const computer = computers?.find((c) => c.id === id);
@@ -106,7 +111,7 @@ function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: 
       const response = await fetch(url + '/' + id + '?enable=' + !computer.machine, {
         method: 'POST', headers: { 'X-Chaski-Device': '1' },
       });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error((await response.text()).trim() || 'Computer unavailable');
       setComputers(await response.json());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Computer unavailable');
@@ -119,17 +124,23 @@ function ComputerAccess({ sessionId, offerApp }: { sessionId: string; offerApp: 
     if (!computers || !offerApp || !thisSystem()) return null;
     return <>
       <PickerButton yields="first" name="Computer access" icon={<ComputerIcon />} label="Connect a computer" popup="dialog" onOpen={() => setConnecting(true)} />
-      <ConnectComputerDialog open={connecting} onClose={() => setConnecting(false)} />
+      <ConnectComputerDialog open={connecting} onClose={() => { setConnecting(false); setRefreshTick((t) => t + 1); }} />
     </>;
   }
   const active = computers.filter((c) => c.machine);
-  const label = pending ? 'Check computer…' : active.map((c) => c.name).join(', ') || 'Computer access';
-  return <>
-    <Picker yields="first" name="Computer access" icon={<ComputerIcon />} warn={!!active.length} value={label}
-      choices={computers.map((c) => ({ value: c.id, label: c.name, hint: c.machine ? 'Disconnect from this session' : 'Request shell access for this session' }))}
+  const label = pending ? 'Checking computer…' : active.map((c) => c.name).join(', ') || 'Computer access';
+  const picker = (
+    <Picker yields="first" name="Computer access" icon={<ComputerIcon />} warn={Boolean(error)} value={label}
+      choices={computers.map((c) => ({
+        value: c.id,
+        label: c.name,
+        hint: c.machine
+          ? (c.trusted ? 'Auto-approved · Click to turn off for this chat' : 'Enabled · Click to turn off for this chat')
+          : (c.trusted ? 'Click to enable for this chat' : 'Approve once to always allow in your chats'),
+      }))}
       onPick={(id) => void toggle(id)} />
-    {error && <span role="alert">{error}</span>}
-  </>;
+  );
+  return error ? <Tooltip title={error} open arrow><span role="alert">{picker}</span></Tooltip> : picker;
 }
 
 interface Props {
@@ -150,6 +161,23 @@ interface Props {
 
 export function SessionOptions({ sessionId, offerComputerApp = false, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
   const [browsing, setBrowsing] = useState(false);
+  const pickingRef = useRef(false);
+  const chooseFolder = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    try {
+      const res = await api.pickFolder(options.workspace_path);
+      if (res.available) {
+        if (!res.cancelled && res.path) onChange({ workspace_path: res.path });
+        return;
+      }
+    } catch {
+      // Fall back to the built-in folder picker below.
+    } finally {
+      pickingRef.current = false;
+    }
+    setBrowsing(true);
+  };
   const known = [...new Set([options.workspace_path, ...(folders ?? [])])].filter(Boolean).slice(0, 8);
   const efforts = effortLevels ? EFFORTS.filter((e) => !e.value || effortLevels.includes(e.value)) : EFFORTS;
   const effort = efforts.some((e) => e.value === options.effort) ? options.effort : nearestEffort(options.effort, efforts);
@@ -165,7 +193,7 @@ export function SessionOptions({ sessionId, offerComputerApp = false, options, m
         <Picker
           name="Project folder" icon={<FolderIcon />} value={options.workspace_path}
           choices={[...known.map((p) => ({ value: p, label: p.split('/').pop() || p, hint: p })), { value: '…', label: 'Choose another folder…' }]}
-          onPick={(p) => (p === '…' ? setBrowsing(true) : onChange({ workspace_path: p }))}
+          onPick={(p) => (p === '…' ? void chooseFolder() : onChange({ workspace_path: p }))}
         />
       )}
       <ModelPicker value={selectedModel} choices={modelChoices} onPick={(model_alias) => onChange({ model_alias })} />

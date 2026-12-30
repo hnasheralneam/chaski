@@ -26,6 +26,9 @@ export function waitingOnUser(approvals: PendingApproval[]): (s: Session) => boo
 /** A session is at work during its own turn, and while subagents it started in the background are not done. */
 export const isWorking = (s: Session) => s.status !== 'idle' || Boolean(s.subagents_working);
 
+/** A session's last finished turn ended in failure. */
+export const isFailed = (s: Session) => !isWorking(s) && s.last_outcome === 'failed';
+
 /** A session is unread when it has events after the moment it was last opened. */
 export function isUnread(s: Session): boolean {
   if (s.last_seq === 0) return false;

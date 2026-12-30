@@ -5,13 +5,15 @@ import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
 import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
-import { baseName, lastDocument, openerFor, type OpenDocument } from '../lib/documents';
-import { savePanel, savedPanel } from '../lib/panels';
+import { baseName, canOpenDocument, isMarkdownFile, lastDocument, namedFile, openerFor, sessionFiles, type OpenDocument } from '../lib/documents';
+import { savePanel, savedPanel, type Panel } from '../lib/panels';
+import { lastPanelCall, panelPlugins } from '../lib/pluginPanels';
 import { siteUsage } from '../lib/sites';
-import { NEW_SESSION, appendDraft, restoreDraft } from '../lib/drafts';
+import { NEW_SESSION, appendDraft, readDraft, restoreDraft, writeDraft } from '../lib/drafts';
 import type { Tip } from '../lib/tips';
 import type { Unsent } from '../lib/recovery';
 import { parseCommand } from '../lib/commands';
+import { isWorking } from '../lib/projects';
 import { activeEvents, currentTodos } from '../lib/turns';
 import { m3Tokens, segmented } from '../theme/m3';
 import type { Attachment, PluginSummary, Session, SessionDetail, SessionEvent } from '../types';
@@ -20,6 +22,8 @@ import type { AsideQuestion } from './AsideCard';
 import { CredentialCard } from './CredentialCard';
 import { DesktopPanel, DesktopPill } from './DesktopPanel';
 import { DocumentContext, DocumentPanel } from './DocumentPanel';
+import { MarkdownPanel } from './MarkdownPanel';
+import { PluginPanel } from './PluginPanel';
 import { SitePanel } from './SitePanel';
 import { QuestionCard } from './QuestionCard';
 import { Composer, type SendMode } from './Composer';
@@ -65,7 +69,7 @@ interface Props {
   onError: (e: unknown) => void;
   /** The enabled desktop plugin, when available to show in the side panel or bottom sheet. */
   desktopPlugin?: PluginSummary;
-  /** Some of these open kinds of files beside the chat. */
+  /** Some of these open kinds of files, or a panel of their own, beside the chat. */
   plugins: PluginSummary[];
   onOpenPlugin: (id: string) => void;
   onStartPluginChat: (prompt: string, title?: string) => void;
@@ -134,10 +138,17 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
   const [filesOpen, setFilesOpen] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const dragDepthRef = useRef(0);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [siteOpen, setSiteOpen] = useState(false);
   const [shownDocument, setShownDocument] = useState<OpenDocument | null>(null);
-  const seenDocument = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
+  /** The plugin whose own panel is open. */
+  const [shownPlugin, setShownPlugin] = useState<string | null>(null);
+  /** What was last beside the chat, which the header's toggle opens again. */
+  const [lastPanel, setLastPanel] = useState<Panel | null>(null);
+  // The newest event that brought a document or a plugin's panel into view.
+  const seenShown = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
   const [chosenSite, setChosenSite] = useState<string | null>(null);
   const siteFocusRef = useRef<typeof siteFocus>(null);
   const lastSeenDesktopRef = useRef<{ sessionId: string | null; seq: number }>({ sessionId: null, seq: 0 });
@@ -156,6 +167,10 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const desktop = useMemo(() => desktopUsage(events), [events]);
   const activeSite = useMemo(() => siteUsage(events), [events]);
   const activeDocument = useMemo(() => lastDocument(events, plugins), [events, plugins]);
+  const activePanel = useMemo(() => lastPanelCall(events, plugins), [events, plugins]);
+  const withPanel = useMemo(() => panelPlugins(plugins), [plugins]);
+  const panelPlugin = withPanel.find((p) => p.id === shownPlugin);
+  const panelCall = useMemo(() => (shownPlugin ? lastPanelCall(events, plugins, shownPlugin) : null), [events, plugins, shownPlugin]);
   const shownSite = chosenSite ?? activeSite.siteId;
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
@@ -165,13 +180,15 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   useEffect(() => {
     // On a phone a panel covers the chat, so there it stays closed.
-    const saved = sessionId ? savedPanel(sessionId) : undefined, panel = isMobileRef.current ? null : saved;
+    const saved = sessionId ? savedPanel(sessionId) : undefined, panel = saved?.open && !isMobileRef.current ? saved.panel : null;
     returning.current = saved !== undefined;
     setPanelSession(sessionId);
     setDesktopOpen(panel?.kind === 'desktop');
     setSiteOpen(panel?.kind === 'site');
-    setChosenSite(panel?.kind === 'site' ? panel.siteId : null);
+    setLastPanel(saved?.panel ?? null);
+    setChosenSite(saved?.panel?.kind === 'site' ? saved.panel.siteId : null);
     setShownDocument(panel?.kind === 'document' ? panel.document : null);
+    setShownPlugin(panel?.kind === 'plugin' ? panel.id : null);
     setFilesOpen(false);
     // In a session seen before, only what happens from now on opens a panel.
     const seenIn = returning.current ? null : sessionId;
@@ -181,8 +198,10 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
 
   useEffect(() => {
     if (!sessionId || panelSession !== sessionId) return;
-    savePanel(sessionId, shownDocument ? { kind: 'document', document: shownDocument } : siteOpen ? { kind: 'site', siteId: chosenSite } : desktopOpen ? { kind: 'desktop' } : null);
-  }, [sessionId, panelSession, shownDocument, siteOpen, chosenSite, desktopOpen]);
+    const panel: Panel | null = shownDocument ? { kind: 'document', document: shownDocument } : shownPlugin ? { kind: 'plugin', id: shownPlugin } : siteOpen ? { kind: 'site', siteId: chosenSite } : desktopOpen ? { kind: 'desktop' } : null;
+    if (panel) setLastPanel(panel);
+    savePanel(sessionId, { panel: panel ?? lastPanel, open: Boolean(panel) });
+  }, [sessionId, panelSession, shownDocument, shownPlugin, siteOpen, chosenSite, desktopOpen, lastPanel]);
 
   // Runs after the reset above, and once per choice, so that a panel closed since stays closed.
   useEffect(() => {
@@ -235,21 +254,80 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     setDesktopOpen(false);
     setSiteOpen(false);
     setFilesOpen(false);
+    setShownPlugin(null);
     setShownDocument({ path, name });
   }, []);
-  const documents = useMemo(() => ({ canOpen: (name: string) => Boolean(openerFor(plugins, name)), open: openDocument }), [plugins, openDocument]);
+  const openPluginPanel = useCallback((plugin: string) => {
+    setDesktopOpen(false);
+    setSiteOpen(false);
+    setFilesOpen(false);
+    setShownDocument(null);
+    setShownPlugin(plugin);
+  }, []);
+  // As text, so that the messages render again only when there is another file.
+  const files = useMemo(() => sessionFiles(events).join('\n'), [events]);
+  const documents = useMemo(() => {
+    const canOpen = (name: string) => canOpenDocument(plugins, name), known = files.split('\n').filter(canOpen);
+    return { canOpen, open: openDocument, find: (name: string) => namedFile(known, name) };
+  }, [plugins, openDocument, files]);
   const documentPlugin = shownDocument ? openerFor(plugins, shownDocument.name) : undefined;
+  const documentIsMarkdown = Boolean(shownDocument && !documentPlugin && isMarkdownFile(shownDocument.name));
 
-  // What the agent just made or changed comes into view, but nothing opens by itself on returning to a session.
+  // What the agent just made, changed, or opened comes into view, but nothing opens by itself on returning to a session.
   useEffect(() => {
     if (!detail || detail.session.id !== sessionId || plugins.length === 0) return;
-    const seen = seenDocument.current, seq = activeDocument?.seq ?? 0;
-    seenDocument.current = { sessionId, seq };
-    if (seen.sessionId === sessionId && activeDocument && seq > seen.seq && !isMobile) openDocument(activeDocument.path);
-  }, [detail, sessionId, plugins, activeDocument, isMobile, openDocument]);
+    const seen = seenShown.current, documentSeq = activeDocument?.seq ?? 0, panelSeq = activePanel?.seq ?? 0;
+    const seq = Math.max(documentSeq, panelSeq);
+    seenShown.current = { sessionId, seq };
+    if (seen.sessionId !== sessionId || seq <= seen.seq || isMobile) return;
+    if (activePanel && panelSeq === seq) openPluginPanel(activePanel.plugin);
+    else if (activeDocument) openDocument(activeDocument.path);
+  }, [detail, sessionId, plugins, activeDocument, activePanel, isMobile, openDocument, openPluginPanel]);
 
-  // One panel at a time: another that opens takes the place of the document.
-  useEffect(() => { if (desktopOpen || siteOpen) setShownDocument(null); }, [desktopOpen, siteOpen]);
+  // One panel at a time: another that opens takes the place of the document or the plugin.
+  useEffect(() => {
+    if (!desktopOpen && !siteOpen) return;
+    setShownDocument(null);
+    setShownPlugin(null);
+  }, [desktopOpen, siteOpen]);
+
+  const canShow = (panel: Panel): boolean => {
+    switch (panel.kind) {
+      case 'document': return canOpenDocument(plugins, panel.document.name);
+      case 'plugin': return withPanel.some((p) => p.id === panel.id);
+      case 'site': return Boolean(panel.siteId ?? activeSite.siteId);
+      case 'desktop': return canShowDesktop;
+    }
+  };
+  const panelVisible = Boolean((shownDocument && (documentPlugin || documentIsMarkdown)) || panelPlugin || (siteOpen && shownSite) || (desktopOpen && canShowDesktop));
+  // Without anything from before in this browser, it is what the agent last worked on.
+  const reopenable = [
+    lastPanel,
+    ...([
+      [activeDocument?.seq, activeDocument && { kind: 'document', document: { path: activeDocument.path, name: baseName(activeDocument.path) } }],
+      [activePanel?.seq, activePanel && { kind: 'plugin', id: activePanel.plugin }],
+      [activeSite.lastSeq, { kind: 'site', siteId: null }],
+      [desktop.lastSeq, { kind: 'desktop' }],
+    ] as [number | undefined, Panel | null][]).sort((a, b) => (b[0] ?? 0) - (a[0] ?? 0)).map(([, panel]) => panel),
+  ].find((panel): panel is Panel => Boolean(panel && canShow(panel)));
+  const togglePanel = () => {
+    if (panelVisible) {
+      setShownDocument(null);
+      setShownPlugin(null);
+      setSiteOpen(false);
+      setDesktopOpen(false);
+      return;
+    }
+    switch (reopenable?.kind) {
+      case 'document': openDocument(reopenable.document.path, reopenable.document.name); break;
+      case 'plugin': openPluginPanel(reopenable.id); break;
+      case 'site': setDesktopOpen(false); setChosenSite(reopenable.siteId); setSiteOpen(true); break;
+      case 'desktop': setSiteOpen(false); setDesktopOpen(true); break;
+    }
+  };
+  const reopenName = reopenable?.kind === 'document' ? reopenable.document.name
+    : reopenable?.kind === 'plugin' ? withPanel.find((p) => p.id === reopenable.id)?.name
+    : reopenable?.kind === 'site' ? 'site preview' : 'desktop';
 
   // Warm the chat view chunk after first paint (or right away when opening a session).
   useEffect(() => {
@@ -441,6 +519,8 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     </Box>
   );
 
+  const hasRunning = sessions.some(isWorking);
+
   const start = (
     <Stack sx={{ flex: 1, minHeight: 0, overflow: 'auto', '&::before, &::after': { content: '""', flex: '1 0 24px' }, '& > *': { flexShrink: 0 } }}>
       <Stack alignItems="center" spacing={2.5} sx={{ mb: 4, px: 2 }}>
@@ -448,7 +528,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         <Typography component="p" variant="h3" sx={{ textAlign: 'center', fontSize: { xs: 34, md: 46 } }}>What needs doing?</Typography>
       </Stack>
       {dock}
-      <StartTips onPick={pickTip} />
+      {!hasRunning && <StartTips onPick={pickTip} />}
       <StartOverview sessions={sessions} approvals={asked} folder={options.workspace_path} onOpen={onOpen} onFolder={(workspace_path) => change({ workspace_path })} />
     </Stack>
   );
@@ -501,10 +581,65 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     />
   ) : null;
 
+  const handleWindowDrop = async (e: React.DragEvent) => {
+    dragDepthRef.current = 0;
+    setDropActive(false);
+    const dropped = [...(e.dataTransfer?.files ?? [])];
+    if (!dropped.length) return;
+    e.preventDefault();
+    const targetDraft = sessionId ?? NEW_SESSION;
+    for (const file of dropped) {
+      try {
+        const saved = await api.upload(file);
+        const cur = readDraft(targetDraft);
+        writeDraft(targetDraft, { ...cur, files: [...cur.files, saved] });
+      } catch (err) {
+        onError(err);
+      }
+    }
+    onToast(dropped.length === 1 ? `Attached ${dropped[0].name}` : `Attached ${dropped.length} files`);
+  };
+
   return (
     <DocumentContext.Provider value={documents}>
     <Stack direction="row" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
-      <Stack sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
+      <Stack
+        onDragEnter={(e) => {
+          if (!e.dataTransfer?.types?.includes('Files')) return;
+          dragDepthRef.current++;
+          setDropActive(true);
+        }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer?.types?.includes('Files')) return;
+          e.preventDefault();
+        }}
+        onDragLeave={() => {
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) setDropActive(false);
+        }}
+        onDrop={(e) => void handleWindowDrop(e)}
+        sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden', position: 'relative' }}
+      >
+        {dropActive && (
+          <Box
+            role="status"
+            aria-label="Drop files to attach"
+            sx={{
+              position: 'absolute',
+              inset: 12,
+              zIndex: 50,
+              display: 'grid',
+              placeItems: 'center',
+              borderRadius: 4,
+              border: `2px dashed ${m3Tokens.primary}`,
+              bgcolor: `color-mix(in srgb, ${m3Tokens.primaryContainer} 82%, transparent)`,
+              color: m3Tokens.onPrimaryContainer,
+              pointerEvents: 'none',
+            }}
+          >
+            <Typography variant="h6" sx={{ fontWeight: 650 }}>Drop files to attach</Typography>
+          </Box>
+        )}
         <SessionHeader
           detail={detail}
           title={sessionId ? sessions.find((s) => s.id === sessionId)?.title ?? '' : 'New session'}
@@ -518,9 +653,13 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           desktopActive={desktop.active}
           onToggleSite={shownSite ? () => { setDesktopOpen(false); setSiteOpen((v) => !v); } : undefined}
           siteOpen={siteOpen}
+          sidePanel={id === sessionId && panelSession === sessionId && (panelVisible || reopenable) ? { open: panelVisible, name: reopenName ?? '', toggle: togglePanel } : undefined}
+          panels={withPanel}
+          openPanel={panelPlugin?.id}
+          onTogglePanel={(plugin) => (plugin === panelPlugin?.id ? setShownPlugin(null) : openPluginPanel(plugin))}
         />
         {!showingChat && !loadError && opening ? opening : null}
-        {!sessionId ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : null}
+        {!sessionId && !opening ? (backdrop === 'off' ? start : <Backdrop source={backdrop}>{start}</Backdrop>) : null}
         {sessionId && !showingChat && !loadError && !opening ? (
           <Box sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><Loader label="Loading session" /></Box>
         ) : null}
@@ -584,6 +723,18 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         )}
       </Stack>
       {desktopPanel}
+      {sessionId && shownDocument && documentIsMarkdown && (
+        <MarkdownPanel
+          open
+          isMobile={isMobile}
+          docked={wideDesktop}
+          sessionId={sessionId}
+          document={shownDocument}
+          tick={all?.[all.length - 1]?.seq ?? 0}
+          onClose={() => setShownDocument(null)}
+          onToast={onToast}
+        />
+      )}
       {sessionId && shownDocument && documentPlugin && (
         <DocumentPanel
           open
@@ -599,6 +750,27 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
             if (!wideDesktop) setShownDocument(null);
           }}
           onClose={() => setShownDocument(null)}
+          onStartChat={onStartPluginChat}
+          onToast={onToast}
+          onPalette={onPalette}
+          onError={onError}
+        />
+      )}
+      {sessionId && id === sessionId && panelPlugin && (
+        <PluginPanel
+          isMobile={isMobile}
+          docked={wideDesktop}
+          sessionId={sessionId}
+          plugin={panelPlugin}
+          call={panelCall}
+          tick={all?.[all.length - 1]?.seq ?? 0}
+          onAsk={readOnly ? undefined : (text) => {
+            appendDraft(sessionId, text);
+            setFocusTick((t) => t + 1);
+            if (!wideDesktop) setShownPlugin(null);
+          }}
+          onClose={() => setShownPlugin(null)}
+          onExpand={() => { setShownPlugin(null); onOpenPlugin(panelPlugin.id); }}
           onStartChat={onStartPluginChat}
           onToast={onToast}
           onPalette={onPalette}

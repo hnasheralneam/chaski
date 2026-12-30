@@ -200,6 +200,7 @@ export function useSessions(
                 prev.session.model_alias === next.session.model_alias &&
                 prev.session.effort === next.session.effort &&
                 prev.session.approval === next.session.approval &&
+                prev.session.last_outcome === next.session.last_outcome &&
                 JSON.stringify(prev.session.goal ?? null) === JSON.stringify(next.session.goal ?? null);
               if (
                 newEvents.length === 0 &&
@@ -486,9 +487,11 @@ export function useSessions(
           return;
         case 'session_status': {
           const status = ev.status as Session['status'];
-          setSessions((list) => list.map((s) => (s.id === ev.session_id ? { ...s, status } : s)));
+          const last_outcome = ev.outcome as Session['last_outcome'];
+          const patch = last_outcome ? { status, last_outcome } : { status };
+          setSessions((list) => list.map((s) => (s.id === ev.session_id ? { ...s, ...patch } : s)));
           if (active) {
-            setDetail((d) => (d ? { ...d, session: { ...d.session, status } } : d));
+            setDetail((d) => (d ? { ...d, session: { ...d.session, ...patch } } : d));
             if (status === 'idle' && streamRef.current.retry) setStream({ ...streamRef.current, retry: undefined });
             queueDetail.schedule();
           }

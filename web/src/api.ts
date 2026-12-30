@@ -35,6 +35,10 @@ export interface UpdateStatus {
   checked?: string;
   failed?: boolean;
   automatic: boolean;
+  /** Why automatic patches cannot be switched here. */
+  automatic_blocked?: string;
+  /** Chaski Enterprise updates this instance. */
+  managed?: boolean;
   pin?: string;
   outcome?: string;
   upgrade_command?: string;
@@ -79,7 +83,7 @@ export interface Provider {
 /** How the last import went; `before` is the backup of what was there until then. */
 export interface ImportResult { at: string; error?: string; before?: string }
 
-export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'prompt' | 'cron' | 'model_alias' | 'workspace_path' | 'enabled'>> & { at?: string };
+export type ScheduleInput = Partial<Pick<Schedule, 'title' | 'kind' | 'prompt' | 'command' | 'cron' | 'model_alias' | 'workspace_path' | 'enabled'>> & { at?: string };
 
 export class UnauthorizedError extends Error {}
 
@@ -223,6 +227,7 @@ export const api = {
   checkUpdates: () => req<UpdateStatus>('/api/updates/check', { method: 'POST' }),
   startUpgrade: (body: { interrupt?: boolean; version?: string } = {}) => req<UpdateStatus>('/api/updates/upgrade', { method: 'POST', body: JSON.stringify(body) }),
   cancelUpgrade: () => req<UpdateStatus>('/api/updates/upgrade/cancel', { method: 'POST' }),
+  setAutomaticPatches: (on: boolean) => req<UpdateStatus>('/api/updates/automatic', { method: 'PUT', body: JSON.stringify({ on }) }),
   getSettings: () => req<SettingsResponse>('/api/config/settings'),
   discoverModels: (endpoint: string) => req<{ models: DiscoveredModel[] | null }>(`/api/config/models/discover?endpoint=${encodeURIComponent(endpoint)}`),
   providers: () => req<{ providers: Provider[]; /** Why the public list could not be read. */ problem?: string }>('/api/config/providers'),
@@ -265,6 +270,11 @@ export const api = {
   changes: (id: string) => req<{ changes: FileChange[] }>(`/api/sessions/${id}/changes`),
   undoChange: (c: FileChange) => req(`/api/sessions/${c.session_id}/changes/${c.seq}/undo`, { method: 'POST' }),
   folders: (path: string) => req<Folders>(`/api/folders?path=${encodeURIComponent(path)}`),
+  pickFolder: (initial: string) =>
+    req<{ available: boolean; path?: string; cancelled?: boolean }>('/api/folders/pick', {
+      method: 'POST',
+      body: JSON.stringify({ initial }),
+    }),
 
   schedules: () => req<{ schedules: Schedule[] | null; time_zone: string }>('/api/schedules'),
   saveSchedule: (body: ScheduleInput, id?: string) =>
@@ -302,9 +312,12 @@ export const api = {
   updatePlugin: (id: string, change: { enabled?: boolean; approve?: PluginGrant }) =>
     req<{ plugins: PluginSummary[] }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(change) }),
   pluginUI: (id: string) => req<PluginUI>(`/api/plugins/${encodeURIComponent(id)}/ui`),
-  /** Runs a page action. With a file it works on that file only, and fails if the file is not in the given version. */
-  callPlugin: (id: string, action: string, args: unknown = {}, file?: { session: string; path: string; version: string }) =>
-    req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}${file ? `?${new URLSearchParams(file)}` : ''}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
+  /**
+   * Runs a page action. With a file it works on that file only, and fails if the file is not in the given version. With
+   * a chat it runs in the folder of that session.
+   */
+  callPlugin: (id: string, action: string, args: unknown = {}, on?: { session: string; path: string; version: string } | { chat: string }) =>
+    req<PluginCallResult>(`/api/plugins/${encodeURIComponent(id)}/call/${encodeURIComponent(action)}${on ? `?${new URLSearchParams(on)}` : ''}`, { method: 'POST', body: JSON.stringify(args ?? {}) }),
 
   notices: () => req<{ notices: Notice[] }>('/api/notices'),
   readNotices: (ids: number[]) => req('/api/notices/read', { method: 'POST', body: JSON.stringify({ ids }) }),
@@ -330,6 +343,16 @@ export const api = {
     req<{ channel: PeerChannel; messages: PeerMessage[]; effective_grants: string[]; pending_requests: PeerRequest[] }>(`/api/peers/channels/${channelId}/messages${source ? "?source=" + source : ""}`),
   peerSendMessage: (channelId: string, body: string, mode: 'human' | 'agent' = 'human', attachments?: PeerAttachment[]) =>
     req(`/api/peers/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify({ body, mode, attachments }) }),
+  peerSendCredential: (
+    channelId: string,
+    payload: { name: string; note?: string; fields: { name: string; value: string; secret: boolean }[] },
+  ) =>
+    req(`/api/peers/channels/${channelId}/credential`, { method: 'POST', body: JSON.stringify(payload) }),
+  peerSaveCredential: (channelId: string, msgId: string, name?: string) =>
+    req<{ ok: boolean; name: string }>(`/api/peers/channels/${channelId}/messages/${msgId}/credential/save`, {
+      method: 'POST',
+      body: JSON.stringify({ name: name ?? '' }),
+    }),
   peerMarkRead: (channelId: string, seq?: number) =>
     req(`/api/peers/channels/${channelId}/read`, { method: 'POST', body: JSON.stringify({ seq: seq ?? 0 }) }),
   peerTyping: (channelId: string, active: boolean) =>

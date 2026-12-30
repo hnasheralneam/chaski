@@ -24,7 +24,9 @@ function Runs({ task, version, onOpen }: { task: Schedule; version: number; onOp
   if (!runs) return null;
   return (
     <Box sx={{ px: 2, pb: 2 }}>
-      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', mb: 1.5 }}>{task.prompt}</Typography>
+      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', mb: 1.5, ...(task.kind === 'command' && { fontFamily: 'monospace' }) }}>
+        {task.kind === 'command' ? task.command : task.prompt}
+      </Typography>
       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>History</Typography>
       {runs.length === 0 && <Typography variant="body2" color="text.secondary">This task has not run yet.</Typography>}
       {runs.map((r) => (
@@ -59,8 +61,9 @@ export function TasksView({ models, modelLabels, version, onOpen, attempt, onErr
   const act = (fn: () => Promise<unknown>) => attempt(async () => { await fn(); await load(); });
 
   const when = (t: Schedule) => {
-    if (t.enabled && t.next_run) return `${t.cron ? `${describeCron(t.cron)}, next` : 'Once,'} ${clock(t.next_run)}`;
-    return t.cron ? `${describeCron(t.cron)}, paused` : 'Done';
+    const prefix = t.kind === 'command' ? 'Command · ' : '';
+    if (t.enabled && t.next_run) return `${prefix}${t.cron ? `${describeCron(t.cron)}, next` : 'Once,'} ${clock(t.next_run)}`;
+    return `${prefix}${t.cron ? `${describeCron(t.cron)}, paused` : 'Done'}`;
   };
 
   return (

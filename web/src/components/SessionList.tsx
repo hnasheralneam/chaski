@@ -8,7 +8,9 @@ import ApprovalIcon from '@mui/icons-material/FrontHandOutlined';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveIcon from '@mui/icons-material/UnarchiveOutlined';
-import { groupSessions, isUnread, isWorking, waitingOnUser, type Grouping } from '../lib/projects';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import { groupSessions, isFailed, isUnread, isWorking, waitingOnUser, type Grouping } from '../lib/projects';
 import { m3Tokens, rounded } from '../theme/m3';
 import type { PendingApproval, Session } from '../types';
 import { Loader } from './Shapes';
@@ -23,6 +25,10 @@ interface Props {
   onToggleArchived: () => void;
   onSelect: (id: string) => void;
   actions: SessionActions;
+  /** Custom pixel width when docked on desktop. */
+  width?: number;
+  /** Render inside a floating rounded container (desktop). */
+  docked?: boolean;
 }
 
 const toggle = { minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } };
@@ -33,7 +39,7 @@ function savedGrouping(): Grouping {
   try { return localStorage.getItem(GROUPING) === 'project' ? 'project' : 'day'; } catch { return 'day'; }
 }
 
-export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions }: Props) {
+export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions, width, docked }: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; session: Session } | null>(null);
 
   const [grouping, setGrouping] = useState(savedGrouping);
@@ -46,7 +52,23 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
   const waits = waitingOnUser(approvals);
 
   return (
-    <Stack component="aside" aria-label="Sessions" sx={{ width: 280, height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
+    <Stack
+      component="aside"
+      aria-label="Sessions"
+      sx={{
+        width: width ?? 280,
+        maxWidth: width !== undefined ? 'min(520px, calc(100vw - 420px))' : undefined,
+        height: docked ? 'calc(100% - 24px)' : '100%',
+        minHeight: 0,
+        flexShrink: { xs: 1, md: 0 },
+        ...(docked && {
+          my: 1.5,
+          borderRadius: '28px',
+          bgcolor: m3Tokens.surfaceContainerLow,
+          overflow: 'hidden',
+        }),
+      }}
+    >
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
         <Typography variant="h5">Chaski</Typography>
         <Box sx={{ flex: 1 }} />
@@ -71,7 +93,7 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
         {groups.map((g) => (
           <Box component="li" key={g.key} sx={{ listStyle: 'none', pb: 1 }}>
             <Box component="ul" sx={{ p: 0 }}>
-              <ListSubheader title={g.hint} sx={{ bgcolor: m3Tokens.canvas, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
+              <ListSubheader title={g.hint} sx={{ bgcolor: m3Tokens.surfaceContainerLow, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
                 {g.label}
               </ListSubheader>
               {g.items.map((s) => (
@@ -110,8 +132,21 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
                     {isWorking(s) && !waits(s) && (
                       <Loader size={18} label={s.status === 'idle' ? 'subagents working' : s.status} />
                     )}
-                    {!isWorking(s) && isUnread(s) && (
-                      <Box role="img" aria-label="Unread" title="Unread" sx={{ mx: '4px', width: 10, height: 10, flexShrink: 0, borderRadius: 9, bgcolor: m3Tokens.primary }} />
+                    {isFailed(s) && !waits(s) && (
+                      <ErrorOutlineIcon
+                        titleAccess={isUnread(s) ? 'Failed (unread)' : 'Failed'}
+                        sx={{ fontSize: 18, color: m3Tokens.error, flexShrink: 0 }}
+                      />
+                    )}
+                    {!isWorking(s) && !isFailed(s) && !waits(s) && isUnread(s) && (
+                      s.last_outcome === 'ok' ? (
+                        <CheckCircleIcon
+                          titleAccess="Completed (unread)"
+                          sx={{ fontSize: 18, color: m3Tokens.tertiary, flexShrink: 0 }}
+                        />
+                      ) : (
+                        <Box role="img" aria-label="Unread" title="Unread" sx={{ mx: '4px', width: 10, height: 10, flexShrink: 0, borderRadius: 9, bgcolor: m3Tokens.primary }} />
+                      )
                     )}
                     <ListItemText
                       primary={s.title}

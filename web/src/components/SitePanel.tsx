@@ -12,6 +12,8 @@ import UnavailableIcon from '@mui/icons-material/CloudOffOutlined';
 import { api, ApiError } from '../api';
 import { fixPrompt, isUp, siteStatus } from '../lib/sites';
 import { m3Tokens, slideIn } from '../theme/m3';
+import { RIGHT_SIDEBAR_KEY, RIGHT_SIDEBAR_MAX, RIGHT_SIDEBAR_MIN } from '../lib/sidebarWidth';
+import { ResizeHandle, useSidebarWidth } from './ResizeHandle';
 import type { Site } from '../types';
 import { Loader, ShapeIcon } from './Shapes';
 import { ShareSiteDialog } from './ShareSiteDialog';
@@ -90,6 +92,8 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
   const [device, setDevice] = useState<Device>('full');
   const [shareOpen, setShareOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const asideRef = useRef<HTMLDivElement>(null);
+  const { width: panelWidth, setWidth: setPanelWidth, commitWidth: commitPanelWidth, resetWidth: resetPanelWidth } = useSidebarWidth(RIGHT_SIDEBAR_KEY, RIGHT_SIDEBAR_MIN, RIGHT_SIDEBAR_MAX);
   // The last site stays in state until the next one has loaded, and must not show under its name.
   const site = loadedSite?.id === siteId ? loadedSite : null;
   const missing = Boolean(siteId) && gone === siteId;
@@ -200,9 +204,40 @@ export function SitePanel({ open, isMobile, docked, siteId, externalUrl, title, 
   if (docked) {
     if (!open) return null;
     return (
-      <Stack component="aside" aria-label="Site preview" sx={{ ...slideIn, width: 'clamp(380px, 46%, 720px)', minWidth: 0, minHeight: 0, flexShrink: 0, bgcolor: m3Tokens.surfaceContainerLow, borderRadius: '28px' }}>
-        {body}
-      </Stack>
+      <>
+        <ResizeHandle
+          side="right"
+          label="Resize Site preview"
+          value={panelWidth}
+          min={RIGHT_SIDEBAR_MIN}
+          max={RIGHT_SIDEBAR_MAX}
+          getStartWidth={() => asideRef.current?.getBoundingClientRect().width ?? 460}
+          getMaxWidth={() => {
+            const parentWidth = asideRef.current?.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
+            return Math.max(RIGHT_SIDEBAR_MIN, parentWidth - 320);
+          }}
+          onResize={setPanelWidth}
+          onCommit={commitPanelWidth}
+          onReset={resetPanelWidth}
+        />
+        <Stack
+          ref={asideRef}
+          component="aside"
+          aria-label="Site preview"
+          sx={{
+            ...slideIn,
+            width: panelWidth !== null ? `${panelWidth}px` : 'clamp(380px, 46%, 720px)',
+            maxWidth: 'calc(100% - 320px)',
+            minWidth: 0,
+            minHeight: 0,
+            flexShrink: 0,
+            bgcolor: m3Tokens.surfaceContainerLow,
+            borderRadius: '28px',
+          }}
+        >
+          {body}
+        </Stack>
+      </>
     );
   }
 

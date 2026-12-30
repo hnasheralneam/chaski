@@ -8,11 +8,13 @@ import { api, type UpdateStatus } from '../api';
 import { plural } from '../lib/format';
 import { m3Tokens } from '../theme/m3';
 import { Markdown } from './Markdown';
-import { CodeLine, ExpandRow, SettingGroup, SettingRow } from './SettingRows';
+import { CodeLine, ExpandRow, SettingGroup, SettingRow, SwitchRow } from './SettingRows';
 import { Loader, ShapeIcon } from './Shapes';
 
 interface Props {
   updates: UpdateStatus;
+  /** Where Chaski Enterprise is managed, for an instance that it updates. */
+  consoleURL?: string;
   onUpdates?: (status: UpdateStatus) => void;
   onError: (e: unknown) => void;
 }
@@ -22,7 +24,7 @@ const STATES = { current: 'Up to date', unknown: 'Unable to compare this build',
 const Value = ({ children }: { children: ReactNode }) => <Typography variant="body2" fontWeight={600}>{children}</Typography>;
 
 /** What is installed, what is available, and the upgrade between them. */
-export function UpdateSetting({ updates, onUpdates, onError }: Props) {
+export function UpdateSetting({ updates, consoleURL, onUpdates, onError }: Props) {
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
@@ -41,7 +43,7 @@ export function UpdateSetting({ updates, onUpdates, onError }: Props) {
   const { upgrade, available } = updates;
   const git = updates.channel === 'git';
   const running = upgrade?.state === 'downloading' || upgrade?.state === 'waiting' || upgrade?.state === 'restarting';
-  const canUpgrade = Boolean(available && updates.channel === 'release' && (!upgrade || upgrade.state === 'idle' || upgrade.state === 'failed'));
+  const canUpgrade = Boolean(available && !updates.managed && updates.channel === 'release' && (!upgrade || upgrade.state === 'idle' || upgrade.state === 'failed'));
   const canCheck = updates.state !== 'disabled' && updates.state !== 'unknown';
   const target = upgrade?.target || available;
   const failed = upgrade?.state === 'failed';
@@ -94,14 +96,28 @@ export function UpdateSetting({ updates, onUpdates, onError }: Props) {
         )}
       </Box>
       {updates.notes && <ExpandRow title="Release notes" open={notes} onToggle={() => setNotes(!notes)}><Markdown text={updates.notes} /></ExpandRow>}
-      {available && (updates.upgrade_command ? (
+      {available && !updates.managed && (updates.upgrade_command ? (
         <SettingRow title="Upgrade from a terminal"><CodeLine label="Copy upgrade command" text={updates.upgrade_command} /></SettingRow>
       ) : (
         <SettingRow title="Upgrade by hand" hint={git
           ? 'Pull the main image and recreate the Chaski service, or rebuild the binary from main and restart.'
           : 'Run install.sh with the same CHASKI_DIR to upgrade. Restart Chaski if you run it directly.'} />
       ))}
-      <SettingRow title="Automatic patches" hint={available && updates.automatic && updates.patch ? `Next automatic patch is ${updates.patch}.` : undefined} control={<Value>{updates.automatic ? 'On' : 'Off'}</Value>} />
+      {updates.managed ? (
+        <SettingRow title="Updated by Chaski Enterprise" hint="An administrator moves the workspaces to a new version in the Enterprise Console." wide control={consoleURL && (
+          <Button variant="tonal" component={Link} href={`${consoleURL}/?return_to=${encodeURIComponent(window.location.pathname + window.location.hash)}`}>Open Enterprise Console</Button>
+        )} />
+      ) : (
+        <SwitchRow
+          title="Automatic patches"
+          hint={updates.automatic_blocked || (updates.automatic && updates.patch
+            ? `${updates.patch} will be installed tonight. Chaski restarts for it.`
+            : 'Fixes for the installed version are installed at night, and Chaski restarts for them. Larger releases still wait for you.')}
+          checked={updates.automatic}
+          disabled={busy || Boolean(updates.automatic_blocked)}
+          onChange={(on) => void run(setBusy, () => api.setAutomaticPatches(on))}
+        />
+      )}
       <SettingRow title="Channel" hint={updates.pin && `Pinned to ${updates.pin}. Set CHASKI_VERSION=latest when running the installer to unpin.`} control={<Value>{git ? 'Git main' : 'Versioned releases'}</Value>} />
       {updates.outcome && <SettingRow title="Last upgrade" hint={updates.outcome} />}
     </SettingGroup>

@@ -8,6 +8,7 @@ export interface DiscoveredModel {
   /** From the public provider list, for endpoints that do not say. */
   listed_context?: number;
   supports_vision?: boolean;
+  supports_audio?: boolean;
 }
 
 export interface ModelChoices {

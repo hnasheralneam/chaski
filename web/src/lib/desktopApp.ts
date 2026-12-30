@@ -44,3 +44,8 @@ export function signInToken(hash: string): string {
   const value = /^#sign-in=(.+)$/.exec(hash)?.[1];
   return value ? new URLSearchParams('t=' + value).get('t') ?? '' : '';
 }
+
+/** Deep link that opens the installed Chaski desktop app with a one-time pairing code. */
+export function chaskiPairUrl(origin: string, code: string): string {
+  return `chaski://pair?server=${encodeURIComponent(origin)}&code=${encodeURIComponent(code)}`;
+}

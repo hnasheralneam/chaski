@@ -176,7 +176,7 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
             <Button size="small" onClick={() => setQuery('')}>Clear search</Button>
           </Stack>
         )}
-        {updates && show('Updates') && <Section title="Updates"><UpdateSetting updates={updates} onUpdates={onUpdates} onError={onError} /></Section>}
+        {updates && show('Updates') && <Section title="Updates"><UpdateSetting updates={updates} consoleURL={system.enterprise_url || system.relay_url} onUpdates={onUpdates} onError={onError} /></Section>}
 
         {show('Appearance') && <Section title="Appearance" hint="Applies right away. Everything but the interface style syncs across browsers and devices.">
           <AppearanceSetting plugins={plugins} />
@@ -234,10 +234,10 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
           </SettingGroup>
         </Section>}
 
-        {show('Web access') && <Section title="Web access" hint="Leave an address empty to turn its tool off for new sessions.">
+        {show('Web access') && <Section title="Web access" hint="Leave SearXNG empty to search with DuckDuckGo. Leave Firecrawl empty to fetch pages directly.">
           <SettingGroup>
-            {address('SearXNG address', 'searxng', 'Used by web_search.')}
-            {address('Firecrawl address', 'firecrawl', 'Used by web_read.')}
+            {address('SearXNG address', 'searxng', 'Used by web_search. Falls back to DuckDuckGo when empty.')}
+            {address('Firecrawl address', 'firecrawl', 'Used by web_read. Fetches pages directly when empty.')}
           </SettingGroup>
         </Section>}
 

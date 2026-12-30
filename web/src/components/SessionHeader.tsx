@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import FilesIcon from '@mui/icons-material/DifferenceOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import ExtensionIcon from '@mui/icons-material/ExtensionOutlined';
+import PanelIcon from '@mui/icons-material/ViewSidebarOutlined';
 import WebAssetIcon from '@mui/icons-material/WebAssetOutlined';
 import { useExperience } from '../lib/experience';
 import { compactNumber } from '../lib/format';
+import { pluginIcon } from '../lib/pluginIcons';
 import { m3Tokens } from '../theme/m3';
-import type { SessionDetail } from '../types';
+import type { PluginSummary, SessionDetail } from '../types';
 import { WavyMeter } from './Shapes';
 import { SessionMenu, type SessionActions } from './SessionMenu';
 
@@ -29,9 +32,17 @@ interface Props {
   /** Toggle for the side site preview panel, shown when the session published a site. */
   onToggleSite?: () => void;
   siteOpen?: boolean;
+  /** Closes what is beside the chat, or opens what was last there. */
+  sidePanel?: { open: boolean; name: string; toggle: () => void };
+  /** Plugins that have a panel of their own. */
+  panels: PluginSummary[];
+  /** The one whose panel is open. */
+  openPanel?: string;
+  onTogglePanel: (id: string) => void;
 }
 
-export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive, onToggleSite, siteOpen }: Props) {
+export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive, onToggleSite, siteOpen, sidePanel, panels, openPanel, onTogglePanel }: Props) {
+  const [panelAnchor, setPanelAnchor] = useState<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { isDeveloper } = useExperience();
   const session = detail?.session ?? null;
@@ -40,6 +51,11 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
   const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
   const cache = detail?.token_stats.cache_hit_pct ?? 0;
   const barColor = pct > 90 ? m3Tokens.error : pct > 70 ? m3Tokens.primary : m3Tokens.tertiary;
+
+  // One panel gets a button of its own; several share a menu.
+  const only = panels.length === 1 ? panels[0] : undefined;
+  const OnlyIcon = only ? pluginIcon(only.icon) : ExtensionIcon;
+  const panelLabel = only ? `${openPanel ? 'Hide' : 'Show'} ${only.name}` : 'Plugin panels';
 
   return (
     <Stack component="header" direction="row" alignItems="center" sx={{ height: { xs: 64, md: 76 }, flexShrink: 0, px: { xs: 1, md: 3 }, gap: { xs: 1, md: 2 } }}>
@@ -64,6 +80,33 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
             </Typography>
           </Stack>
         </Tooltip>
+      )}
+      {session && panels.length > 0 && !isMobile && (
+        <>
+          <Tooltip title={panelLabel}>
+            <IconButton
+              aria-label={panelLabel}
+              aria-pressed={only ? Boolean(openPanel) : undefined}
+              aria-haspopup={only ? undefined : 'menu'}
+              aria-expanded={only ? undefined : Boolean(panelAnchor)}
+              color={openPanel ? 'primary' : 'default'}
+              onClick={(e) => (only ? onTogglePanel(only.id) : setPanelAnchor(e.currentTarget))}
+            >
+              <OnlyIcon sx={{ fontSize: 21 }} />
+            </IconButton>
+          </Tooltip>
+          <Menu anchorEl={panelAnchor} open={Boolean(panelAnchor) && !only} onClose={() => setPanelAnchor(null)}>
+            {panels.map((p) => {
+              const Icon = pluginIcon(p.icon);
+              return (
+                <MenuItem key={p.id} selected={p.id === openPanel} onClick={() => { setPanelAnchor(null); onTogglePanel(p.id); }}>
+                  <ListItemIcon><Icon fontSize="small" /></ListItemIcon>
+                  <ListItemText>{p.name}</ListItemText>
+                </MenuItem>
+              );
+            })}
+          </Menu>
+        </>
       )}
       {session && onToggleSite && !isMobile && (
         <Tooltip title={siteOpen ? 'Hide site preview' : 'Show site preview'}>
@@ -105,6 +148,18 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
         </Tooltip>
       )}
       {session && (!isMobile || session.parent_id) && <Tooltip title="Changed files"><IconButton aria-label="Changed files" onClick={onOpenFiles}><FilesIcon sx={{ fontSize: 21 }} /></IconButton></Tooltip>}
+      {session && sidePanel && (
+        <Tooltip title={sidePanel.open ? 'Hide side panel' : `Show ${sidePanel.name} again`}>
+          <IconButton
+            aria-label={sidePanel.open ? 'Hide side panel' : 'Show side panel'}
+            aria-pressed={sidePanel.open}
+            color={sidePanel.open ? 'primary' : 'default'}
+            onClick={sidePanel.toggle}
+          >
+            <PanelIcon sx={{ fontSize: 21 }} />
+          </IconButton>
+        </Tooltip>
+      )}
       {session && !session.parent_id && (
         <IconButton aria-label="Session actions" edge="end" onClick={(e) => setAnchor(e.currentTarget)}><MoreVertIcon /></IconButton>
       )}
@@ -121,6 +176,15 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
             <ListItemIcon><FilesIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Changed files</ListItemText>
           </MenuItem>,
+          ...panels.map((p) => {
+            const Icon = pluginIcon(p.icon);
+            return (
+              <MenuItem key={`panel-${p.id}`} onClick={() => { setAnchor(null); onTogglePanel(p.id); }}>
+                <ListItemIcon><Icon fontSize="small" /></ListItemIcon>
+                <ListItemText>{p.name}</ListItemText>
+              </MenuItem>
+            );
+          }),
           ...(onToggleSite ? [
             <MenuItem key="site" onClick={() => { setAnchor(null); onToggleSite(); }}>
               <ListItemIcon><WebAssetIcon fontSize="small" /></ListItemIcon>

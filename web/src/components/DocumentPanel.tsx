@@ -12,9 +12,11 @@ const PluginView = lazy(() => import('./PluginView').then((m) => ({ default: m.P
 export interface DocumentOpener {
   canOpen: (name: string) => boolean;
   open: (path: string, name?: string) => void;
+  /** The path of a file of the session that a text names and that can be opened. */
+  find: (name: string) => string | undefined;
 }
 
-export const DocumentContext = createContext<DocumentOpener>({ canOpen: () => false, open: () => {} });
+export const DocumentContext = createContext<DocumentOpener>({ canOpen: () => false, open: () => {}, find: () => undefined });
 
 interface Props {
   open: boolean;

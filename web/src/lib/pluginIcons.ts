@@ -17,6 +17,11 @@ import GlobeIcon from '@mui/icons-material/Language';
 import BoltIcon from '@mui/icons-material/Bolt';
 import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
+import MovieIcon from '@mui/icons-material/MovieOutlined';
+import ImageIcon from '@mui/icons-material/ImageOutlined';
+import MusicIcon from '@mui/icons-material/MusicNote';
+import PaletteIcon from '@mui/icons-material/PaletteOutlined';
+import TextIcon from '@mui/icons-material/Notes';
 
 const ICONS: Record<string, typeof ExtensionIcon> = {
   extension: ExtensionIcon,
@@ -44,6 +49,12 @@ const ICONS: Record<string, typeof ExtensionIcon> = {
   desktop: DesktopIcon,
   monitor: DesktopIcon,
   tune: TuneIcon,
+  movie: MovieIcon,
+  video: MovieIcon,
+  image: ImageIcon,
+  music: MusicIcon,
+  palette: PaletteIcon,
+  text: TextIcon,
 };
 
 export function pluginIcon(name?: string): typeof ExtensionIcon {

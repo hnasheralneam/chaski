@@ -54,6 +54,8 @@ export interface Session {
   /** Set while the session is kept at the top of the list. */
   pinned_at?: string;
   goal?: Goal;
+  /** How the session's last finished turn ended. */
+  last_outcome?: 'ok' | 'failed' | 'paused' | 'stopped';
   created_at: string;
   updated_at: string;
 }
@@ -240,7 +242,9 @@ export interface FileChange {
 export interface Schedule {
   id: string;
   title: string;
+  kind: 'prompt' | 'command';
   prompt: string;
+  command: string;
   cron: string;
   session_id?: string;
   model_alias: string;
@@ -359,6 +363,8 @@ export interface PluginSummary {
   has_skill: boolean;
   /** Extensions, such as ".pdf", of the files its page shows beside a chat. */
   opens?: string[];
+  /** Its page can also be opened beside a chat, without a file. */
+  panel?: boolean;
   enabled: boolean;
   tools: string[];
   actions: string[];
@@ -455,6 +461,7 @@ export interface StreamEvent {
   tool_name?: string;
   tool_call_id?: string;
   status?: string;
+  outcome?: string;
   queue?: QueuedMessage[];
   data?: any;
 }
@@ -513,6 +520,15 @@ export interface PeerAttachment {
   size: number;
 }
 
+export interface PeerCredentialSummary {
+  name?: string;
+  note?: string;
+  field_names?: string[];
+  can_decrypt: boolean;
+  saved?: boolean;
+  recipients: number;
+}
+
 export interface PeerMessage {
   id: string;
   channel_id: string;
@@ -522,6 +538,7 @@ export interface PeerMessage {
   sender_type: 'human' | 'agent';
   is_self: boolean;
   body: string;
+  credential?: PeerCredentialSummary;
   attachments?: PeerAttachment[];
   hop_count: number;
   context_epoch: number;

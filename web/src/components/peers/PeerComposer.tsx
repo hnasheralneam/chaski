@@ -1,10 +1,14 @@
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, Button, Chip, IconButton, InputBase, List, ListItemButton,
-  ListItemText, Paper, Stack, Tooltip,
+  Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, IconButton, InputBase, List, ListItemButton,
+  ListItemText, Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
+import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import KeyIcon from '@mui/icons-material/KeyOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import SendIcon from '@mui/icons-material/Send';
 import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
@@ -33,6 +37,39 @@ export function PeerComposer({
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [mentionIdx, setMentionIdx] = useState(0);
+  const [credOpen, setCredOpen] = useState(false);
+  const [credName, setCredName] = useState('');
+  const [credNote, setCredNote] = useState('');
+  const [credFields, setCredFields] = useState<{ name: string; value: string; secret: boolean }[]>([
+    { name: 'API_KEY', value: '', secret: true },
+  ]);
+  const [credSending, setCredSending] = useState(false);
+
+  const resetCredDialog = () => {
+    setCredName('');
+    setCredNote('');
+    setCredFields([{ name: 'API_KEY', value: '', secret: true }]);
+  };
+
+  const sendCredential = async () => {
+    if (!channelId || credSending) return;
+    setCredSending(true);
+    try {
+      await api.peerSendCredential(channelId, {
+        name: credName.trim(),
+        note: credNote.trim() || undefined,
+        fields: credFields.map((f) => ({ name: f.name.trim(), value: f.value, secret: f.secret })),
+      });
+      nearBottomRef.current = true;
+      setCredOpen(false);
+      resetCredDialog();
+      onToast('Sent encrypted credential');
+    } catch (e) {
+      onError(e);
+    } finally {
+      setCredSending(false);
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<number | undefined>(undefined);
@@ -231,11 +268,18 @@ export function PeerComposer({
           />
         </Tooltip>
         {composerMode === 'human' && (
-          <Tooltip title="Attach file or image">
-            <IconButton size="small" disabled={!canSend || uploading} onClick={() => fileInputRef.current?.click()}>
-              {uploading ? <Loader size={20} /> : <AttachFileIcon fontSize="small" />}
-            </IconButton>
-          </Tooltip>
+          <>
+            <Tooltip title="Attach file or image">
+              <IconButton size="small" disabled={!canSend || uploading} onClick={() => fileInputRef.current?.click()}>
+                {uploading ? <Loader size={20} /> : <AttachFileIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Send encrypted credential to this channel">
+              <IconButton size="small" aria-label="Send encrypted credential" disabled={!canSend} onClick={() => setCredOpen(true)}>
+                <KeyIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </>
         )}
         <InputBase
           fullWidth
@@ -304,6 +348,92 @@ export function PeerComposer({
           </IconButton>
         )}
       </Stack>
+      <Dialog open={credOpen} onClose={() => { if (!credSending) setCredOpen(false); }} fullWidth maxWidth="sm">
+        <DialogTitle>Send encrypted credential</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              End-to-end encrypted for all current members in {destination}. The relay server never sees the values, and peer assistants never read them.
+            </Typography>
+            <TextField
+              label="Credential name"
+              placeholder="e.g. staging-db"
+              helperText="Lowercase letters, digits, - and _"
+              value={credName}
+              onChange={(e) => setCredName(e.target.value)}
+              size="small"
+              fullWidth
+            />
+            <TextField
+              label="Note (optional)"
+              placeholder="What this credential is for"
+              value={credNote}
+              onChange={(e) => setCredNote(e.target.value)}
+              size="small"
+              fullWidth
+            />
+            <Stack spacing={1.25}>
+              {credFields.map((field, i) => (
+                <Stack key={i} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                  <TextField
+                    label="ENV_VAR"
+                    placeholder="API_KEY"
+                    value={field.name}
+                    onChange={(e) => setCredFields((prev) => prev.map((f, idx) => (idx === i ? { ...f, name: e.target.value } : f)))}
+                    size="small"
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    label="Value"
+                    type={field.secret ? 'password' : 'text'}
+                    value={field.value}
+                    onChange={(e) => setCredFields((prev) => prev.map((f, idx) => (idx === i ? { ...f, value: e.target.value } : f)))}
+                    size="small"
+                    sx={{ flex: 1.5 }}
+                    autoComplete="off"
+                  />
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={field.secret}
+                        onChange={(e) => setCredFields((prev) => prev.map((f, idx) => (idx === i ? { ...f, secret: e.target.checked } : f)))}
+                      />
+                    }
+                    label="Secret"
+                    sx={{ mr: 0, whiteSpace: 'nowrap' }}
+                  />
+                  {credFields.length > 1 && (
+                    <IconButton size="small" aria-label="Remove field" onClick={() => setCredFields((prev) => prev.filter((_, idx) => idx !== i))}>
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  )}
+                </Stack>
+              ))}
+              <Box>
+                <Button
+                  size="small"
+                  startIcon={<AddIcon />}
+                  onClick={() => setCredFields((prev) => [...prev, { name: '', value: '', secret: true }])}
+                >
+                  Add field
+                </Button>
+              </Box>
+            </Stack>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCredOpen(false)} disabled={credSending}>Cancel</Button>
+          <Button
+            variant="contained"
+            startIcon={<KeyIcon />}
+            disabled={credSending || !credName.trim() || credFields.some((f) => !f.name.trim() || !f.value)}
+            onClick={() => void sendCredential()}
+          >
+            {credSending ? 'Encrypting…' : 'Send encrypted'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

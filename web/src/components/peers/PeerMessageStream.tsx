@@ -1,11 +1,13 @@
-import { memo, type MutableRefObject, useEffect, useRef } from 'react';
+import { memo, type MutableRefObject, useEffect, useRef, useState } from 'react';
 import {
   Box, Button, Chip, Divider, IconButton, Stack, Tooltip, Typography,
 } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import LockIcon from '@mui/icons-material/LockOutlined';
 import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
@@ -44,6 +46,22 @@ export const PeerMessageStream = memo(function PeerMessageStream({
   const streamRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const channelId = activeChannel.id;
+  const [savingCredId, setSavingCredId] = useState<string | null>(null);
+  const [savedCredIds, setSavedCredIds] = useState<Record<string, string>>({});
+
+  const handleSaveCredential = async (msgId: string) => {
+    if (savingCredId) return;
+    setSavingCredId(msgId);
+    try {
+      const res = await api.peerSaveCredential(channelId, msgId);
+      setSavedCredIds((prev) => ({ ...prev, [msgId]: res.name }));
+      onToast(`Saved credential "${res.name}" — your agent can now use it`);
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Could not save credential');
+    } finally {
+      setSavingCredId(null);
+    }
+  };
 
   const handleStreamScroll = () => {
     const el = streamRef.current;
@@ -161,7 +179,65 @@ export const PeerMessageStream = memo(function PeerMessageStream({
                           '& ul, & ol': { my: 0.5, pl: 2.5 },
                         }}
                       >
-                        {m.body && <Markdown text={m.body} />}
+                        {m.credential ? (
+                          <Stack spacing={1} sx={{ minWidth: 220, maxWidth: 340 }}>
+                            <Stack direction="row" spacing={0.75} alignItems="center">
+                              <LockIcon sx={{ fontSize: 16, color: 'primary.main' }} />
+                              <Typography variant="body2" fontWeight={700}>
+                                {m.credential.can_decrypt && m.credential.name
+                                  ? m.credential.name
+                                  : 'Encrypted credential'}
+                              </Typography>
+                            </Stack>
+                            {m.credential.can_decrypt ? (
+                              <>
+                                {m.credential.note && (
+                                  <Typography variant="caption" color="text.secondary">
+                                    {m.credential.note}
+                                  </Typography>
+                                )}
+                                {m.credential.field_names && m.credential.field_names.length > 0 && (
+                                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                                    {m.credential.field_names.map((fn) => (
+                                      <Chip key={fn} size="small" variant="outlined" label={fn} sx={{ height: 20, fontSize: 10, fontFamily: 'monospace' }} />
+                                    ))}
+                                  </Stack>
+                                )}
+                                <Stack direction="row" spacing={1} alignItems="center" sx={{ pt: 0.25 }}>
+                                  {savedCredIds[m.id] || m.credential.saved ? (
+                                    <Chip
+                                      size="small"
+                                      color="success"
+                                      variant="outlined"
+                                      icon={<CheckCircleIcon sx={{ fontSize: 14 }} />}
+                                      label="Saved for your agent"
+                                      sx={{ height: 24, fontSize: 11 }}
+                                    />
+                                  ) : (
+                                    <Button
+                                      size="small"
+                                      variant="contained"
+                                      disabled={savingCredId === m.id}
+                                      onClick={() => void handleSaveCredential(m.id)}
+                                      sx={{ py: 0.25, minHeight: 26, fontSize: 11 }}
+                                    >
+                                      {savingCredId === m.id ? 'Saving…' : 'Save credential'}
+                                    </Button>
+                                  )}
+                                  <Typography variant="caption" color="text.secondary">
+                                    E2E encrypted
+                                  </Typography>
+                                </Stack>
+                              </>
+                            ) : (
+                              <Typography variant="caption" color="text.secondary">
+                                Encrypted for {m.credential.recipients} recipient{m.credential.recipients === 1 ? '' : 's'} — not addressed to your key.
+                              </Typography>
+                            )}
+                          </Stack>
+                        ) : (
+                          m.body && <Markdown text={m.body} />
+                        )}
                         {m.attachments && m.attachments.length > 0 && (
                           <Stack spacing={1} sx={{ mt: m.body ? 1 : 0 }}>
                             {m.attachments.map((att) => {

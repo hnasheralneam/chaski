@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Box, Drawer, Stack } from '@mui/material';
+import { RIGHT_SIDEBAR_KEY, RIGHT_SIDEBAR_MAX, RIGHT_SIDEBAR_MIN } from '../lib/sidebarWidth';
 import { m3Tokens, slideIn } from '../theme/m3';
+import { ResizeHandle, useSidebarWidth } from './ResizeHandle';
 
 interface Props {
   open: boolean;
@@ -16,6 +18,9 @@ interface Props {
 
 /** A plugin's page beside the chat: docked, as a drawer on narrow windows, or as a bottom sheet on phones. */
 export function SidePanel({ open, isMobile, docked, label, wide, onClose, children }: Props) {
+  const asideRef = useRef<HTMLDivElement>(null);
+  const { width, setWidth, commitWidth, resetWidth } = useSidebarWidth(RIGHT_SIDEBAR_KEY, RIGHT_SIDEBAR_MIN, RIGHT_SIDEBAR_MAX);
+
   if (isMobile) {
     return (
       <Drawer
@@ -31,10 +36,42 @@ export function SidePanel({ open, isMobile, docked, label, wide, onClose, childr
   }
   if (docked) {
     if (!open) return null;
+    const defaultWidth = wide ? 'clamp(420px, 52%, 960px)' : 'clamp(360px, 44%, 640px)';
     return (
-      <Stack component="aside" aria-label={label} sx={{ ...slideIn, width: wide ? 'clamp(420px, 52%, 960px)' : 'clamp(360px, 44%, 640px)', minWidth: 0, flexShrink: 0, minHeight: 0, borderLeft: `1px solid ${m3Tokens.outlineVariant}`, bgcolor: m3Tokens.surface }}>
-        {children}
-      </Stack>
+      <>
+        <ResizeHandle
+          side="right"
+          label={`Resize ${label}`}
+          value={width}
+          min={RIGHT_SIDEBAR_MIN}
+          max={RIGHT_SIDEBAR_MAX}
+          getStartWidth={() => asideRef.current?.getBoundingClientRect().width ?? (wide ? 520 : 420)}
+          getMaxWidth={() => {
+            const parentWidth = asideRef.current?.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
+            return Math.max(RIGHT_SIDEBAR_MIN, parentWidth - 320);
+          }}
+          onResize={setWidth}
+          onCommit={commitWidth}
+          onReset={resetWidth}
+        />
+        <Stack
+          ref={asideRef}
+          component="aside"
+          aria-label={label}
+          sx={{
+            ...slideIn,
+            width: width !== null ? `${width}px` : defaultWidth,
+            maxWidth: 'calc(100% - 320px)',
+            minWidth: 0,
+            flexShrink: 0,
+            minHeight: 0,
+            borderLeft: `1px solid ${m3Tokens.outlineVariant}`,
+            bgcolor: m3Tokens.surface,
+          }}
+        >
+          {children}
+        </Stack>
+      </>
     );
   }
   return (

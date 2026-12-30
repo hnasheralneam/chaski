@@ -254,7 +254,7 @@ export const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionTitle, string> = {
   Permissions: 'approval rules allow ask deny tool matches regular expression regex reason full access',
   Credentials: 'logins commands secrets password api key token server',
   Compaction: 'summarize summary context limit start at threshold recent messages keep shorten tool results bytes prune',
-  'Web access': 'searxng web_search firecrawl web_read address url',
+  'Web access': 'searxng duckduckgo web_search firecrawl web_read address url',
   Backup: 'export import zip download restore move transfer another machine computer',
   System: 'address listen loopback network access token auth model gateway discord workspace config folder sign out logout managed enterprise console unavailable tools read-only desktop app download connect computer',
   'Server stats': 'ram memory cpu load disk storage swap uptime process heap rss goroutines gc hostname os arch go version usage health monitor',

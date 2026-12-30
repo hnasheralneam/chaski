@@ -7,12 +7,16 @@ import ExpandIcon from '@mui/icons-material/ExpandMore';
 import { api } from '../api';
 import { useExperience, type ExperienceProfile } from '../lib/experience';
 import { aliasFor, contextLabel, listedContext, matchesQuery, type DiscoveredModel } from '../lib/models';
+import { pluginIcon } from '../lib/pluginIcons';
+import { recommendedPlugins } from '../lib/recommendedPlugins';
 import type { Endpoint, SettingsResponse } from '../lib/settings';
 import { m3Tokens } from '../theme/m3';
+import type { PluginCatalogEntry, PluginSummary } from '../types';
 import { AccessTokenSetting } from './AccessTokenSetting';
 import { EndpointDialog } from './EndpointDialog';
+import { PluginAccessDialog } from './PluginAccessDialog';
 import { SearchField } from './SearchField';
-import { Emblem, Loader } from './Shapes';
+import { Emblem, Loader, ShapeIcon } from './Shapes';
 
 /** More rows than this are slow to draw, and nobody reads them. */
 const SHOWN = 100;
@@ -49,6 +53,8 @@ function clearSetupState() {
 
 interface Props {
   config: SettingsResponse;
+  plugins: PluginSummary[];
+  onPluginsChange: (plugins: PluginSummary[]) => void;
   /** The model answered and is saved as the default. */
   onDone: (response: SettingsResponse) => void;
   /** Called when the access token is updated during onboarding. */
@@ -57,8 +63,8 @@ interface Props {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
-/** Takes the place of the start page until there is a model that works: a service, one of its models, and a test. */
-export function SetupPage({ config, onDone, onAuthChange }: Props) {
+/** Takes the place of the start page until there is a model that works: a service, one of its models, a test, and plugins. */
+export function SetupPage({ config, plugins, onPluginsChange, onDone, onAuthChange }: Props) {
   const [endpoint, setEndpoint] = useState<Endpoint | null>(() => {
     const saved = readSetupState();
     if (!saved.endpointId) return null;
@@ -72,7 +78,8 @@ export function SetupPage({ config, onDone, onAuthChange }: Props) {
   const [adding, setAdding] = useState(false);
   const [showTokenForm, setShowTokenForm] = useState(false);
   const [showHarness, setShowHarness] = useState(false);
-  const step = !endpoint ? 1 : !model ? 2 : 3;
+  const [tested, setTested] = useState(false);
+  const step = !endpoint ? 1 : !model ? 2 : !tested ? 3 : 4;
 
   useEffect(() => {
     writeSetupState({ endpointId: endpoint?.id, model });
@@ -91,15 +98,17 @@ export function SetupPage({ config, onDone, onAuthChange }: Props) {
         <Typography color="text.secondary">Choose the model that does the thinking. You can change it or add more later in <Link href="#/settings">Settings</Link>.</Typography>
       </Stack>
       <Box component="section" aria-labelledby="setup-step" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', p: { xs: 2, md: 3 }, borderRadius: 7, bgcolor: m3Tokens.surfaceContainer }}>
-        <Typography variant="caption" color="text.secondary">Step {step} of 3</Typography>
+        <Typography variant="caption" color="text.secondary">Step {step} of 4</Typography>
         <Typography id="setup-step" component="h2" variant="h6" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>
-          {!endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : `Test ${model.id}`}
+          {!endpoint ? 'Connect a model service' : !model ? `Choose a model from ${endpoint.name}` : !tested ? `Test ${model.id}` : 'Add recommended plugins'}
         </Typography>
         {!endpoint
           ? <Services config={config} onPick={(e) => { setOffered(undefined); setEndpoint(e); }} onAdd={() => setAdding(true)} />
           : !model
             ? <Models key={endpoint.id} endpoint={endpoint} initial={offered} onPick={setModel} onBack={() => setEndpoint(null)} />
-            : <Test endpoint={endpoint} model={model} onDone={finish} onBack={() => setModel(null)} showHarness={showHarness} setShowHarness={setShowHarness} config={config} />}
+            : !tested
+              ? <Test endpoint={endpoint} model={model} onNext={() => setTested(true)} onBack={() => setModel(null)} showHarness={showHarness} setShowHarness={setShowHarness} config={config} />
+              : <Plugins endpoint={endpoint} model={model} managed={Boolean(config.system.managed)} plugins={plugins} onPluginsChange={onPluginsChange} onDone={finish} onBack={() => setTested(false)} />}
       </Box>
       {!config.system.managed && (
         <Box component="section" aria-label="Protect access" sx={{ width: 'calc(100% - 24px)', maxWidth: 560, mx: 'auto', mt: 2, p: { xs: 2, md: 2.5 }, borderRadius: 6, bgcolor: m3Tokens.surfaceContainerLow }}>
@@ -215,7 +224,7 @@ function Models({ endpoint, initial, onPick, onBack }: { endpoint: Endpoint; ini
 interface TestProps {
   endpoint: Endpoint;
   model: DiscoveredModel;
-  onDone: Props['onDone'];
+  onNext: () => void;
   onBack: () => void;
   showHarness: boolean;
   setShowHarness: (show: boolean) => void;
@@ -227,12 +236,11 @@ const PROFILE_OPTIONS: { value: ExperienceProfile; title: string; desc: string }
   { value: 'developer', title: 'Developer', desc: 'Shows token stats, raw tool details, and maintenance controls up front.' },
 ];
 
-function Test({ endpoint, model, onDone, onBack, showHarness, setShowHarness, config }: TestProps) {
+function Test({ endpoint, model, onNext, onBack, showHarness, setShowHarness, config }: TestProps) {
   const { profile, setProfile } = useExperience();
   const [attempt, setAttempt] = useState(0);
   const [reply, setReply] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -244,21 +252,6 @@ function Test({ endpoint, model, onDone, onBack, showHarness, setShowHarness, co
     );
     return () => abort.abort();
   }, [endpoint.id, model.id, attempt]);
-
-  const save = async () => {
-    setSaving(true);
-    setError('');
-    try {
-      const { settings } = await api.getSettings();
-      const same = Object.entries(settings.models).find(([, m]) => m.endpoint === endpoint.id && m.model === model.id)?.[0];
-      const alias = same ?? aliasFor(model.id, endpoint.id, (a) => Object.hasOwn(settings.models, a));
-      const added = { endpoint: endpoint.id, model: model.id, context_window: listedContext(model), text_only: model.supports_vision === false };
-      onDone(await api.putSettings({ ...settings, models: same ? settings.models : { ...settings.models, [alias]: added }, default_alias: alias, coding_agent_model_alias: alias }));
-    } catch (e) {
-      setError(message(e));
-      setSaving(false);
-    }
-  };
 
   return (
     <Stack spacing={2}>
@@ -308,10 +301,10 @@ function Test({ endpoint, model, onDone, onBack, showHarness, setShowHarness, co
       )}
       {error && <Typography role="alert" variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>{error}</Typography>}
       <Stack direction="row" spacing={1}>
-        <Button onClick={onBack} disabled={saving}>Back</Button>
+        <Button onClick={onBack}>Back</Button>
         <Box sx={{ flex: 1 }} />
         {reply !== null
-          ? <Button variant="contained" loading={saving} onClick={save}>Start using Chaski</Button>
+          ? <Button variant="contained" onClick={onNext}>Continue</Button>
           : error && <Button variant="contained" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
       </Stack>
       {reply !== null && (
@@ -348,6 +341,108 @@ function Test({ endpoint, model, onDone, onBack, showHarness, setShowHarness, co
           </Collapse>
         </Box>
       )}
+    </Stack>
+  );
+}
+
+interface PluginsProps extends Pick<Props, 'plugins' | 'onPluginsChange' | 'onDone'> {
+  endpoint: Endpoint;
+  model: DiscoveredModel;
+  managed: boolean;
+  onBack: () => void;
+}
+
+/** Offers the core plugins. All of them are optional, so setup can be finished whatever happens here. */
+function Plugins({ endpoint, model, managed, plugins, onPluginsChange, onDone, onBack }: PluginsProps) {
+  const [catalog, setCatalog] = useState<PluginCatalogEntry[] | null>(null);
+  const [offline, setOffline] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [installing, setInstalling] = useState('');
+  const [asking, setAsking] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const asked = plugins.find((p) => p.id === asking);
+
+  useEffect(() => {
+    let current = true;
+    setOffline('');
+    api.pluginCatalog().then((r) => { if (current) setCatalog(r.plugins); }, (e) => { if (current) setOffline(message(e)); });
+    return () => { current = false; };
+  }, [attempt]);
+
+  const install = async (id: string) => {
+    setInstalling(id);
+    setError('');
+    try {
+      const list = (await api.installPlugin(id)).plugins;
+      onPluginsChange(list);
+      if (list.some((p) => p.id === id && p.enabled && p.access?.pending)) setAsking(id);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setInstalling('');
+    }
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const { settings } = await api.getSettings();
+      const same = Object.entries(settings.models).find(([, m]) => m.endpoint === endpoint.id && m.model === model.id)?.[0];
+      const alias = same ?? aliasFor(model.id, endpoint.id, (a) => Object.hasOwn(settings.models, a));
+      const added = { endpoint: endpoint.id, model: model.id, context_window: listedContext(model), text_only: model.supports_vision === false };
+      onDone(await api.putSettings({ ...settings, models: same ? settings.models : { ...settings.models, [alias]: added }, default_alias: alias, coding_agent_model_alias: alias }));
+    } catch (e) {
+      setError(message(e));
+      setSaving(false);
+    }
+  };
+
+  const offered = catalog && recommendedPlugins(catalog, managed);
+  return (
+    <Stack spacing={2}>
+      <Typography variant="body2" color="text.secondary">
+        Plugins give Chaski more tools and pages. All of these are optional, and you can add or remove plugins later on the Tools page.
+      </Typography>
+      {!catalog && !offline && <Box sx={{ display: 'grid', placeItems: 'center', py: 4 }}><Loader label="Loading plugins" /></Box>}
+      {offline && (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography role="alert" variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>The plugins could not be loaded: {offline}</Typography>
+          <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+        </Stack>
+      )}
+      {offered?.length === 0 && <Typography variant="body2" color="text.secondary">There is nothing to recommend right now.</Typography>}
+      {offered && offered.length > 0 && (
+        <Stack component="ul" spacing={2} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+          {offered.map(({ entry, needs }) => {
+            const mine = plugins.find((p) => p.id === entry.id);
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <Stack key={entry.id} component="li" direction="row" spacing={1.5} alignItems="center">
+                <ShapeIcon size={44} tone={mine ? 'secondary' : 'neutral'}><Icon /></ShapeIcon>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="body2" fontWeight={600}>{entry.name}</Typography>
+                  <Typography variant="body2" color="text.secondary">{entry.description}</Typography>
+                  {needs && !mine && <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>{needs}</Typography>}
+                </Box>
+                {!mine
+                  ? <Button variant="tonal" aria-label={`Install ${entry.name}`} loading={installing === entry.id} disabled={saving || Boolean(installing)} onClick={() => void install(entry.id)} sx={{ flexShrink: 0 }}>Install</Button>
+                  : mine.enabled && mine.access?.pending
+                    ? <Button aria-label={`Review access for ${entry.name}`} disabled={saving} onClick={() => setAsking(entry.id)} sx={{ flexShrink: 0 }}>Review access</Button>
+                    : <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}><DoneIcon fontSize="small" sx={{ color: m3Tokens.primary }} /><Typography variant="body2">Installed</Typography></Stack>}
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+      {error && <Typography role="alert" variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>{error}</Typography>}
+      <Stack direction="row" spacing={1}>
+        <Button onClick={onBack} disabled={saving || Boolean(installing)}>Back</Button>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="contained" loading={saving} disabled={Boolean(installing)} onClick={save}>Start using Chaski</Button>
+      </Stack>
+      {asked?.access && <PluginAccessDialog plugin={asked} access={asked.access} onUpdated={onPluginsChange} onClose={() => setAsking('')} />}
     </Stack>
   );
 }

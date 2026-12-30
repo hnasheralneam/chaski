@@ -41,7 +41,7 @@ export function ModelBrowser({ endpoint, initial, used, onAdd, onClose }: Props)
   });
   const about = (m: DiscoveredModel) => {
     const context = m.context_window || m.listed_context;
-    return [context && `${contextLabel(context)} context`, m.supports_vision && 'sees images', used.includes(m.id) && 'already added'].filter(Boolean).join(' · ');
+    return [context && `${contextLabel(context)} context`, m.supports_vision && 'sees images', m.supports_audio && 'hears audio', used.includes(m.id) && 'already added'].filter(Boolean).join(' · ');
   };
 
   return (

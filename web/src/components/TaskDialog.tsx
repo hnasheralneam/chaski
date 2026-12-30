@@ -19,13 +19,16 @@ interface Props {
 
 export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: Props) {
   const [title, setTitle] = useState(task?.title ?? '');
+  const [kind, setKind] = useState<'prompt' | 'command'>(task?.kind === 'command' ? 'command' : 'prompt');
   const [prompt, setPrompt] = useState(task?.prompt ?? '');
+  const [command, setCommand] = useState(task?.command ?? '');
   const [model, setModel] = useState(task?.model_alias ?? '');
   const [timing, setTiming] = useState<Timing>(() => parseTiming(task?.cron ?? '', task?.next_run));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (change: Partial<Timing>) => setTiming((t) => ({ ...t, ...change }));
   const { repeat } = timing;
+  const isCommand = kind === 'command';
   // The task's own model may have been removed since, or share its name with another alias.
   const choices = model && !models.includes(model) ? [...models, model] : models;
 
@@ -33,7 +36,13 @@ export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: 
     setSaving(true);
     try {
       await onSave({
-        title, prompt, model_alias: model, cron: toCron(timing), enabled: task && task.cron ? task.enabled : true,
+        title,
+        kind,
+        prompt: isCommand ? '' : prompt,
+        command: isCommand ? command : '',
+        model_alias: isCommand ? '' : model,
+        cron: toCron(timing),
+        enabled: task && task.cron ? task.enabled : true,
         ...(repeat === 'once' && { at: new Date(timing.at).toISOString() }),
       });
       onClose();
@@ -49,7 +58,27 @@ export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: 
       <DialogContent>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
           <TextField autoFocus fullWidth size="small" label="Name" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <TextField fullWidth multiline minRows={3} maxRows={10} size="small" label="What should Chaski do?" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+          <TextField select fullWidth size="small" label="Type" value={kind} onChange={(e) => setKind(e.target.value as 'prompt' | 'command')}>
+            <MenuItem value="prompt">Prompt (model)</MenuItem>
+            <MenuItem value="command">Command (no model)</MenuItem>
+          </TextField>
+          {isCommand ? (
+            <TextField
+              fullWidth
+              multiline
+              minRows={2}
+              maxRows={10}
+              size="small"
+              label="Command"
+              placeholder="echo hello"
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              slotProps={{ htmlInput: { style: { fontFamily: 'monospace' } } }}
+              helperText="Runs directly on the server scheduler without calling a model."
+            />
+          ) : (
+            <TextField fullWidth multiline minRows={3} maxRows={10} size="small" label="What should Chaski do?" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+          )}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <TextField select fullWidth size="small" label="Repeat" value={repeat} onChange={(e) => set({ repeat: e.target.value as Repeat, cron: timing.cron || toCron({ ...timing, repeat: 'daily' }) })}>
               {REPEATS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
@@ -69,16 +98,18 @@ export function TaskDialog({ task, models, modelLabels = {}, onSave, onClose }: 
             {repeat === 'custom' && <TextField fullWidth size="small" label="Cron schedule" value={timing.cron} helperText="Minute, hour, day, month, weekday." onChange={(e) => set({ cron: e.target.value })} />}
             {['daily', 'weekdays', 'weekly', 'monthly'].includes(repeat) && <TextField fullWidth size="small" type="time" label="Time" value={timing.time} onChange={(e) => e.target.value && set({ time: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />}
           </Stack>
-          <TextField select fullWidth size="small" label="Model" value={model} onChange={(e) => setModel(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-            <MenuItem value="">Default model</MenuItem>
-            {choices.map((m) => <MenuItem key={m} value={m}>{modelLabels[m] ?? m}</MenuItem>)}
-          </TextField>
+          {!isCommand && (
+            <TextField select fullWidth size="small" label="Model" value={model} onChange={(e) => setModel(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">Default model</MenuItem>
+              {choices.map((m) => <MenuItem key={m} value={m}>{modelLabels[m] ?? m}</MenuItem>)}
+            </TextField>
+          )}
           {error && <Typography role="alert" variant="body2" color="error">{error}</Typography>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={saving || !prompt.trim() || (repeat === 'once' && !timing.at)} onClick={save}>{task ? 'Save' : 'Create'}</Button>
+        <Button variant="contained" disabled={saving || (isCommand ? !command.trim() : !prompt.trim()) || (repeat === 'once' && !timing.at)} onClick={save}>{task ? 'Save' : 'Create'}</Button>
       </DialogActions>
     </Dialog>
   );

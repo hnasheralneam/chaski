@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pluginDoc, pluginPolicy } from '../src/lib/pluginDoc.ts';
-import { isUnread, isWorking, recentProjects, waitingOnUser } from '../src/lib/projects.ts';
+import { fileKindLabel, openerFor } from '../src/lib/documents.ts';
+import { isFailed, isUnread, isWorking, recentProjects, waitingOnUser } from '../src/lib/projects.ts';
 import { parseRoute } from '../src/lib/route.ts';
 import { filterSettingsSections, rebase, toDraft, toSettings, type Settings } from '../src/lib/settings.ts';
 import type { Session } from '../src/types.ts';
@@ -104,4 +105,24 @@ test('a session is at work while only its subagents are', () => {
   assert.equal(isWorking(session({})), false);
   assert.equal(isWorking(session({ status: 'running' })), true);
   assert.equal(isWorking(session({ subagents_working: true })), true);
+});
+
+test('compound .deck.html extension matches office plugin and presentation label', () => {
+  const plugins = [{ id: 'office', name: 'Office', enabled: true, has_ui: true, opens: ['.deck.html', '.pptx'] }] as Parameters<typeof openerFor>[0];
+  assert.equal(openerFor(plugins, 'Keynote.deck.html')?.id, 'office');
+  assert.equal(openerFor(plugins, 'plain.html'), undefined);
+  assert.equal(fileKindLabel('Keynote.deck.html'), 'Presentation');
+});
+
+test('allowSandboxedFrames only relaxes frame-src when explicitly requested', () => {
+  assert.match(pluginPolicy([], [], false), /frame-src 'none';/);
+  assert.match(pluginPolicy([], [], true), /frame-src blob: data:;/);
+});
+
+test('a session is failed only when idle and its last turn failed', () => {
+  assert.equal(isFailed(session({})), false);
+  assert.equal(isFailed(session({ last_outcome: 'ok' })), false);
+  assert.equal(isFailed(session({ last_outcome: 'failed' })), true);
+  assert.equal(isFailed(session({ last_outcome: 'failed', status: 'running' })), false);
+  assert.equal(isFailed(session({ last_outcome: 'failed', subagents_working: true })), false);
 });

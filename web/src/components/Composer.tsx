@@ -4,6 +4,7 @@ import AttachIcon from '@mui/icons-material/Add';
 import MoreIcon from '@mui/icons-material/ExpandMore';
 import SendIcon from '@mui/icons-material/ArrowUpward';
 import GoalIcon from '@mui/icons-material/FlagOutlined';
+import MicIcon from '@mui/icons-material/MicNone';
 import AsideIcon from '@mui/icons-material/QuestionAnswerOutlined';
 import StopIcon from '@mui/icons-material/Stop';
 import { api } from '../api';
@@ -34,6 +35,8 @@ interface Props {
   focusTick?: number;
   /** Pickers shown next to the attach button. */
   options: ReactNode;
+  /** Shows the voice-note recorder only when the active model supports audio input. */
+  supportsAudio?: boolean;
   /** Takes over the message. One that cannot be sent goes back into the draft. */
   onSend: (text: string, mode: SendMode, attachments: Attachment[]) => Promise<void>;
   onStop: () => void;
@@ -42,7 +45,7 @@ interface Props {
   onError: (e: unknown) => void;
 }
 
-export function Composer({ draftId, busy, locked = false, focusTick = 0, options, onSend, onStop, onAside, onError }: Props) {
+export function Composer({ draftId, busy, locked = false, focusTick = 0, options, supportsAudio = false, onSend, onStop, onAside, onError }: Props) {
   const { text, files } = useDraft(draftId);
   // Changes go through the kept draft, so an upload or a send that finishes after the user moved on still counts.
   const update = (change: (d: MessageDraft) => Partial<MessageDraft>) => {
@@ -54,8 +57,44 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [recording, setRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => () => { recorderRef.current?.stream?.getTracks().forEach((t) => t.stop()); }, []);
+
+  const toggleRecording = async () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('Voice recording is not supported in this browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const type = rec.mimeType || mime || 'audio/webm';
+        const ext = type.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(chunksRef.current, { type });
+        if (blob.size > 0) {
+          void attach([new File([blob], `voice-note-${Date.now()}.${ext}`, { type })]);
+        }
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch (e) {
+      onError(e);
+    }
+  };
   // Continue a restored draft at its end.
   useEffect(() => { const end = field.current?.value.length ?? 0; field.current?.setSelectionRange(end, end); }, []);
   // A suggestion that filled the draft hands the cursor over, so it can be edited or sent at once.
@@ -142,6 +181,19 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
             <IconButton size="small" aria-label="Attach files" loading={uploading > 0} onClick={() => input.current?.click()} sx={{ color: 'text.secondary' }}><AttachIcon sx={{ fontSize: 21 }} /></IconButton>
           </Tooltip>
           <input ref={input} type="file" multiple hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          {supportsAudio && (
+            <Tooltip title={recording ? 'Stop recording' : 'Record voice note'}>
+              <IconButton
+                size="small"
+                aria-label={recording ? 'Stop recording' : 'Record voice note'}
+                aria-pressed={recording}
+                onClick={() => void toggleRecording()}
+                sx={{ color: recording ? 'error.main' : 'text.secondary' }}
+              >
+                {recording ? <StopIcon sx={{ fontSize: 20 }} /> : <MicIcon sx={{ fontSize: 20 }} />}
+              </IconButton>
+            </Tooltip>
+          )}
           {options}
         </Stack>
         <Stack direction="row" alignItems="center" spacing={0.25} sx={{ ml: 'auto', flexShrink: 0 }}>

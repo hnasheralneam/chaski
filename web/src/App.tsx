@@ -22,6 +22,8 @@ import { useRoute } from './hooks/useRoute';
 import { useCommands } from './hooks/useCommands';
 import { NavRail, BottomBar, DESTINATIONS } from './components/NavRail';
 import { SessionList } from './components/SessionList';
+import { ResizeHandle, useSidebarWidth } from './components/ResizeHandle';
+import { SESSION_SIDEBAR_DEFAULT, SESSION_SIDEBAR_KEY, SESSION_SIDEBAR_MAX, SESSION_SIDEBAR_MIN } from './lib/sidebarWidth';
 import type { SessionActions } from './components/SessionMenu';
 import { ChatPage } from './components/ChatPage';
 import { NoticePanel } from './components/NoticePanel';
@@ -484,8 +486,10 @@ export function App() {
   const visitedViews = visitedViewsRef.current;
   const visitedPlugins = visitedPluginsRef.current;
 
+  const sessionSidebar = useSidebarWidth(SESSION_SIDEBAR_KEY, SESSION_SIDEBAR_MIN, SESSION_SIDEBAR_MAX);
+  const sessionWidth = sessionSidebar.width ?? SESSION_SIDEBAR_DEFAULT;
   const list = (
-    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} />
+    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} width={isMobile ? undefined : sessionWidth} docked={!isMobile} />
   );
   const shownEvents = useMemo(() => activeEvents(detail?.events ?? []), [detail?.events]);
   const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);
@@ -497,7 +501,24 @@ export function App() {
     <>
       <Stack direction="row" sx={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas, ...(isMobile && { pt: 'env(safe-area-inset-top, 0px)' }) }}>
         {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
-        {!isMobile && view === 'chat' && list}
+        {!isMobile && view === 'chat' && (
+          <>
+            {list}
+            <ResizeHandle
+              side="left"
+              label="Resize session sidebar"
+              value={sessionWidth}
+              min={SESSION_SIDEBAR_MIN}
+              max={SESSION_SIDEBAR_MAX}
+              getStartWidth={() => Math.min(sessionWidth, Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420))}
+              getMaxWidth={() => Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420)}
+              onResize={sessionSidebar.setWidth}
+              onCommit={sessionSidebar.commitWidth}
+              onReset={sessionSidebar.resetWidth}
+              gap
+            />
+          </>
+        )}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
             {list}
@@ -505,7 +526,7 @@ export function App() {
           </Drawer>
         )}
 
-        <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: view === 'chat' ? 0.5 : 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
+        <Stack component="main" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', bgcolor: m3Tokens.surface, ...(!isMobile && { m: 1.5, ml: 0, borderRadius: '28px', ...((view === 'wiki' || view === 'groups') && { bgcolor: 'transparent' }) }) }}>
           {isMobile && !install.isInstalled && !install.dismissed && (install.canInstall || install.isIos) && (
             <Stack role="region" aria-label="Install app" direction="row" alignItems="center" spacing={1} sx={{ px: 2, py: 0.75, bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, flexShrink: 0 }}>
               <Typography variant="caption" sx={{ flex: 1, minWidth: 0 }}>
@@ -534,7 +555,7 @@ export function App() {
           {view === 'chat' && detail && detail.session.id === sessionId &&
             <GroupDraft key={sessionId} events={shownEvents} managed={!!config?.system.managed}
               ask={() => attempt(() => api.sendMessage(detail.session.id, { text: 'Draft a wiki entry with the decision, rationale and next steps. Flag unresolved questions. Return only Markdown for review without publishing.', mode: 'queue' }))} />}
-          {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
+          {settingUp && <Suspense fallback={<ViewFallback />}><SetupPage config={config!} plugins={plugins} onPluginsChange={setPlugins} onDone={applyConfig} onAuthChange={applyConfig} /></Suspense>}
           {!settingUp && (
             <>
               <ViewSlot active={view === 'chat'} freezeOnHide>

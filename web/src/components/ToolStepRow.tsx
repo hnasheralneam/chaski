@@ -1,8 +1,10 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Box, ButtonBase, Collapse, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import InspectIcon from '@mui/icons-material/DataObject';
 import OpenIcon from '@mui/icons-material/OpenInFull';
+import ViewIcon from '@mui/icons-material/VisibilityOutlined';
+import { baseName, calledFile } from '../lib/documents';
 import { useExperience } from '../lib/experience';
 import { duration, summarizeArgs } from '../lib/format';
 import { toolIcon } from '../lib/toolIcons';
@@ -11,6 +13,7 @@ import { m3Tokens, mono, motion } from '../theme/m3';
 import type { FileChange, SessionEvent } from '../types';
 import { Attachments } from './Attachments';
 import { DiffView } from './DiffView';
+import { DocumentContext } from './DocumentPanel';
 import { ChangeCount } from './FilesPanel';
 import { Loader } from './Shapes';
 
@@ -78,6 +81,7 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   office_read: 'Read document',
   sheet_edit: 'Edited spreadsheet',
   word_edit: 'Edited Word document',
+  slides_edit: 'Edited slides',
   pdf_edit: 'Edited PDF',
   office_export: 'Converted document',
 };
@@ -89,6 +93,8 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
   const lost = !step.result && !running;
   const asking = pending && step.approval === 'waiting';
   const change: FileChange | undefined = step.result?.payload?.change;
+  const documents = useContext(DocumentContext);
+  const file = calledFile(step.args, step.failed ? undefined : step.result);
   const child: string | undefined = step.activity.find((a) => a.payload?.session_id)?.payload.session_id;
   const activity = step.activity.filter((a) => !a.payload?.session_id);
   const reporting = pending && Boolean(live || activity.length);
@@ -133,6 +139,13 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
           </Typography>
           <ChevronIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(90deg)' : 'none', transition: `transform ${motion.fast}` }} />
         </ButtonBase>
+        {file && documents.canOpen(file) && (
+          <Tooltip title={`Open ${baseName(file)} beside the chat`}>
+            <IconButton size="small" aria-label={`Open ${baseName(file)}`} onClick={() => documents.open(file)} sx={{ color: 'text.secondary' }}>
+              <ViewIcon sx={{ fontSize: 17 }} />
+            </IconButton>
+          </Tooltip>
+        )}
         {child && (
           <Tooltip title="Open the subagent's transcript">
             <IconButton size="small" aria-label="Open the subagent's transcript" onPointerEnter={() => onPreloadSession(child)} onFocus={() => onPreloadSession(child)} onClick={() => onOpenSession(child)} sx={{ color: 'text.secondary' }}>
