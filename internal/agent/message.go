@@ -14,6 +14,7 @@ import (
 const (
 	SourceWeb      = "web"
 	SourceDiscord  = "discord"
+	SourceExternal = "external"
 	SourceSchedule = "schedule"
 	SourceJob      = "job"
 	SourceSubagent = "subagent"

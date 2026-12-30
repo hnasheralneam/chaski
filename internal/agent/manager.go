@@ -27,6 +27,7 @@ type StreamEvent struct {
 	ToolName   string          `json:"tool_name,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Status     string          `json:"status,omitempty"`
+	Outcome    string          `json:"outcome,omitempty"`
 	Queue      []QueuedMessage `json:"queue,omitempty"`
 	Data       any             `json:"data,omitempty"`
 }

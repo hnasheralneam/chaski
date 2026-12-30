@@ -454,12 +454,16 @@ func (b *Bridge) watchEvents(ctx context.Context) {
 			if err == nil && len(events) == 1 && events[0].Source == agent.SourceDiscord {
 				b.clearPendingReaction(n.SessionID)
 			}
-			if err == nil && len(events) == 1 && events[0].Source == "web" {
+			if err == nil && len(events) == 1 && (events[0].Source == agent.SourceWeb || events[0].Source == agent.SourceExternal) {
 				var p struct {
 					Content string `json:"content"`
 				}
 				if json.Unmarshal(events[0].Payload, &p) == nil && p.Content != "" {
-					_, _ = b.msg.Send(*sess.DiscordThreadID, "**Web:** "+store.Truncate(p.Content, rolloverLimit))
+					prefix := "**Web:** "
+					if events[0].Source == agent.SourceExternal {
+						prefix = "**External:** "
+					}
+					_, _ = b.msg.Send(*sess.DiscordThreadID, prefix+store.Truncate(p.Content, rolloverLimit))
 				}
 			}
 		}

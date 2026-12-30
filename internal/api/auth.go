@@ -18,12 +18,16 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := s.cfg.AuthToken()
 		protected := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/s/") || strings.HasPrefix(r.URL.Path, "/internal/public-site/")
-		if token == "" || !protected || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/bootstrap" || (isPluginVNCPath(r.URL.Path) && strings.TrimSpace(r.URL.Query().Get("ticket")) != "") {
+		if token == "" || !protected || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/devices/pair/exchange" || r.URL.Path == "/api/bootstrap" || (isPluginVNCPath(r.URL.Path) && strings.TrimSpace(r.URL.Query().Get("ticket")) != "") {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if s.isAuthorized(r) || hasSiteTicket(r.URL.Path) {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if tok, ok := s.matchScopedSessionToken(r); ok {
+			next.ServeHTTP(w, r.WithContext(withScopedToken(r.Context(), tok)))
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})

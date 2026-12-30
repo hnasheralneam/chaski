@@ -23,7 +23,7 @@ const NotifyChannel = "chaski_events"
 const DefaultTitle = "New Session"
 
 const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
-	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal`
+	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal, last_outcome`
 
 // Both column lists share their order, and the header comes last, so that the two reads scan into the same targets.
 const metaColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id, ` + sessionFields
@@ -78,6 +78,8 @@ type SessionMeta struct {
 	// PinnedAt is set while the session is kept at the top of the list.
 	PinnedAt *time.Time `json:"pinned_at,omitempty"`
 	Goal     *Goal      `json:"goal,omitempty"`
+	// LastOutcome records how the session's last finished turn ended: ok, failed, paused, or stopped.
+	LastOutcome string `json:"last_outcome,omitempty"`
 	// HeaderHash names the request header the session was frozen with, and HasHeader says one is there at all.
 	HeaderHash string `json:"-"`
 	HasHeader  bool   `json:"-"`
@@ -232,6 +234,21 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, id uuid.UUID, status st
 	if err == nil {
 		_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel,
 			fmt.Sprintf(`{"type":"session_status","session_id":"%s","status":"%s"}`, id, status))
+	}
+	return err
+}
+
+// FinishSessionTurn marks the session idle and records how its last turn ended (ok, failed, paused, or stopped).
+func (s *Store) FinishSessionTurn(ctx context.Context, id uuid.UUID, outcome string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET status = 'idle', last_outcome = $2, updated_at = now() WHERE id = $1`, id, outcome)
+	if err == nil {
+		payload, _ := json.Marshal(map[string]string{
+			"type":         "session_status",
+			"session_id":   id.String(),
+			"status":       "idle",
+			"last_outcome": outcome,
+		})
+		_, _ = s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel, string(payload))
 	}
 	return err
 }
@@ -441,7 +458,7 @@ func (m *SessionMeta) targets() []any {
 	return []any{
 		&m.ID, &m.Title, &m.ModelAlias, &m.WorkspacePath, &m.DiscordMsgID, &m.DiscordThreadID,
 		&m.LastSeq, &m.Status, &m.ArchivedAt, &m.CreatedAt, &m.UpdatedAt,
-		&m.Effort, &m.Approval, &m.Hidden, &m.ParentID, &m.ParentCallID, &m.BranchSeq, &m.MemorySeq, &m.SeenAt, &m.PinnedAt, &m.rawGoal,
+		&m.Effort, &m.Approval, &m.Hidden, &m.ParentID, &m.ParentCallID, &m.BranchSeq, &m.MemorySeq, &m.SeenAt, &m.PinnedAt, &m.rawGoal, &m.LastOutcome,
 	}
 }
 

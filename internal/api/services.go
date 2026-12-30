@@ -26,7 +26,7 @@ func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
 
 // handleSaveSchedule creates a schedule, or changes the given fields of the one named in the path.
 func (s *Server) handleSaveSchedule(w http.ResponseWriter, r *http.Request) {
-	sc := &store.Schedule{Enabled: true}
+	sc := &store.Schedule{Kind: store.ScheduleKindPrompt, Enabled: true}
 	if r.PathValue("id") != "" {
 		id, ok := pathID(w, r)
 		if !ok {
@@ -40,13 +40,15 @@ func (s *Server) handleSaveSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	body := struct {
 		Title         *string    `json:"title"`
+		Kind          *string    `json:"kind"`
 		Prompt        *string    `json:"prompt"`
+		Command       *string    `json:"command"`
 		Cron          *string    `json:"cron"`
 		At            *time.Time `json:"at"`
 		ModelAlias    *string    `json:"model_alias"`
 		WorkspacePath *string    `json:"workspace_path"`
 		Enabled       *bool      `json:"enabled"`
-	}{&sc.Title, &sc.Prompt, &sc.Cron, nil, &sc.ModelAlias, &sc.WorkspacePath, &sc.Enabled}
+	}{&sc.Title, &sc.Kind, &sc.Prompt, &sc.Command, &sc.Cron, nil, &sc.ModelAlias, &sc.WorkspacePath, &sc.Enabled}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

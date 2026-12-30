@@ -19,7 +19,7 @@ const maxParallelReads = 8
 
 // parallelReads are the built-in tools that only look things up, so their order among themselves does not matter.
 var parallelReads = map[string]bool{
-	"read": true, "glob": true, "grep": true, "wiki_list": true, "wiki_read": true,
+	"read": true, "glob": true, "grep": true, "wiki_list": true, "wiki_search": true, "wiki_read": true,
 	"session_search": true, "session_read": true, "web_search": true, "web_read": true,
 }
 
@@ -218,6 +218,9 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 	}
 	if res.Shown != "" {
 		payload["shown"] = res.Shown
+	}
+	if res.Panel != nil {
+		payload["panel"] = res.Panel
 	}
 	return store.EventInput{Kind: store.KindToolResult, Source: "system", Payload: payload, SearchText: text}
 }

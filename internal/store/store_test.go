@@ -186,3 +186,34 @@ func TestSessionSeenLifecycle(t *testing.T) {
 		t.Fatal("a new event must clear seen_at")
 	}
 }
+
+func TestFinishSessionTurnRecordsOutcome(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	sess, err := st.CreateSession(ctx, NewSession{
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.FinishSessionTurn(ctx, sess.ID, "failed"); err != nil {
+		t.Fatalf("finish failed: %v", err)
+	}
+	got, err := st.GetSessionMeta(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.Status != "idle" || got.LastOutcome != "failed" {
+		t.Fatalf("got status=%q last_outcome=%q, want idle/failed", got.Status, got.LastOutcome)
+	}
+	if err := st.FinishSessionTurn(ctx, sess.ID, "ok"); err != nil {
+		t.Fatalf("finish ok: %v", err)
+	}
+	got, err = st.GetSessionMeta(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.Status != "idle" || got.LastOutcome != "ok" {
+		t.Fatalf("got status=%q last_outcome=%q, want idle/ok", got.Status, got.LastOutcome)
+	}
+}

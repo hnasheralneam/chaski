@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,12 +9,15 @@ import (
 	"strings"
 
 	"chaski/internal/discord"
+
+	"github.com/google/uuid"
 )
 
 // DiscordController applies live Discord bridge changes. Nil in tests.
 type DiscordController interface {
 	Apply(botToken, channelID string) error
 	Status() discord.Status
+	Notify(ctx context.Context, sessionID *uuid.UUID, text string) (bool, error)
 }
 
 // DiscordStatus is returned by GET/PUT/DELETE /api/config/discord. The bot token is never sent back.

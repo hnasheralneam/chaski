@@ -204,6 +204,7 @@ func main() {
 		log.Printf("plugins: %v", err)
 	}
 	pluginMgr.NoNetwork = cfg.Server.Managed // pages get no way around the relay
+	pluginMgr.APIURL = localAPIURL(cfg.Server.ListenAddr)
 	pluginMgr.MCPState = mcpServers.PluginState
 	pluginsUpdated := func() { mgr.Broadcast(agent.StreamEvent{Type: "plugins_updated"}) }
 	mcpServers.PluginServers, mcpServers.OnPluginState = pluginMgr.MCPServers, pluginsUpdated
@@ -257,6 +258,7 @@ func main() {
 			servers["team-"+name] = mcp.Server{URL: address, Headers: headers}
 		}
 		mcpServers.SetManaged(servers)
+		go pluginMgr.Preinstall(ctx, info.Plugins) // a slow download must not hold up the chat
 		if info.ChatURL == "" {
 			return
 		}
@@ -266,6 +268,7 @@ func main() {
 		}
 		chatFailed = err != nil
 	})
+	pluginMgr.StartAutoUpdate(ctx)
 	for name, reason := range cfg.UnavailableTools() {
 		logs.Info("tool %s is off: %s", name, reason)
 	}
@@ -291,7 +294,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("embed web/dist: %v", err)
 	}
-	upd := updates.New(ctx, homeDir, version)
+	upd := updates.New(ctx, homeDir, version, cfg.Server.Managed)
 	var restarting atomic.Bool
 	upd.SetRuntime(mgr.ActiveCount, func(_ bool) {
 		// A clean exit does not make a service manager start the new binary, so this process starts it.
@@ -374,6 +377,17 @@ func restart(environ []string) {
 		err = syscall.Exec(exe, os.Args, environ)
 	}
 	log.Fatalf("restart: %v", err)
+}
+
+func localAPIURL(listenAddr string) string {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "*" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 // watchContextLimits keeps the models' context sizes in step with the endpoints in use. The first read is waited for

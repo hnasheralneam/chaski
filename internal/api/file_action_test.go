@@ -39,6 +39,7 @@ func TestPluginPageWorksOnTheFileItShows(t *testing.T) {
 	write(filepath.Join(plugin, "plugin.json"), `{"name":"Office","opens":[".bin"]}`)
 	write(filepath.Join(plugin, "ui/index.html"), `<p>hi</p>`)
 	write(filepath.Join(plugin, "tools/put.json"), `{"name":"put","description":"Put","handler":"exec","ui_only":true,"writes":"path","command":["sh","-c","printf 'x\\0new' > \"$TOOL_ARG_PATH\"; echo changed A1"]}`)
+	write(filepath.Join(plugin, "tools/where.json"), `{"name":"where","description":"Where","handler":"exec","ui_only":true,"command":["pwd","-P"]}`)
 	write(filepath.Join(plugin, "tools/model.json"), `{"name":"model_tool","description":"Model","handler":"exec","command":["echo","hi"]}`)
 
 	w, err := wiki.New(ws)
@@ -122,6 +123,16 @@ func TestPluginPageWorksOnTheFileItShows(t *testing.T) {
 		t.Fatalf("the file holds %q", got)
 	}
 	do("POST", call("put", at.Path, version), `{}`, 409)
+
+	// Beside a chat without a file, an action runs in the folder of that chat.
+	for query, folder := range map[string]string{"": ws, "?chat=" + sess.ID.String(): project} {
+		folder, _ = filepath.EvalSymlinks(folder)
+		if raw, _ := do("POST", "/api/plugins/office/call/where"+query, `{}`, 200); !strings.Contains(raw, folder) {
+			t.Fatalf("where%s = %s, want %s", query, raw, folder)
+		}
+	}
+	do("POST", "/api/plugins/office/call/where?chat=x", `{}`, 400)
+	do("POST", "/api/plugins/office/call/where?chat=00000000-0000-0000-0000-000000000001", `{}`, 404)
 
 	raw, _ = do("GET", "/api/sessions/"+sess.ID.String()+"/changes", "", 200)
 	var list struct {

@@ -60,7 +60,7 @@ class Stack:
         *,
         scenario: str | None = None,
         relay: bool = False,
-        plugins: tuple[str, ...] = (),
+        plugins: tuple[str | Path, ...] = (),
     ) -> None:
         self.binaries = binaries
         self._tmp = tempfile.TemporaryDirectory(prefix="chaski-browser-")
@@ -72,7 +72,8 @@ class Stack:
         self.home = self.root / "home"
         self.home.mkdir()
         for plugin in plugins:
-            shutil.copytree(ROOT / "plugins" / plugin, self.home / "plugins" / plugin)
+            source = plugin if isinstance(plugin, Path) else ROOT / "plugins" / plugin
+            shutil.copytree(source, self.home / "plugins" / source.name)
         self.processes: list[subprocess.Popen] = []
         self.auth_token = secrets.token_urlsafe(24)
         self.gateway_url: str | None = None

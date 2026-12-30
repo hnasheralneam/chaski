@@ -395,7 +395,7 @@ func (a *SessionActor) runNext() bool {
 		a.setStatus("running")
 		started := time.Now()
 		result = a.executeTurn(turnCtx, msg)
-		a.setStatus("idle")
+		a.finishTurn(result.Status)
 		if goesOn := a.settleGoal(result); !goesOn || msg.fromPerson() {
 			a.announce(msg, result, time.Since(started))
 		}
@@ -415,6 +415,11 @@ func (a *SessionActor) endTurn() {
 func (a *SessionActor) setStatus(status string) {
 	_ = a.mgr.store.UpdateSessionStatus(context.Background(), a.sessionID, status)
 	a.mgr.Broadcast(StreamEvent{Type: "session_status", SessionID: a.sessionID.String(), Status: status})
+}
+
+func (a *SessionActor) finishTurn(outcome string) {
+	_ = a.mgr.store.FinishSessionTurn(context.Background(), a.sessionID, outcome)
+	a.mgr.Broadcast(StreamEvent{Type: "session_status", SessionID: a.sessionID.String(), Status: "idle", Outcome: outcome})
 }
 
 // announce tells the user that a turn ended, unless they stopped it or more work is already queued.

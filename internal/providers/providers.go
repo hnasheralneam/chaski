@@ -42,6 +42,7 @@ type Provider struct {
 type model struct {
 	context int
 	vision  bool
+	audio   bool
 	tools   bool
 }
 
@@ -205,7 +206,7 @@ func fetch(ctx context.Context, url string) ([]Provider, error) {
 			}
 		}
 		for name, m := range p.Models {
-			e.models[name] = model{context: int(cmp.Or(m.Limit.Input, m.Limit.Context)), vision: slices.Contains(m.Modalities.Input, "image"), tools: m.ToolCall}
+			e.models[name] = model{context: int(cmp.Or(m.Limit.Input, m.Limit.Context)), vision: slices.Contains(m.Modalities.Input, "image"), audio: slices.Contains(m.Modalities.Input, "audio"), tools: m.ToolCall}
 		}
 		out = append(out, e)
 	}
@@ -253,6 +254,9 @@ func (l *List) Models(ctx context.Context, provider string, reported []llm.Disco
 			}
 			if m.SupportsVision == nil {
 				m.SupportsVision = &about.vision
+			}
+			if m.SupportsAudio == nil {
+				m.SupportsAudio = &about.audio
 			}
 			if m.ContextWindow == 0 {
 				m.ListedContext = about.context

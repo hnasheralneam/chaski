@@ -101,10 +101,19 @@ func TestDeltaReturnsOnlyNewerEventsAndOnlyWhatChanged(t *testing.T) {
 		t.Error("new events did not mark the session seen")
 	}
 
-	// Without the header the client holds, the session arrives with its request header.
+	// Without the header the client holds, the session arrives with its request header and updated outdated flag.
 	withHeader := s.detail(path + "?after=2")
 	if _, ok := withHeader.Session["request_header"]; !ok {
 		t.Error("the request header the client lacks was omitted")
+	}
+	if withHeader.HeaderOutdated == nil || !*withHeader.HeaderOutdated {
+		t.Errorf("header_outdated = %v, want true when header differs", withHeader.HeaderOutdated)
+	}
+	// Reloading the session's header causes a delta sent with the old header hash to return header_outdated=false.
+	s.do("POST", path+"/reload-tools", "", 200)
+	afterReload := s.detail(path + "?after=2&header=" + hash)
+	if afterReload.HeaderOutdated == nil || *afterReload.HeaderOutdated {
+		t.Errorf("header_outdated after reload = %v, want false", afterReload.HeaderOutdated)
 	}
 	// check=1 and children=1 ask for the optional parts.
 	s.add(id, store.KindAssistantMessage, "answer")

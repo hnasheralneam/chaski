@@ -14,10 +14,11 @@ import (
 // anonymousAPIRoutes is the complete list of routes the auth middleware lets through without a token or cookie.
 // Every other route, including future ones, must be added here with a reason before it can become public.
 var anonymousAPIRoutes = map[string]bool{
-	"/api/auth/login":  true,
-	"/api/auth/status": true,
-	"/api/auth/logout": true,
-	"/api/bootstrap":   true,
+	"/api/auth/login":            true,
+	"/api/auth/status":           true,
+	"/api/auth/logout":           true,
+	"/api/bootstrap":             true,
+	"/api/devices/pair/exchange": true, // single-use short-lived pairing code, non-browser only (rejects Origin)
 }
 
 var routePlaceholder = regexp.MustCompile(`\{[^}]+\}`)

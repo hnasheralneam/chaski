@@ -161,6 +161,12 @@ func TestFeatureEndpoints(t *testing.T) {
 	}
 	do("GET", "/api/schedules/"+sc+"/runs", "", 200)
 	do("DELETE", "/api/schedules/"+sc, "", 200)
+	do("POST", "/api/schedules", `{"kind":"command","cron":"0 9 * * *"}`, 400)
+	cmdID := id(do("POST", "/api/schedules", `{"kind":"command","command":"echo hi","cron":"0 9 * * *"}`, 200))
+	if raw := do("PUT", "/api/schedules/"+cmdID, `{"enabled":false}`, 200); !strings.Contains(raw, `"kind":"command"`) || !strings.Contains(raw, `"command":"echo hi"`) {
+		t.Fatalf("command schedule = %s", raw)
+	}
+	do("DELETE", "/api/schedules/"+cmdID, "", 200)
 	do("GET", "/api/usage?days=7&zone=America/New_York", "", 200)
 	do("GET", "/api/folders?path="+ws, "", 200)
 	do("POST", "/api/push/subscriptions", `{"endpoint":"http://x"}`, 400)

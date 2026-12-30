@@ -29,7 +29,7 @@ const (
 // planAllowedBuiltins are the built-in tools permitted while a session is in plan mode.
 var planAllowedBuiltins = map[string]bool{
 	"read": true, "glob": true, "grep": true,
-	"wiki_list": true, "wiki_read": true,
+	"wiki_list": true, "wiki_search": true, "wiki_read": true,
 	"session_search": true, "session_read": true,
 	"web_search": true, "web_read": true,
 	"browser":    true,

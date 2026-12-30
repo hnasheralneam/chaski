@@ -16,6 +16,7 @@ type DiscoveredModel struct {
 	ID             string `json:"id"`
 	ContextWindow  int    `json:"context_window"`
 	SupportsVision *bool  `json:"supports_vision,omitempty"`
+	SupportsAudio  *bool  `json:"supports_audio,omitempty"`
 	// ListedContext is the public provider list's context size, for endpoints that do not report one.
 	ListedContext int `json:"listed_context,omitempty"`
 }

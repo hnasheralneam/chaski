@@ -168,7 +168,7 @@ func (s *Server) routes(mux *routeMux) {
 		st, err := s.updates.StartUpgrade(req.Version, req.Interrupt)
 		if err != nil {
 			code := http.StatusBadRequest
-			if errors.Is(err, updates.ErrUpgradeInProgress) {
+			if errors.Is(err, updates.ErrUpgradeInProgress) || errors.Is(err, updates.ErrManaged) {
 				code = http.StatusConflict
 			}
 			writeJSON(w, code, map[string]any{"error": err.Error(), "status": st})
@@ -178,6 +178,29 @@ func (s *Server) routes(mux *routeMux) {
 	}))
 	mux.HandleFunc("POST /api/updates/upgrade/cancel", updateGuard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.updates.CancelUpgrade())
+	}))
+	mux.HandleFunc("PUT /api/updates/automatic", updateGuard(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			On *bool `json:"on"`
+		}
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+		if err == nil && req.On == nil {
+			err = errors.New("on must be true or false")
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		st, err := s.updates.SetAutomatic(*req.On)
+		if err != nil {
+			code := http.StatusInternalServerError
+			if errors.Is(err, updates.ErrAutomaticBlocked) {
+				code = http.StatusConflict
+			}
+			writeErr(w, code, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
 	}))
 	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
@@ -195,6 +218,9 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.handlePatchSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.handleDeleteSession)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.handlePostMessage)
+	mux.HandleFunc("POST /api/sessions/{id}/tokens", s.handleCreateSessionToken)
+	mux.HandleFunc("GET /api/sessions/{id}/tokens", s.handleListSessionTokens)
+	mux.HandleFunc("DELETE /api/sessions/{id}/tokens/{tid}", s.handleRevokeSessionToken)
 	mux.HandleFunc("PATCH /api/sessions/{id}/queue/{qid}", s.handleEditQueue)
 	mux.HandleFunc("DELETE /api/sessions/{id}/queue/{qid}", s.handleDeleteQueue)
 	mux.HandleFunc("POST /api/sessions/{id}/queue/{qid}/interrupt", s.handleInterruptQueue)
@@ -222,6 +248,7 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("GET /api/backdrop", s.handleBackdrop)
 	mux.HandleFunc("GET /api/backdrop/{id}/image", s.handleBackdropImage)
 	mux.HandleFunc("GET /api/folders", s.handleFolders)
+	mux.HandleFunc("POST /api/folders/pick", s.handlePickFolder)
 
 	mux.HandleFunc("GET /api/sites", s.handleListSites)
 	mux.HandleFunc("POST /api/sites", s.handleCreateSite)
@@ -247,6 +274,9 @@ func (s *Server) routes(mux *routeMux) {
 	mux.HandleFunc("GET /api/backup", s.unlessManaged(s.handleBackupStatus))
 	mux.HandleFunc("GET /api/backup/export", s.unlessManaged(s.handleBackupExport))
 	mux.HandleFunc("POST "+backupImportPath, s.unlessManaged(s.handleBackupImport))
+	mux.HandleFunc("GET /api/devices", s.listDevices)
+	mux.HandleFunc("POST /api/devices/pair", s.createDevicePair)
+	mux.HandleFunc("POST /api/devices/pair/exchange", s.exchangeDevicePair)
 	mux.HandleFunc("GET /api/devices/connect", s.connectDevice)
 	mux.HandleFunc("GET /api/sessions/{id}/devices", s.sessionDevices)
 	mux.HandleFunc("POST /api/sessions/{id}/devices/{device}", s.sessionDevices)

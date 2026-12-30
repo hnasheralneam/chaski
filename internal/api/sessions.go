@@ -402,9 +402,10 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text        string             `json:"text"`
-		Mode        string             `json:"mode"`
-		Attachments []store.Attachment `json:"attachments"`
+		Text          string             `json:"text"`
+		Mode          string             `json:"mode"`
+		Attachments   []store.Attachment `json:"attachments"`
+		NotifyDiscord bool               `json:"notify_discord"`
 		// ReplaceSeq takes back an earlier user message, and everything after it, before sending.
 		ReplaceSeq int64 `json:"replace_seq"`
 	}
@@ -415,6 +416,20 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.Text) == "" && len(body.Attachments) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text is required"})
 		return
+	}
+	source := agent.SourceWeb
+	scopedTok, isScoped := scopedTokenFromContext(r.Context())
+	if !isScoped && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer chk_st_") {
+		if tok, ok := s.matchScopedSessionToken(r); ok {
+			scopedTok, isScoped = tok, true
+		}
+	}
+	if isScoped {
+		source = agent.SourceExternal
+		if body.ReplaceSeq > 0 {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "scoped tokens cannot replace messages"})
+			return
+		}
 	}
 	meta, err := s.store.GetSessionMeta(r.Context(), id)
 	if err != nil {
@@ -433,17 +448,24 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.NotifyDiscord && s.discord != nil && (meta.DiscordThreadID == nil || *meta.DiscordThreadID == "") {
+		label := "External"
+		if scopedTok != nil && scopedTok.Label != "" {
+			label = scopedTok.Label
+		}
+		_, _ = s.discord.Notify(r.Context(), &id, "**"+label+":** "+body.Text)
+	}
 	// A replacement goes ahead of messages that were already waiting, as the original did.
 	if body.Mode == "interrupt" || body.ReplaceSeq > 0 {
-		s.agent.Interrupt(id, body.Text, agent.SourceWeb, body.Attachments...)
-		writeJSON(w, http.StatusAccepted, map[string]string{"mode": "interrupt"})
+		s.agent.Interrupt(id, body.Text, source, body.Attachments...)
+		writeJSON(w, http.StatusAccepted, map[string]string{"mode": "interrupt", "source": source})
 		return
 	}
 	if body.Mode == "steer" {
-		q := s.agent.Steer(id, body.Text, agent.SourceWeb, body.Attachments...)
-		writeJSON(w, http.StatusAccepted, map[string]any{"mode": "steer", "queued": q})
+		q := s.agent.Steer(id, body.Text, source, body.Attachments...)
+		writeJSON(w, http.StatusAccepted, map[string]any{"mode": "steer", "source": source, "queued": q})
 		return
 	}
-	q := s.agent.Queue(id, body.Text, agent.SourceWeb, body.Attachments...)
-	writeJSON(w, http.StatusAccepted, map[string]any{"mode": "queue", "queued": q})
+	q := s.agent.Queue(id, body.Text, source, body.Attachments...)
+	writeJSON(w, http.StatusAccepted, map[string]any{"mode": "queue", "source": source, "queued": q})
 }

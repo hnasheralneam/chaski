@@ -1,0 +1,2 @@
+ALTER TABLE sessions
+    ADD COLUMN IF NOT EXISTS last_outcome TEXT NOT NULL DEFAULT '';

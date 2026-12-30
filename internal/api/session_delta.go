@@ -50,8 +50,9 @@ func (s *Server) handleSessionDelta(w http.ResponseWriter, r *http.Request, id u
 	}
 
 	// The client keeps the header it already has; a header it does not have goes along.
+	headerChanged := q.Get("header") != meta.HeaderHash
 	var session any = meta
-	if q.Get("header") != meta.HeaderHash {
+	if headerChanged {
 		full, err := s.store.GetSession(ctx, id)
 		if err != nil {
 			writeStoreErr(w, err)
@@ -71,8 +72,9 @@ func (s *Server) handleSessionDelta(w http.ResponseWriter, r *http.Request, id u
 		"approvals":     s.agent.Approvals(id),
 		"has_more":      false,
 	}
-	// The prompt and tools change with the settings or a plugin change, which the client hears about itself.
-	if q.Get("check") == "1" {
+	// The prompt and tools change with the settings or a plugin change, which the client hears about itself,
+	// or when the session's own header changes (e.g. after reloading tools).
+	if q.Get("check") == "1" || headerChanged {
 		rest["header_outdated"] = s.headerOutdated(meta)
 	}
 	if q.Get("children") == "1" {

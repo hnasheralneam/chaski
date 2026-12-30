@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office, office-command, subagent, steer")
+	scenario := flag.String("scenario", "smoke", "scripted behavior: smoke, answer, office, office-command, slides, panel, subagent, steer")
 	flag.Parse()
 
 	var (
@@ -53,6 +53,8 @@ func main() {
 				return llmtest.Do("sheet_edit", map[string]any{"path": "Budget.xlsx", "edits": []map[string]any{{"cell": "B2", "value": 1300}}})
 			case 2, 4:
 				return llmtest.Say("Here is [your budget](Budget.xlsx).")
+			case 5:
+				return llmtest.Say("It is all in `Budget.xlsx`, and nothing is in `Other.xlsx`.")
 			default:
 				return llmtest.Say("Done.")
 			}
@@ -64,6 +66,29 @@ func main() {
 				return llmtest.Do("use_tool", map[string]any{"tool": "office_show", "arguments": map[string]any{"path": "List.csv"}})
 			default:
 				return llmtest.Do("execute", map[string]any{"command": `printf 'Book,Pages\nEmma,474\n' > List.csv`})
+			}
+		case "slides":
+			switch {
+			case last.Role == "tool":
+				return llmtest.Say("Here is [your deck](Plan.pptx).")
+			case strings.HasSuffix(last.Content, "rename it"):
+				return llmtest.Do("slides_edit", map[string]any{"path": "Plan.pptx", "slides": []map[string]any{{"number": 1, "title": "Second title"}}})
+			default:
+				return llmtest.Do("slides_edit", map[string]any{"path": "Plan.pptx", "slides": []map[string]any{
+					{"title": "First title", "subtitle": "A plan", "notes": "Say hello."},
+					{"title": "Costs", "text": "- Rent", "chart": map[string]any{"type": "column", "categories": []string{"May", "June"}, "series": []map[string]any{{"name": "Cost", "values": []int{3, 5}}}}},
+				}})
+			}
+		case "panel":
+			switch {
+			case last.Role == "tool":
+				return llmtest.Say("Pick one.")
+			case strings.HasSuffix(last.Content, "warmer"):
+				return llmtest.Do("use_tool", map[string]any{"tool": "palette_show", "arguments": map[string]any{"colors": []string{"#ff8800"}}})
+			case strings.HasSuffix(last.Content, "write notes"):
+				return llmtest.Do("execute", map[string]any{"command": "echo from the agent > notes.txt"})
+			default:
+				return llmtest.Do("use_tool", map[string]any{"tool": "palette_show", "arguments": map[string]any{"colors": []string{"#112233", "</script>"}}})
 			}
 		case "subagent":
 			// Each subagent takes a turn per command, slowly enough for the browser to watch it.
