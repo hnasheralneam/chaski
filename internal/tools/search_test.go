@@ -182,8 +182,8 @@ func TestWebTools(t *testing.T) {
 	if _, err := runWebRead(ctx, srv.URL, "", "https://down"); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := runWebSearch(ctx, "", "x", 0); err == nil {
-		t.Fatal("an unset address must be reported")
+	if _, err := runWebSearch(ctx, srv.URL+"/fail", "x", 0); err == nil {
+		t.Fatal("a failing search endpoint must be reported")
 	}
 }
 

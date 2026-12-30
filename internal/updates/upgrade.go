@@ -23,7 +23,7 @@ import (
 var ErrUpgradeInProgress = errors.New("an upgrade is already in progress")
 
 // ErrManaged is returned when a managed instance is asked to upgrade itself.
-var ErrManaged = errors.New("Chaski Enterprise updates this instance")
+var ErrManaged = errors.New("chaski enterprise updates this instance")
 
 // UpgradeStatus tracks the in-app upgrade lifecycle.
 type UpgradeStatus struct {

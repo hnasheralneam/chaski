@@ -61,15 +61,21 @@ func TestRealRelayPair(t *testing.T) {
 	}
 	waitPeerMessage(t, stB, generalB.ID, "hello from alice")
 
-	// Creating a channel broadcasts channel.new to every connected manager.
-	routesA, err := mgrA.CreateChannel(ctx, srvA.ID, "routes")
+	// Creating a channel broadcasts channel.new to every connected manager on an unmanaged relay.
+	// On an admin-managed relay (started with -admin-token), only admins may create channels.
+	openInvite := startUnmanagedRelay(t, relayBinary)
+	openMgrA, openStA := newPairManager(t, ctx, nil)
+	openMgrB, openStB := newPairManager(t, ctx, nil)
+	openSrvA := joinRelay(t, ctx, openMgrA, openStA, openInvite, "Alice")
+	openSrvB := joinRelay(t, ctx, openMgrB, openStB, openInvite, "Bob")
+	routesA, err := openMgrA.CreateChannel(ctx, openSrvA.ID, "routes")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if routesA.Name != "routes" {
 		t.Fatalf("expected routes channel, got %+v", routesA)
 	}
-	waitPeerChannel(t, stB, srvB.ID, func(ch store.PeerChannel) bool { return ch.Name == "routes" })
+	waitPeerChannel(t, openStB, openSrvB.ID, func(ch store.PeerChannel) bool { return ch.Name == "routes" })
 
 	// A direct chat opens for both sides and carries a message.
 	dmA, err := mgrA.OpenDM(ctx, srvA.ID, srvB.MemberID)
@@ -160,6 +166,70 @@ func (c *capturedEvents) wait(t *testing.T, kind string, ok func(agent.StreamEve
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t.Fatalf("never saw %s event in %+v", kind, c.events)
+}
+
+func startUnmanagedRelay(t *testing.T, binary string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+	logPath := filepath.Join(t.TempDir(), "relay.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "serve",
+		"-addr", addr, "-data", t.TempDir(), "-name", "Open Club",
+		"-public-url", "http://"+addr,
+	)
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		_ = logFile.Close()
+	})
+	base := "http://" + addr
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		response, err := http.Get(base + "/healthz")
+		if err == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				raw, _ := os.ReadFile(logPath)
+				for _, line := range strings.Split(string(raw), "\n") {
+					if idx := strings.Index(line, "first boot invite"); idx >= 0 {
+						rest := line[idx:]
+						for _, scheme := range []string{"ws://", "wss://", "chaski://"} {
+							if uriIdx := strings.Index(rest, scheme); uriIdx >= 0 {
+								return strings.TrimSpace(rest[uriIdx:])
+							}
+						}
+					}
+				}
+				t.Fatalf("relay became healthy without printing first boot invite:\n%s", raw)
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	raw, _ := os.ReadFile(logPath)
+	t.Fatalf("unmanaged relay did not become healthy:\n%s", raw)
+	return ""
 }
 
 func startRelay(t *testing.T, binary string) (base, adminToken string) {

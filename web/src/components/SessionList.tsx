@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Box, IconButton, List, ListItem, ListItemButton, ListItemText, ListSubheader, Stack, ToggleButton, Tooltip, Typography,
 } from '@mui/material';
@@ -27,6 +27,8 @@ interface Props {
   actions: SessionActions;
   /** Custom pixel width when docked on desktop. */
   width?: number;
+  /** Optional resize handle rendered inside the sidebar landmark on desktop. */
+  resizeHandle?: ReactNode;
 }
 
 const toggle = { minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } };
@@ -37,7 +39,7 @@ function savedGrouping(): Grouping {
   try { return localStorage.getItem(GROUPING) === 'project' ? 'project' : 'day'; } catch { return 'day'; }
 }
 
-export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions, width }: Props) {
+export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions, width, resizeHandle }: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; session: Session } | null>(null);
 
   const [grouping, setGrouping] = useState(savedGrouping);
@@ -50,17 +52,16 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
   const waits = waitingOnUser(approvals);
 
   return (
-    <Stack
-      component="aside"
-      aria-label="Sessions"
-      sx={{
-        width: width ?? 280,
-        maxWidth: width !== undefined ? 'min(520px, calc(100vw - 420px))' : undefined,
-        height: '100%',
-        minHeight: 0,
-        flexShrink: { xs: 1, md: 0 },
-      }}
-    >
+    <Stack direction="row" component="aside" aria-label="Sessions" sx={{ height: '100%', minHeight: 0, flexShrink: { xs: 1, md: 0 } }}>
+      <Stack
+        sx={{
+          width: width ?? 280,
+          maxWidth: width !== undefined ? 'min(520px, calc(100vw - 420px))' : undefined,
+          height: '100%',
+          minHeight: 0,
+          flexShrink: { xs: 1, md: 0 },
+        }}
+      >
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
         <Typography variant="h5">Chaski</Typography>
         <Box sx={{ flex: 1 }} />
@@ -155,6 +156,8 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
         ))}
       </List>
       <SessionMenu anchor={menu?.anchor ?? null} session={menu?.session ?? null} actions={actions} onClose={() => setMenu(null)} />
+      </Stack>
+      {resizeHandle}
     </Stack>
   );
 }

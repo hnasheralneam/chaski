@@ -489,8 +489,23 @@ export function App() {
 
   const sessionSidebar = useSidebarWidth(SESSION_SIDEBAR_KEY, SESSION_SIDEBAR_MIN, SESSION_SIDEBAR_MAX);
   const sessionWidth = sessionSidebar.width ?? SESSION_SIDEBAR_DEFAULT;
+  const sessionResizeHandle = (
+    <ResizeHandle
+      side="left"
+      label="Resize session sidebar"
+      value={sessionWidth}
+      min={SESSION_SIDEBAR_MIN}
+      max={SESSION_SIDEBAR_MAX}
+      getStartWidth={() => Math.min(sessionWidth, Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420))}
+      getMaxWidth={() => Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420)}
+      onResize={sessionSidebar.setWidth}
+      onCommit={sessionSidebar.commitWidth}
+      onReset={sessionSidebar.resetWidth}
+      gap
+    />
+  );
   const list = (
-    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} width={isMobile ? undefined : sessionWidth} />
+    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} width={isMobile ? undefined : sessionWidth} resizeHandle={isMobile ? undefined : sessionResizeHandle} />
   );
   const shownEvents = useMemo(() => activeEvents(detail?.events ?? []), [detail?.events]);
   const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);
@@ -502,24 +517,7 @@ export function App() {
     <>
       <Stack direction="row" sx={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas, ...(isMobile && { pt: 'env(safe-area-inset-top, 0px)' }) }}>
         {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} sitesEnabled={sitesEnabled} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
-        {!isMobile && view === 'chat' && (
-          <>
-            {list}
-            <ResizeHandle
-              side="left"
-              label="Resize session sidebar"
-              value={sessionWidth}
-              min={SESSION_SIDEBAR_MIN}
-              max={SESSION_SIDEBAR_MAX}
-              getStartWidth={() => Math.min(sessionWidth, Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420))}
-              getMaxWidth={() => Math.max(SESSION_SIDEBAR_MIN, window.innerWidth - 420)}
-              onResize={sessionSidebar.setWidth}
-              onCommit={sessionSidebar.commitWidth}
-              onReset={sessionSidebar.resetWidth}
-              gap
-            />
-          </>
-        )}
+        {!isMobile && view === 'chat' && list}
         {isMobile && (
           <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} slotProps={{ paper: { sx: { bgcolor: m3Tokens.canvas } } }}>
             {list}

@@ -70,7 +70,9 @@ def test_main_views_have_no_accessibility_violations(browser, stacks):
             (
                 "usage view",
                 lambda: (
-                    _nav(page, "Usage"),
+                    _nav(page, "Search"),
+                    page.get_by_placeholder("Search or run a command").fill("Usage"),
+                    page.get_by_role("option", name="Usage").first.click(),
                     expect(page.get_by_role("heading", name="Usage")).to_be_visible(timeout=20000),
                 ),
             ),

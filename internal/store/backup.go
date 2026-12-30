@@ -13,7 +13,7 @@ import (
 
 // backupTables lists every table with data, parents before the tables that refer to them.
 var backupTables = []string{
-	"sessions", "session_events", "session_blobs", "schedules", "schedule_runs", "push_subscriptions", "app_state",
+	"sessions", "session_events", "session_blobs", "session_tokens", "schedules", "schedule_runs", "push_subscriptions", "app_state",
 	"notices", "peer_servers", "peer_channels", "peer_messages", "peer_grants", "peer_requests",
 	"sites", "site_peer_grants", "site_versions",
 }

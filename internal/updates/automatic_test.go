@@ -62,7 +62,7 @@ func TestManagedNeverUpdatesItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(done, home, "v1.2.0", true)
-	if s := c.Status(); !s.Managed || s.Automatic || s.UpgradeCommand != "" || !strings.Contains(s.AutomaticBlocked, "Enterprise") {
+	if s := c.Status(); !s.Managed || s.Automatic || s.UpgradeCommand != "" || !strings.Contains(strings.ToLower(s.AutomaticBlocked), "enterprise") {
 		t.Fatalf("%+v", s)
 	}
 	if _, err := c.SetAutomatic(true); !errors.Is(err, ErrAutomaticBlocked) {
