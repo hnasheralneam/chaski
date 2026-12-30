@@ -102,20 +102,41 @@ func Next(expr string, t time.Time) (time.Time, error) {
 // Save validates a schedule, works out its next run, and stores it. at is the time of a one-time run; it is
 // ignored when the schedule repeats, and nil keeps the time already set.
 func (s *Service) Save(ctx context.Context, sc *store.Schedule, at *time.Time) error {
-	sc.Title, sc.Prompt, sc.Cron = strings.TrimSpace(sc.Title), strings.TrimSpace(sc.Prompt), strings.TrimSpace(sc.Cron)
-	if sc.Prompt == "" {
-		return errors.New("a scheduled task needs a prompt")
+	sc.Title = strings.TrimSpace(sc.Title)
+	sc.Kind = strings.TrimSpace(sc.Kind)
+	sc.Prompt = strings.TrimSpace(sc.Prompt)
+	sc.Command = strings.TrimSpace(sc.Command)
+	sc.Cron = strings.TrimSpace(sc.Cron)
+	if sc.Kind == "" {
+		sc.Kind = store.ScheduleKindPrompt
 	}
-	if sc.Title == "" {
-		sc.Title = store.Truncate(sc.Prompt, 60)
+	switch sc.Kind {
+	case store.ScheduleKindCommand:
+		if sc.Command == "" {
+			return errors.New("a command task needs a command")
+		}
+		if sc.Title == "" {
+			sc.Title = store.Truncate(sc.Command, 60)
+		}
+		sc.SessionID = nil
+		sc.ModelAlias = ""
+	case store.ScheduleKindPrompt:
+		if sc.Prompt == "" {
+			return errors.New("a scheduled task needs a prompt")
+		}
+		if sc.Title == "" {
+			sc.Title = store.Truncate(sc.Prompt, 60)
+		}
+		if sc.ModelAlias != "" {
+			if _, _, err := s.cfg.ResolveModel(sc.ModelAlias); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("unknown scheduled task kind %q", sc.Kind)
 	}
 	if sc.WorkspacePath == "" {
 		sc.WorkspacePath = s.cfg.Workspace.Path
-	}
-	if sc.ModelAlias != "" {
-		if _, _, err := s.cfg.ResolveModel(sc.ModelAlias); err != nil {
-			return err
-		}
 	}
 	now := time.Now()
 	recomputeNext := sc.ID == uuid.Nil || sc.NextRun == nil || at != nil
@@ -213,6 +234,24 @@ func (s *Service) start(sc store.Schedule, trigger string) error {
 		s.mu.Unlock()
 		s.changed()
 		s.runs.Done()
+	}
+
+	if sc.Kind == store.ScheduleKindCommand {
+		run, err := s.store.StartScheduleRun(s.ctx, sc.ID, nil, trigger)
+		if err != nil {
+			release()
+			return err
+		}
+		s.changed()
+		go func() {
+			defer release()
+			status, summary := runCommand(s.ctx, sc.WorkspacePath, sc.Command)
+			if err := s.store.FinishScheduleRun(context.Background(), run, status, summary); err != nil {
+				log.Printf("schedule %s: save result: %v", sc.ID, err)
+			}
+			s.sendNotice(sc, nil, status, summary)
+		}()
+		return nil
 	}
 
 	sessionID, err := s.session(sc)

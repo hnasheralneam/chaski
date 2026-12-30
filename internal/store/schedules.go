@@ -8,13 +8,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Schedule is a prompt that runs at NextRun, and again after that if Cron is set.
+// Schedule kinds distinguish LLM prompt tasks from direct shell command cron jobs.
+const (
+	ScheduleKindPrompt  = "prompt"
+	ScheduleKindCommand = "command"
+)
+
+// Schedule is a prompt or command that runs at NextRun, and again after that if Cron is set.
 type Schedule struct {
-	ID     uuid.UUID `json:"id"`
-	Title  string    `json:"title"`
-	Prompt string    `json:"prompt"`
-	Cron   string    `json:"cron"`
-	// SessionID is the session each run continues. Without it, every run gets its own session.
+	ID      uuid.UUID `json:"id"`
+	Title   string    `json:"title"`
+	Kind    string    `json:"kind"`
+	Prompt  string    `json:"prompt"`
+	Command string    `json:"command"`
+	Cron    string    `json:"cron"`
+	// SessionID is the session each prompt run continues. Without it, every run gets its own session.
 	SessionID     *uuid.UUID `json:"session_id,omitempty"`
 	ModelAlias    string     `json:"model_alias"`
 	WorkspacePath string     `json:"workspace_path"`
@@ -39,7 +47,7 @@ type ScheduleRun struct {
 }
 
 const scheduleSelect = `
-	SELECT s.id, s.title, s.prompt, s.cron, s.session_id, s.model_alias, s.workspace_path, s.enabled, s.next_run,
+	SELECT s.id, s.title, s.kind, s.prompt, s.command, s.cron, s.session_id, s.model_alias, s.workspace_path, s.enabled, s.next_run,
 	       s.created_at, s.updated_at, COALESCE(r.status, ''), r.started_at
 	FROM schedules s
 	LEFT JOIN LATERAL (SELECT status, started_at FROM schedule_runs WHERE schedule_id = s.id ORDER BY id DESC LIMIT 1) r ON true`
@@ -75,18 +83,21 @@ func (s *Store) DueSchedules(ctx context.Context, now time.Time) ([]Schedule, er
 
 // SaveSchedule inserts sc when its ID is empty and otherwise replaces its editable fields.
 func (s *Store) SaveSchedule(ctx context.Context, sc *Schedule) error {
+	if sc.Kind == "" {
+		sc.Kind = ScheduleKindPrompt
+	}
 	if sc.ID == uuid.Nil {
 		return s.pool.QueryRow(ctx, `
-			INSERT INTO schedules (title, prompt, cron, session_id, model_alias, workspace_path, enabled, next_run)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at, updated_at`,
-			cleanText(sc.Title), cleanText(sc.Prompt), sc.Cron, sc.SessionID, sc.ModelAlias, sc.WorkspacePath, sc.Enabled, sc.NextRun,
+			INSERT INTO schedules (title, kind, prompt, command, cron, session_id, model_alias, workspace_path, enabled, next_run)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, created_at, updated_at`,
+			cleanText(sc.Title), sc.Kind, cleanText(sc.Prompt), cleanText(sc.Command), sc.Cron, sc.SessionID, sc.ModelAlias, sc.WorkspacePath, sc.Enabled, sc.NextRun,
 		).Scan(&sc.ID, &sc.CreatedAt, &sc.UpdatedAt)
 	}
 	return s.pool.QueryRow(ctx, `
-		UPDATE schedules SET title = $2, prompt = $3, cron = $4, session_id = $5, model_alias = $6, workspace_path = $7,
-			enabled = $8, next_run = $9, updated_at = now()
+		UPDATE schedules SET title = $2, kind = $3, prompt = $4, command = $5, cron = $6, session_id = $7, model_alias = $8, workspace_path = $9,
+			enabled = $10, next_run = $11, updated_at = now()
 		WHERE id = $1 RETURNING updated_at`,
-		sc.ID, cleanText(sc.Title), cleanText(sc.Prompt), sc.Cron, sc.SessionID, sc.ModelAlias, sc.WorkspacePath, sc.Enabled, sc.NextRun,
+		sc.ID, cleanText(sc.Title), sc.Kind, cleanText(sc.Prompt), cleanText(sc.Command), sc.Cron, sc.SessionID, sc.ModelAlias, sc.WorkspacePath, sc.Enabled, sc.NextRun,
 	).Scan(&sc.UpdatedAt)
 }
 

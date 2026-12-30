@@ -19,8 +19,20 @@
       "title": {
         "type": "string"
       },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "prompt",
+          "command"
+        ],
+        "description": "Use 'command' for a direct shell cron job without calling a model."
+      },
       "prompt": {
         "type": "string"
+      },
+      "command": {
+        "type": "string",
+        "description": "Shell command to run when kind is 'command'."
       },
       "in_minutes": {
         "type": "integer"

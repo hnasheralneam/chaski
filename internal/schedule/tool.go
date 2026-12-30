@@ -18,7 +18,9 @@ type toolArgs struct {
 	Action     string `json:"action"`
 	ID         string `json:"id"`
 	Title      string `json:"title"`
+	Kind       string `json:"kind"`
 	Prompt     string `json:"prompt"`
+	Command    string `json:"command"`
 	InMinutes  int    `json:"in_minutes"`
 	At         string `json:"at"`
 	Cron       string `json:"cron"`
@@ -80,8 +82,14 @@ func (s *Service) apply(ctx context.Context, sc *store.Schedule, a toolArgs, cur
 	if a.Title != "" {
 		sc.Title = a.Title
 	}
+	if a.Kind != "" {
+		sc.Kind = a.Kind
+	}
 	if a.Prompt != "" {
 		sc.Prompt = a.Prompt
+	}
+	if a.Command != "" {
+		sc.Command = a.Command
 	}
 	if a.NewSession != nil {
 		sc.SessionID = &current
@@ -136,5 +144,9 @@ func describe(sc store.Schedule) string {
 	if sc.Cron != "" {
 		when += ", repeats " + sc.Cron
 	}
-	return fmt.Sprintf("id=%s %q: %s. Now it is %s.", sc.ID, sc.Title, when, time.Now().Format("15:04"))
+	kind := ""
+	if sc.Kind == store.ScheduleKindCommand {
+		kind = " [command]"
+	}
+	return fmt.Sprintf("id=%s%s %q: %s. Now it is %s.", sc.ID, kind, sc.Title, when, time.Now().Format("15:04"))
 }
