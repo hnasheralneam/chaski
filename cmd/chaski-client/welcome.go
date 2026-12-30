@@ -126,7 +126,7 @@ type welcome struct {
 	mu         sync.Mutex
 	key        string // opens the page once, since other users can see it among the arguments of the browser
 	secret     string // the cookie the key is exchanged for
-	busy       bool // a connection is being made, or was
+	busy       bool   // a connection is being made, or was
 	installing bool
 	problem    string // why the last installation failed
 	installed  bool   // the last installation finished

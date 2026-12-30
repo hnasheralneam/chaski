@@ -64,9 +64,9 @@ var (
 		p := new(big.Int).Lsh(big.NewInt(1), 255)
 		return p.Sub(p, big.NewInt(19))
 	}()
-	errNotCredentialCard  = errors.New("message is not a credential card")
-	errNotCredRecipient   = errors.New("you are not a recipient of this encrypted credential")
-	errMissingMemberKeys  = errors.New("some channel members are missing public keys; update the relay server to share encrypted credentials")
+	errNotCredentialCard = errors.New("message is not a credential card")
+	errNotCredRecipient  = errors.New("you are not a recipient of this encrypted credential")
+	errMissingMemberKeys = errors.New("some channel members are missing public keys; update the relay server to share encrypted credentials")
 )
 
 // IsCredentialBody reports whether a peer message body carries an encrypted credential card.

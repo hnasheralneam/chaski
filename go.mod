@@ -7,7 +7,7 @@ require (
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/hnasheralneam/chaski-relay/proto v0.1.0
+	github.com/hnasheralneam/chaski-relay/proto v0.2.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pmezard/go-difflib v1.0.0
@@ -16,8 +16,6 @@ require (
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 )
-
-replace github.com/hnasheralneam/chaski-relay/proto => ../chaski-relay/proto
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
