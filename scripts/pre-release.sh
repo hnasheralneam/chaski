@@ -4,6 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+export GOWORK=off # Match CI and Docker builds so local go.work files cannot mask missing dependencies.
 SKIP_BROWSER=0
 for arg in "$@"; do
   case "$arg" in
@@ -89,6 +90,13 @@ done
 step "Run Go tests with Postgres & -race"
 TEST_DATABASE_URL="postgres://chaski:chaski@127.0.0.1:${PG_PORT}/postgres?sslmode=disable" \
   go test -race ./...
+
+if [ -d "${CHASKI_RELAY_DIR:-../chaski-relay}/cmd/chaski-relay" ]; then
+  step "Run real relay pair test"
+  TEST_DATABASE_URL="postgres://chaski:chaski@127.0.0.1:${PG_PORT}/postgres?sslmode=disable" \
+    CHASKI_RELAY_DIR="${CHASKI_RELAY_DIR:-../chaski-relay}" \
+    python3 test/relaypair/run.py
+fi
 
 if [ "$SKIP_BROWSER" -eq 0 ]; then
   if python3 -c "import playwright, pytest" >/dev/null 2>&1; then

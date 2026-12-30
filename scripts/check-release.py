@@ -77,4 +77,22 @@ for target in sorted(targets):
         if f"{ASSET}-$OS-$ARCH" not in installer:
             fail(f"{asset} is built but never referenced by install.sh")
 
+# Local replace directives in go.mod break CI, Docker, and release builds where sibling repos do not exist.
+for line_no, raw in enumerate(read("go.mod").splitlines(), 1):
+    stripped = raw.split("//", 1)[0].strip()
+    if stripped.startswith("replace ") or stripped == "replace (":
+        fail(f"go.mod:{line_no} contains a replace directive: {stripped}")
+
+# Keep the chaski-relay checkout pin in ci.yml identical to test/relaypair/UPSTREAM.
+ci_workflow = read(".github/workflows/ci.yml")
+upstream = read("test/relaypair/UPSTREAM")
+ci_ref = re.search(r"repository:\s*hnasheralneam/chaski-relay\s+ref:\s*([0-9a-f]{40})", ci_workflow)
+up_ref = re.search(r"^revision:\s*([0-9a-f]{40})\s*$", upstream, re.MULTILINE)
+if not ci_ref:
+    fail(".github/workflows/ci.yml is missing a 40-char chaski-relay ref pin")
+if not up_ref:
+    fail("test/relaypair/UPSTREAM is missing a 40-char revision pin")
+if ci_ref.group(1) != up_ref.group(1):
+    fail(f"chaski-relay pin mismatch: ci.yml has {ci_ref.group(1)}, test/relaypair/UPSTREAM has {up_ref.group(1)}")
+
 print(f"check-release: {ASSET} builds {sorted(targets)} and install.sh downloads them")
