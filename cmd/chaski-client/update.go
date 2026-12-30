@@ -71,6 +71,7 @@ type updateManager struct {
 	restart  bool
 	message  string
 	quitFn   func()
+	finished chan struct{} // closed when the update that was started last is over
 }
 
 func newUpdateManager(quitFn func()) *updateManager {
@@ -303,6 +304,51 @@ func (m *updateManager) skip() {
 	}
 }
 
+// offer asks about an available update once the welcome screen, which otherwise shows its progress, is gone.
+func (m *updateManager) offer(ctx context.Context, prompt func(context.Context, string, string) (string, error)) {
+	u := m.check(ctx)
+	if u == nil || u.Done {
+		return
+	}
+	if !u.Updating {
+		if _, err := prompt(ctx, "question", fmt.Sprintf("Chaski %s is available. Update now?", u.Version)); err != nil || ctx.Err() != nil {
+			m.skip()
+			return
+		}
+		if err := m.startApply(ctx); err != nil {
+			_, _ = prompt(ctx, "info", err.Error())
+			return
+		}
+	}
+	if result := m.wait(ctx); result != "" {
+		_, _ = prompt(ctx, "info", result)
+	}
+}
+
+// wait returns what to tell the user when the running update is over, or "" if Chaski restarts by itself.
+func (m *updateManager) wait(ctx context.Context) string {
+	m.mu.Lock()
+	finished := m.finished
+	m.mu.Unlock()
+	if finished == nil {
+		return ""
+	}
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.errMsg != "":
+		return "Chaski could not be updated.\n\n" + m.errMsg
+	case m.restart:
+		return ""
+	}
+	return m.message
+}
+
 // startApply downloads, verifies, and installs the available update asynchronously.
 func (m *updateManager) startApply(ctx context.Context) error {
 	m.mu.Lock()
@@ -315,6 +361,8 @@ func (m *updateManager) startApply(ctx context.Context) error {
 		return notice("No update is ready to install.")
 	}
 	m.updating = true
+	finished := make(chan struct{})
+	m.finished = finished
 	m.errMsg = ""
 	m.done = false
 	m.restart = false
@@ -322,7 +370,6 @@ func (m *updateManager) startApply(ctx context.Context) error {
 	assetName := m.state.AssetName
 	assetURL := m.state.AssetURL
 	checksumsURL := m.state.ChecksumsURL
-	targetVersion := m.state.AvailableVersion
 	m.mu.Unlock()
 
 	go func() {
@@ -342,13 +389,13 @@ func (m *updateManager) startApply(ctx context.Context) error {
 			}
 		}
 		m.mu.Unlock()
+		close(finished)
 
 		if err == nil && res.restart && m.quitFn != nil {
 			// Give the welcome screen a moment to render the restarting state.
 			time.Sleep(600 * time.Millisecond)
 			m.quitFn()
 		}
-		_ = targetVersion
 	}()
 	return nil
 }

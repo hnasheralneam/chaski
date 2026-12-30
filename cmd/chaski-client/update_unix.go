@@ -75,40 +75,7 @@ func applyMacUpdate(dmgPath, tempDir string) (applyResult, bool, error) {
 		}, true, nil
 	}
 
-	// Detached helper waits for this process to exit, mounts the DMG, verifies signature, swaps .app, relaunches.
-	script := fmt.Sprintf(`
-set -e
-pid=%d
-dmg=%s
-app=%s
-tmpdir=%s
-mount="$(mktemp -d)"
-cleanup() {
-  hdiutil detach "$mount" -quiet 2>/dev/null || true
-  rmdir "$mount" 2>/dev/null || true
-  rm -rf "$tmpdir"
-}
-trap cleanup EXIT
-while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly -quiet
-src="$mount/Chaski.app"
-test -d "$src"
-codesign --verify --strict "$src"
-stage="${app}.new"
-backup="${app}.old"
-rm -rf "$stage" "$backup"
-ditto "$src" "$stage"
-if [ -d "$app" ]; then mv "$app" "$backup"; fi
-if mv "$stage" "$app"; then
-  rm -rf "$backup"
-else
-  if [ -d "$backup" ]; then mv "$backup" "$app"; fi
-  exit 1
-fi
-open -a "$app"
-`, os.Getpid(), quote(dmgPath), quote(appPath), quote(tempDir))
-
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-c", macUpdateScript(os.Getpid(), dmgPath, appPath, tempDir))
 	if err := cmd.Start(); err != nil {
 		return applyResult{}, false, err
 	}
@@ -117,6 +84,46 @@ open -a "$app"
 		restart: true,
 		message: "Installing update and restarting Chaski…",
 	}, true, nil
+}
+
+// macUpdateScript waits for Chaski to close, replaces it with the one in the disk image, and opens
+// it again. If that fails, the old version is opened with an explanation.
+func macUpdateScript(pid int, dmg, app, tempDir string) string {
+	return fmt.Sprintf(`
+set -e
+pid=%d
+dmg=%s
+app=%s
+tmpdir=%s
+stage="${app}.new"
+backup="${app}.old"
+mount="$(mktemp -d)"
+finish() {
+  code=$?
+  set +e
+  hdiutil detach "$mount" -quiet 2>/dev/null
+  rmdir "$mount" 2>/dev/null
+  rm -rf "$tmpdir" "$stage"
+  open -a "$app"
+  if [ "$code" != 0 ]; then
+    osascript -e 'display dialog "Chaski could not be updated. You can download the new version from mychaski.dev." with title "Chaski" buttons {"OK"}' >/dev/null 2>&1
+  fi
+}
+trap finish EXIT
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly -quiet
+src="$mount/Chaski.app"
+test -d "$src"
+codesign --verify --strict "$src"
+rm -rf "$stage" "$backup"
+ditto "$src" "$stage"
+mv "$app" "$backup"
+if ! mv "$stage" "$app"; then
+  mv "$backup" "$app"
+  exit 1
+fi
+rm -rf "$backup"
+`, pid, quote(dmg), quote(app), quote(tempDir))
 }
 
 func applyLinuxUpdate(ctx context.Context, pkgPath string) (applyResult, bool, error) {

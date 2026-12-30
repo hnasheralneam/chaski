@@ -102,19 +102,7 @@ func open(ctx context.Context) error {
 		return nil
 	}
 	screen.close() // the server's own pages have no business here
-	go func() {
-		u := updater.check(ctx)
-		if u == nil || u.Updating || u.Done {
-			return
-		}
-		if _, err := dialog(ctx, "question", fmt.Sprintf("Chaski %s is available. Update now?", u.Version)); err == nil && ctx.Err() == nil {
-			if err := updater.startApply(ctx); err != nil {
-				_, _ = dialog(ctx, "info", err.Error())
-			}
-		} else {
-			updater.skip()
-		}
-	}()
+	go updater.offer(ctx, dialog)
 	name, _ := os.Hostname()
 	isTrusted := func() bool { return recall().isTrusted(chosen.origin) }
 	onTrust := func() { setServerTrusted(chosen.origin, true) }

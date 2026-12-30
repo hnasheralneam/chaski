@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsNewerVersion(t *testing.T) {
@@ -169,5 +170,51 @@ func TestDownloadFileHash(t *testing.T) {
 	data, err := os.ReadFile(dst)
 	if err != nil || string(data) != string(payload) {
 		t.Fatalf("downloaded file mismatch: %v %q", err, string(data))
+	}
+}
+
+func TestOfferReportsTheResult(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	newManager := func() *updateManager {
+		return &updateManager{current: "v1.0.0", client: srv.Client(), stateDir: t.TempDir(), state: updateState{
+			CheckedAt: time.Now(), AvailableVersion: "v1.1.0", AssetName: "Chaski.dmg", AssetURL: srv.URL + "/Chaski.dmg", ChecksumsURL: srv.URL + "/SHA256SUMS",
+		}}
+	}
+	var shown []string
+	prompt := func(_ context.Context, kind, text string) (string, error) {
+		shown = append(shown, kind+": "+text)
+		return "", nil
+	}
+	failed := "info: Chaski could not be updated.\n\nchecksum download returned HTTP 404"
+
+	newManager().offer(t.Context(), prompt)
+	if len(shown) != 2 || !strings.HasPrefix(shown[0], "question: Chaski v1.1.0") || shown[1] != failed {
+		t.Fatalf("%q", shown)
+	}
+
+	// An update started on the welcome screen is reported without asking again.
+	shown = nil
+	m := newManager()
+	m.updating, m.finished = true, make(chan struct{})
+	go func() {
+		m.mu.Lock()
+		m.updating, m.done, m.message = false, true, "Update installed."
+		m.mu.Unlock()
+		close(m.finished)
+	}()
+	if got := m.wait(t.Context()); got != "Update installed." {
+		t.Fatalf("%q", got)
+	}
+	m.restart = true
+	if got := m.wait(t.Context()); got != "" || len(shown) != 0 {
+		t.Fatalf("%q %q", got, shown)
+	}
+
+	// Declining hides this version.
+	m = newManager()
+	m.offer(t.Context(), func(context.Context, string, string) (string, error) { return "", context.Canceled })
+	if m.view() != nil {
+		t.Fatal("a declined update is still offered")
 	}
 }
