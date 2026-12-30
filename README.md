@@ -25,8 +25,8 @@ Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` 
 - **Approvals & Credentials**: Configurable approval rules in the browser or Discord, plus secret forms (`request_credential`) the model never sees.
 - **Subagents, Background Jobs & Tasks**: Parallel subagents, background commands, scheduled reminders/tasks, and browser push notifications.
 - **Files, Wiki & Usage**: Edit diffs with undo, present-tense Git-tracked wiki, and per-model token/cache/speed stats.
-- **Office documents (plugin)**: Open PDF, Excel, Word, and PowerPoint files beside the chat, watch the agent change them, edit cells yourself, and undo any change. Run `chaski plugin install office`.
-- **Tools, MCP & Plugins**: Edit `system_prompt.md` and JSON tools in **Tools**, connect MCP servers, and install plugins (`chaski plugin install <id>` or drop into `data/plugins/`).
+- **Office documents (plugin)**: Open PDF, Excel, Word, and PowerPoint files beside the chat, watch the agent change them, edit cells yourself, and undo any change. Add it during setup or run `chaski plugin install office`.
+- **Tools, MCP & Plugins**: Edit `system_prompt.md` and JSON tools in **Tools**, connect MCP servers, and install plugins (`chaski plugin install <id>` or drop into `data/plugins/`). Plugins can add pages, and [panels beside the chat](plugins/README.md#a-panel-beside-a-chat).
 - **Groups Relay & Discord (Optional)**: Connect **Groups** (`#/groups`) to a self-hosted [chaski-relay](https://github.com/hnasheralneam/chaski-relay) server, or bridge a Discord channel with 1-to-1 threads.
 
 ## Office documents
@@ -34,7 +34,8 @@ Run the installer with `--help` for all options. Common env vars: `CHASKI_MODE` 
 Install **Office** from Tools > Official plugins, or with `chaski plugin install office`. Then click an attached document, or a link to one in an answer, to open it beside the chat. Select cells or text and choose **Ask Chaski** to ask about them.
 
 - The plugin needs Node.js 22.13 or newer on the server. The container image has it.
-- With LibreOffice on the server, slides and older formats show as pages, documents convert to PDF, and formulas are recalculated after a change. Without it, slides show as text, and Excel recalculates when it opens the file.
+- Ask for a presentation to get a PowerPoint file with a title slide, text, charts, tables, pictures, and speaker notes, or ask for changes to one you have. Charts and text stay editable in PowerPoint.
+- With LibreOffice on the server, slides and older formats show as pages, documents convert to PDF, and formulas are recalculated after a change. Without it, slides are drawn in the browser, which leaves out diagrams and effects, older formats do not show, and Excel recalculates when it opens the file.
 - The container image with LibreOffice has `-office` after its version. Install it with `CHASKI_IMAGE=ghcr.io/hnasheralneam/chaski:<version>-office`. An installation with its own `CHASKI_IMAGE` gets no automatic patches, so name the new version when you upgrade.
 - Attachments can be up to 100 MB. Documents over 64 MB can be downloaded, but the agent cannot change them.
 
@@ -67,7 +68,7 @@ Container installs read `~/chaski/.env` (apply changes with `~/chaski/compose up
 - `LITELLM_BASE_URL`, `LITELLM_MODEL`, `LITELLM_API_KEY` — optional OpenAI-compatible gateway instead of configuring in the UI.
 - `DATABASE_URL` — PostgreSQL URL (pre-set in container mode).
 - `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` — optional Discord bridge.
-- `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY` — optional `web_search` and `web_read` tools.
+- `SEARXNG_URL`, `FIRECRAWL_URL`, `FIRECRAWL_API_KEY` — optional `web_search` (falls back to DuckDuckGo) and `web_read` (falls back to direct fetch) tools.
 - `DESKTOP_VIEW_URL` — override desktop WebSocket URL (e.g. `wss://desktop.example.com`).
 
 Outside the container, Chaski requires [Pi](https://github.com/earendil-works/pi). The installer adds its standalone build, which needs no Node.js (on Alpine, the npm package). The `browser` tool is optional and needs Node.js: `npm install -g agent-browser && agent-browser install`.
@@ -130,7 +131,12 @@ For technical design details, see [ARCHITECTURE.md](ARCHITECTURE.md). For the te
 
 ## Releases & Updates
 
-Pushing a version tag (e.g. `v0.1.0`) tests and publishes Linux/macOS binaries and the container image. Settings → Updates shows available updates. To opt into daily automatic patch updates on Linux with systemd user timers, rerun the installer with `CHASKI_AUTO_PATCH=yes` (manage via `systemctl --user list-timers 'chaski-*-patch.timer'`).
+Pushing a version tag (e.g. `v0.1.0`) tests and publishes Linux/macOS binaries and the container image. Settings → Updates shows available updates. Turn on **Automatic patches** there to install patch releases (`v1.2.3` to `v1.2.4`, never `v1.3.0`) at night; Chaski restarts for them. It needs a versioned release that is not pinned, with update checks on.
+
+- **Direct**: Chaski installs patches itself after 03:00 local time, once no session is running, or when it next runs.
+- **Container**: a timer on the host (systemd, launchd, or cron) installs them after 04:00. The installer sets it up, and it does nothing while automatic patches are off. For an installation from before this setting existed, run the installer once more.
+- **Chaski Enterprise**: Enterprise updates the instances it manages. They never update themselves, and have no such setting.
+- `CHASKI_AUTO_PATCH=yes` or `no` for the installer makes the same choice, and replaces the one in Settings. With `yes`, a direct installation uses the host timer too, which restores the previous build when a patch does not start.
 
 ## License
 
