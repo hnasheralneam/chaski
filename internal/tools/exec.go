@@ -101,7 +101,21 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 	if a.Machine != "" {
 		return Output{Text: "[machine=" + a.Machine + "]\n" + job.text()}, nil
 	}
-	return Output{Text: job.text(), Shown: r.writtenDocument(ec.Workspace, started)}, nil
+	shown := r.writtenDocument(ec.Workspace, started)
+	var change *FileChange
+	if shown != "" {
+		if data, readErr := os.ReadFile(shown); readErr == nil {
+			change = &FileChange{Path: shown}
+			change.describe(nil, data)
+			change.After = ""
+			if r.blobs != nil {
+				if sha, putErr := r.blobs.Put(ctx, data, "application/octet-stream"); putErr == nil {
+					change.After = sha
+				}
+			}
+		}
+	}
+	return Output{Text: job.text(), Shown: shown, Change: change}, nil
 }
 
 func (r *Registry) checkJob(ec ExecContext, a executeArgs) (Output, error) {

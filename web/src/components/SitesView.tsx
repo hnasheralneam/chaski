@@ -55,6 +55,7 @@ function Preview({ site }: { site: Site }) {
   const [near, setNear] = useState(false);
   const [scale, setScale] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [canPreview, setCanPreview] = useState(false);
   const live = site.kind === 'static' && site.status === 'ready';
   useEffect(() => {
     const el = box.current;
@@ -68,11 +69,26 @@ function Preview({ site }: { site: Site }) {
     sized.observe(el);
     return () => { seen.disconnect(); sized.disconnect(); };
   }, [live]);
+  useEffect(() => {
+    if (!live || !near) {
+      setCanPreview(false);
+      return;
+    }
+    let cancelled = false;
+    fetch(site.preview_url, { method: 'HEAD', credentials: 'same-origin' })
+      .then((res) => {
+        if (cancelled) return;
+        const ct = res.headers.get('content-type') || '';
+        setCanPreview(res.ok && ct.includes('text/html'));
+      })
+      .catch(() => { if (!cancelled) setCanPreview(false); });
+    return () => { cancelled = true; };
+  }, [live, near, site.preview_url, site.updated_at]);
   const Icon = site.status === 'missing' ? MissingIcon : site.kind === 'server' ? ServerIcon : WebAssetIcon;
   return (
     <Box ref={box} aria-hidden sx={{ position: 'relative', aspectRatio: `${SHOT.width} / ${SHOT.height}`, borderRadius: '20px', overflow: 'hidden', bgcolor: m3Tokens.surfaceContainerHigh, display: 'grid', placeItems: 'center' }}>
       <ShapeIcon size={88}><Icon /></ShapeIcon>
-      {live && near && scale > 0 && (
+      {live && near && canPreview && scale > 0 && (
         <Box
           component="iframe" key={site.updated_at} src={site.preview_url} title="" sandbox="allow-scripts" tabIndex={-1} inert onLoad={() => setLoaded(true)}
           sx={{ position: 'absolute', top: 0, left: 0, border: 0, bgcolor: '#fff', pointerEvents: 'none', transformOrigin: '0 0', transition: `opacity ${motion.effects}` }}

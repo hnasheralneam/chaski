@@ -24,6 +24,18 @@ function read(): Saved {
   }
 }
 
+/** Whether two panel descriptors refer to the same panel. */
+export function samePanel(a: Panel | null, b: Panel | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'desktop': return true;
+    case 'plugin': return b.kind === 'plugin' && a.id === b.id;
+    case 'site': return b.kind === 'site' && a.siteId === b.siteId;
+    case 'document': return b.kind === 'document' && a.document.path === b.document.path && a.document.name === b.document.name;
+  }
+}
+
 /** What was beside a session in this browser, or undefined for a session not seen yet. */
 export function savedPanel(sessionId: string): SavedPanel | undefined {
   return read()[sessionId];

@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sync"
 
 	"chaski/internal/store"
 
@@ -43,8 +42,11 @@ type Store struct {
 	dir  string
 	db   *store.Store
 	urls dataURLs
-	// files is shared by those who store files, and held alone while unused ones are deleted.
-	files sync.RWMutex
+}
+
+// uploadDir is the folder of the uploads with a content hash, or a key of one.
+func (s *Store) uploadDir(sha string) string {
+	return filepath.Join(filepath.Dir(s.dir), "uploads", sha[:12])
 }
 
 func New(dir string, db *store.Store) *Store {
@@ -57,8 +59,6 @@ func Hash(data []byte) string {
 }
 
 func (s *Store) Put(ctx context.Context, data []byte, mime string) (string, error) {
-	s.files.RLock()
-	defer s.files.RUnlock()
 	sha := Hash(data)
 	path := filepath.Join(s.dir, sha)
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
@@ -204,8 +204,6 @@ func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (stor
 			return img, nil
 		}
 	}
-	s.files.RLock()
-	defer s.files.RUnlock()
 	uploads := filepath.Dir(s.uploadDir(Hash(nil)))
 	if err := os.MkdirAll(uploads, 0o700); err != nil {
 		return store.Attachment{}, err
@@ -237,8 +235,6 @@ func (s *Store) ReceiveFrom(ctx context.Context, r io.Reader, name string) (stor
 // saveOriginal keeps an upload as it arrived, under the uploads folder, so that the path the agent is told about is a
 // real file with its own name.
 func (s *Store) saveOriginal(ctx context.Context, data []byte, name string) (string, error) {
-	s.files.RLock()
-	defer s.files.RUnlock()
 	sha := Hash(data)
 	path := filepath.Join(s.uploadDir(sha), name)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {

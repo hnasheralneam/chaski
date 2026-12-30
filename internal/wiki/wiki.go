@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 type Commit struct {
@@ -26,12 +25,7 @@ type Manager struct {
 	// files guards the pages in the working tree. Readers share it, and a writer takes it alone only to read and
 	// replace a page, so listing or reading the wiki never waits for a commit.
 	files sync.RWMutex
-	// deleted hears the text of a page that was deleted, and when it was last written.
-	deleted func(content string, modified time.Time)
 }
-
-// OnDeleted sets what runs after a page is deleted. Set it before the manager is shared.
-func (m *Manager) OnDeleted(fn func(content string, modified time.Time)) { m.deleted = fn }
 
 func New(workspacePath string) (*Manager, error) {
 	dir := filepath.Join(workspacePath, "wiki")
@@ -136,34 +130,19 @@ func (m *Manager) replace(p string, change func(current string, exists bool) (st
 }
 
 func (m *Manager) Delete(slug string) error {
-	content, modified, err := m.remove(slug)
-	if !modified.IsZero() && m.deleted != nil { // the page is gone, even if the commit failed
-		m.deleted(content, modified)
-	}
-	return err
-}
-
-func (m *Manager) remove(slug string) (content string, modified time.Time, err error) {
 	m.change.Lock()
 	defer m.change.Unlock()
 	p, err := m.pagePath(slug)
 	if err != nil {
-		return "", time.Time{}, err
+		return err
 	}
 	m.files.Lock()
-	info, err := os.Stat(p)
-	var raw []byte
-	if err == nil {
-		raw, err = os.ReadFile(p)
-	}
-	if err == nil {
-		err = os.Remove(p)
-	}
+	err = os.Remove(p)
 	m.files.Unlock()
 	if err != nil {
-		return "", time.Time{}, err
+		return err
 	}
-	return string(raw), info.ModTime(), m.commit("wiki: delete " + slug)
+	return m.commit("wiki: delete " + slug)
 }
 
 // History returns human-only Git commit history for a wiki page (or all pages if slug is empty).

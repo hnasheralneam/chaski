@@ -26,6 +26,7 @@ const styles = {
   '& h3, & h4': { fontSize: 17 },
   '& ul, & ol': { pl: 3, my: 1.25 },
   '& li': { my: 0.5 },
+  '& li.task-list-item': { listStyle: 'none', ml: -2.2 },
   '& a': { color: m3Tokens.tertiary, textUnderlineOffset: '3px' },
   '& blockquote': { m: 0, my: 1.5, px: 2.25, py: 1.25, borderRadius: '6px 20px 20px 20px', bgcolor: m3Tokens.surfaceContainerLow, color: m3Tokens.onSurfaceVariant, '& > :first-of-type': { mt: 0 }, '& > :last-child': { mb: 0 } },
   '& hr': { border: 0, borderTop: `1px solid ${m3Tokens.outlineVariant}`, my: 2.5 },
@@ -41,15 +42,21 @@ function language(children: ReactNode): string {
 
 const InLink = createContext(false);
 
-/** Code in a line of text. The name of a file of the session opens it. */
+const SITE_PATH = /^\/s\/[a-z0-9][a-z0-9_-]*(?:\/[^\s]*)?\/?$/i;
+
+/** Code in a line of text. The name of a file of the session opens it, and published /s/... paths open in a new tab. */
 function InlineCode({ className, children }: { className?: string; children?: ReactNode }) {
   const documents = useContext(DocumentContext);
   const sessionId = useContext(MarkdownSession);
   const linked = useContext(InLink);
   // The code of a block ends with a line break.
   const name = typeof children === 'string' && !children.includes('\n') ? children : '';
-  const path = sessionId && !linked && name ? documents.find(name) : undefined;
   const code = <code className={className}>{children}</code>;
+  if (!linked && name && SITE_PATH.test(name.trim())) {
+    const href = name.trim();
+    return <a href={href} target="_blank" rel="noreferrer" title="Open published site">{code}</a>;
+  }
+  const path = sessionId && !linked && name ? documents.find(name) : undefined;
   if (!path) return code;
   return <a href={fileURL(sessionId!, path)} title="Open beside the chat" onClick={(e) => { e.preventDefault(); documents.open(path); }}>{code}</a>;
 }
@@ -86,7 +93,13 @@ function parseGraphic(children: ReactNode): { kind: GraphicKind; code: string } 
   const content = children.props.children;
   const raw = typeof content === 'string' ? content : Array.isArray(content) ? content.join('') : '';
   const code = raw.replace(/\n$/, '');
-  return code.trim() ? { kind, code } : null;
+  if (!code.trim()) return null;
+  // Tiny HTML snippets (such as a single <link> or <meta> tag) should stay readable code blocks.
+  if (kind === 'html') {
+    const looksVisual = /<!doctype|<html|<body|<svg|<canvas|<style|<div|<main|<section|<table|<form/i.test(code);
+    if (!looksVisual && code.split('\n').length < 4) return null;
+  }
+  return { kind, code };
 }
 
 // These stay the same objects, because React builds an element anew when its component is another function.

@@ -98,6 +98,7 @@ export function useSessions(
   const detailRequestRef = useRef(0);
   const loadOlderRequestRef = useRef(0);
   const lastPeerEventAtRef = useRef(0);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
   const [connected, setConnected] = useState(true);
 
   const nextPeerEventAt = useCallback(() => {
@@ -149,14 +150,48 @@ export function useSessions(
     try {
       const r = await api.listSessions(archivedRef.current);
       if (req !== sessionsRequestRef.current) return;
-      setSessions((r.sessions || []).sort(byRecent));
-      setApprovals(r.approvals ?? []);
+      const deleting = deletingIdsRef.current;
+      const list = deleting.size > 0
+        ? (r.sessions || []).filter((s) => !deleting.has(s.id))
+        : (r.sessions || []);
+      const nextApprovals = deleting.size > 0
+        ? (r.approvals ?? []).filter((a) => !deleting.has(a.session_id))
+        : (r.approvals ?? []);
+      setSessions(list.sort(byRecent));
+      setApprovals(nextApprovals);
       setLoaded(true);
     } catch (e) {
       if (req !== sessionsRequestRef.current) return;
       onError(e);
     }
   }, [onError]);
+
+  const removeFromState = useCallback((id: string) => {
+    detailCacheRef.current.delete(id);
+    setSessions((list) => {
+      const next = list.filter((s) => s.id !== id);
+      return next.length === list.length ? list : next;
+    });
+    setApprovals((list) => {
+      const next = list.filter((a) => a.session_id !== id);
+      return next.length === list.length ? list : next;
+    });
+    setDetail((d) => (d?.session.id === id ? null : d));
+  }, []);
+
+  const deleteSession = useCallback(async (id: string) => {
+    deletingIdsRef.current.add(id);
+    removeFromState(id);
+    try {
+      await api.deleteSession(id);
+    } catch (e) {
+      deletingIdsRef.current.delete(id);
+      await refreshSessions();
+      throw e;
+    } finally {
+      deletingIdsRef.current.delete(id);
+    }
+  }, [refreshSessions, removeFromState]);
 
   const refreshDetail = useCallback(async () => {
     clearTimeout(retryRef.current);
@@ -529,10 +564,14 @@ export function useSessions(
           else if (!active) return;
           queueDetail.schedule();
           return;
+        case 'pg_session_deleted':
+          if (ev.session_id) removeFromState(ev.session_id);
+          setNoticesVersion((v) => v + 1);
+          queueList.schedule();
+          if (active) queueDetail.schedule();
+          return;
         case 'pg_session_created':
         case 'pg_session_updated':
-        case 'pg_session_deleted':
-          if (ev.type === 'pg_session_deleted') setNoticesVersion((v) => v + 1);
           queueList.schedule();
           if (active && ev.type !== 'pg_session_created') queueDetail.schedule();
       }
@@ -564,7 +603,7 @@ export function useSessions(
       typingPruneTimers.current.clear();
       setPeerTyping({});
     };
-  }, [ready, refreshDetail, refreshSessions, nextPeerEventAt]);
+  }, [ready, refreshDetail, refreshSessions, removeFromState, nextPeerEventAt]);
 
-  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, preload, live, schedulesVersion, sitesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail };
+  return { sessions, approvals, loaded, detail, loadingOlder, loadOlder, loadError, preload, live, schedulesVersion, sitesVersion, settingsVersion, pluginsVersion, noticesVersion, peersVersion, peerStatusVersion, lastPeerMessage, lastPeerError, peerTyping, connected, refreshSessions, refreshDetail, deleteSession };
 }

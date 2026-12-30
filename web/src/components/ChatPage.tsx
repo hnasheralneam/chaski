@@ -6,7 +6,7 @@ import { usePending } from '../hooks/usePending';
 import { useViewActive, ViewActiveContext } from '../hooks/useViewActive';
 import { desktopUsage } from '../lib/desktop';
 import { baseName, canOpenDocument, isMarkdownFile, lastDocument, namedFile, openerFor, sessionFiles, type OpenDocument } from '../lib/documents';
-import { savePanel, savedPanel, type Panel } from '../lib/panels';
+import { samePanel, savePanel, savedPanel, type Panel } from '../lib/panels';
 import { lastPanelCall, panelPlugins } from '../lib/pluginPanels';
 import { siteUsage } from '../lib/sites';
 import { NEW_SESSION, appendDraft, readDraft, restoreDraft, writeDraft } from '../lib/drafts';
@@ -199,7 +199,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   useEffect(() => {
     if (!sessionId || panelSession !== sessionId) return;
     const panel: Panel | null = shownDocument ? { kind: 'document', document: shownDocument } : shownPlugin ? { kind: 'plugin', id: shownPlugin } : siteOpen ? { kind: 'site', siteId: chosenSite } : desktopOpen ? { kind: 'desktop' } : null;
-    if (panel) setLastPanel(panel);
+    if (panel) setLastPanel((prev) => (samePanel(prev, panel) ? prev : panel));
     savePanel(sessionId, { panel: panel ?? lastPanel, open: Boolean(panel) });
   }, [sessionId, panelSession, shownDocument, shownPlugin, siteOpen, chosenSite, desktopOpen, lastPanel]);
 

@@ -58,14 +58,14 @@ export function ApprovalCard({ approval, more, asker, onDecide }: Props) {
           {approval.subject}
         </Box>}
       </Box>
-      <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ px: 1.5, pt: approval.subject ? 0 : 1, pb: 1.5, '& .MuiButton-root': { flex: { xs: '1 1 auto', md: 'none' } } }}>
+      <Stack direction="row" flexWrap="wrap" alignItems="center" justifyContent="flex-end" gap={1} sx={{ px: 2.25, pt: approval.subject ? 0 : 1, pb: 1.5, '& .MuiButton-root': { flex: { xs: '1 1 auto', sm: 'none' } } }}>
         <InputBase
           value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tell Chaski why, or what to do instead" inputProps={{ 'aria-label': 'Note with your answer' }}
-          sx={{ flex: { xs: '1 1 100%', md: '1 1 200px' }, px: 1, fontSize: { xs: 16, md: 14 } }}
+          sx={{ flex: '1 1 100%', px: 1.25, py: 0.5, borderRadius: 2, bgcolor: m3Tokens.surface, fontSize: { xs: 16, md: 14 } }}
         />
         <Button variant="outlined" color="inherit" disabled={busy} onClick={() => decide('deny')}>Decline</Button>
-        {approval.can_always && <Button disabled={busy} onClick={() => decide('always')}>Always allow</Button>}
-        <Button disabled={busy} onClick={() => decide('session')}>Allow for this session</Button>
+        {approval.can_always && <Button variant="outlined" disabled={busy} onClick={() => decide('always')}>Always allow</Button>}
+        <Button variant="outlined" disabled={busy} onClick={() => decide('session')}>Allow for this session</Button>
         <Button variant="contained" disabled={busy} onClick={() => decide('allow')}>Allow once</Button>
       </Stack>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2.25, pb: 1.5, mt: -0.75 }}>

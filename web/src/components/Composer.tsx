@@ -198,12 +198,12 @@ export function Composer({ draftId, busy, locked = false, focusTick = 0, options
         </Stack>
         <Stack direction="row" alignItems="center" spacing={0.25} sx={{ ml: 'auto', flexShrink: 0 }}>
           {busy && (
-            <Tooltip title="Stop">
+            <Tooltip key="stop-tooltip" title="Stop">
               <IconButton aria-label="Stop" onClick={onStop} sx={{ width: 44, height: 40, borderRadius: '14px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer } }}><StopIcon fontSize="small" /></IconButton>
             </Tooltip>
           )}
           {(!busy || canSend) && (
-            <Tooltip title={sendLabel ? `${sendLabel} (Enter)` : busy ? '' : 'Send (Enter)'}>
+            <Tooltip key={busy ? 'send-busy-tooltip' : 'send-idle-tooltip'} title={sendLabel ? `${sendLabel} (Enter)` : busy ? '' : 'Send (Enter)'} disableFocusListener>
               <span>
                 {busy && !command ? (
                   <ButtonGroup variant="contained" disableElevation sx={{ ml: 0.5, height: 40, '& .MuiButton-root': { bgcolor: m3Tokens.accent, color: m3Tokens.onAccent, '&:hover': { bgcolor: m3Tokens.accent } }, '& > :first-of-type': { borderRadius: '20px 0 0 20px' }, '& > :last-of-type': { borderRadius: '0 20px 20px 0', px: 0.5, minWidth: 36 } }}>

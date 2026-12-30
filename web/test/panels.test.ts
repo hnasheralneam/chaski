@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { savePanel, savedPanel } from '../src/lib/panels.ts';
+import { samePanel, savePanel, savedPanel } from '../src/lib/panels.ts';
 
 test('the panel of a session is remembered after it is closed, for the latest sessions', (t) => {
   const kept = new Map<string, string>();
@@ -18,4 +18,22 @@ test('the panel of a session is remembered after it is closed, for the latest se
   assert.equal(savedPanel('s1')?.open, false);
   kept.set('chaski-panels', 'broken');
   assert.equal(savedPanel('s1'), undefined);
+});
+
+test('samePanel compares panels by value', () => {
+  assert.equal(samePanel(null, null), true);
+  assert.equal(samePanel(null, { kind: 'desktop' }), false);
+  assert.equal(samePanel({ kind: 'desktop' }, { kind: 'desktop' }), true);
+  assert.equal(samePanel({ kind: 'plugin', id: 'office' }, { kind: 'plugin', id: 'office' }), true);
+  assert.equal(samePanel({ kind: 'plugin', id: 'office' }, { kind: 'plugin', id: 'video' }), false);
+  assert.equal(samePanel({ kind: 'site', siteId: 'a' }, { kind: 'site', siteId: 'a' }), true);
+  assert.equal(samePanel({ kind: 'site', siteId: null }, { kind: 'site', siteId: 'a' }), false);
+  assert.equal(
+    samePanel({ kind: 'document', document: { path: '/a.pptx', name: 'a.pptx' } }, { kind: 'document', document: { path: '/a.pptx', name: 'a.pptx' } }),
+    true,
+  );
+  assert.equal(
+    samePanel({ kind: 'document', document: { path: '/a.pptx', name: 'a.pptx' } }, { kind: 'document', document: { path: '/b.pptx', name: 'b.pptx' } }),
+    false,
+  );
 });

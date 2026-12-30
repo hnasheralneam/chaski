@@ -49,12 +49,12 @@ export function UsageChart({ rows, days, order }: { rows: UsageRow[]; days: numb
 
   return (
     <Box>
-      {models.length > 1 && (
-        <Stack direction="row" flexWrap="wrap" columnGap={2} sx={{ mb: 1.5 }}>
+      {models.length >= 1 && (
+        <Stack role="list" aria-label="Models shown" direction="row" flexWrap="wrap" columnGap={2} sx={{ mb: 1.5 }}>
           {models.map((m) => (
-            <Stack key={m} direction="row" alignItems="center" spacing={0.75}>
-              <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: seriesColor(order, m) }} />
-              <Typography variant="caption" color="text.secondary">{m}</Typography>
+            <Stack key={m} role="listitem" direction="row" alignItems="center" spacing={0.75}>
+              <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: seriesColor(order, m) }} />
+              <Typography variant="caption" color="text.secondary">{m || 'Unknown'}</Typography>
             </Stack>
           ))}
         </Stack>

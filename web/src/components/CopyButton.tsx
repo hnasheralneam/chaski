@@ -15,7 +15,7 @@ export function CopyButton({ label, text }: { label: string; text: () => string 
   };
   return (
     <Tooltip title={copied ? 'Copied' : 'Copy'}>
-      <IconButton size="small" aria-label={label} onClick={copy} sx={{ color: 'text.secondary' }}>
+      <IconButton size="small" aria-label={copied ? 'Copied' : label} onClick={copy} sx={{ color: 'text.secondary' }}>
         {copied ? <CheckIcon sx={{ fontSize: 15 }} /> : <CopyIcon sx={{ fontSize: 15 }} />}
       </IconButton>
     </Tooltip>

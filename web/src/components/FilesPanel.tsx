@@ -30,10 +30,16 @@ function FileRow({ path, changes, session, onUndo }: { path: string; changes: Fi
         <ButtonBase onClick={() => setOpen(!open)} aria-expanded={open} sx={{ flex: 1, minWidth: 0, gap: 1, px: 1.5, minHeight: 44, justifyContent: 'flex-start' }}>
           <ChevronIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(90deg)' : 'none', transition: `transform ${motion.fast}` }} />
           <Typography title={path} sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 13, overflowWrap: 'anywhere', opacity: live.length ? 1 : 0.6 }}>{shortPath(path, session.workspace_path)}</Typography>
-          <ChangeCount added={live.reduce((n, c) => n + c.added, 0)} removed={live.reduce((n, c) => n + c.removed, 0)} />
+          {live.length > 0 && live.every((c) => c.diff === '(too large or not text)') && live.reduce((n, c) => n + c.added + c.removed, 0) === 0 ? (
+            <Typography component="span" variant="caption" color="text.secondary" sx={{ flexShrink: 0, fontFamily: mono }}>
+              {live.some((c) => !c.before) ? 'new file' : 'updated'}
+            </Typography>
+          ) : (
+            <ChangeCount added={live.reduce((n, c) => n + c.added, 0)} removed={live.reduce((n, c) => n + c.removed, 0)} />
+          )}
         </ButtonBase>
-        {documents.canOpen(path) && <Tooltip title="Open beside the chat"><IconButton size="small" aria-label={`Open ${path}`} onClick={() => documents.open(path)}><OpenIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>}
-        <Tooltip title="Download"><IconButton size="small" component="a" href={fileURL(session.id, path)} download aria-label={`Download ${path}`}><DownloadIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+        {documents.canOpen(path) && <Tooltip title="Open beside the chat"><IconButton size="small" aria-label={`Open ${shortPath(path, session.workspace_path)}`} onClick={() => documents.open(path)}><OpenIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>}
+        <Tooltip title="Download"><IconButton size="small" component="a" href={fileURL(session.id, path)} download aria-label={`Download ${shortPath(path, session.workspace_path)}`}><DownloadIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
       </Stack>
       <Collapse in={open} unmountOnExit>
         {[...changes].reverse().map((c, i) => (
@@ -80,13 +86,13 @@ export function FilesPanel({ open, session, onClose, onError }: Props) {
   const undo = (c: FileChange) => { api.undoChange(c).catch(onError).then(load); };
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 620 }, bgcolor: m3Tokens.surface } } }}>
+    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { 'aria-label': 'Changed files', sx: { width: { xs: '100%', sm: 620 }, bgcolor: m3Tokens.surface } } }}>
       <Stack direction="row" alignItems="center" sx={{ pl: 3, pr: 1.5, height: 76, flexShrink: 0 }}>
         <Typography variant="h5" sx={{ flex: 1 }}>Changed files</Typography>
         <IconButton aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
       </Stack>
       <Box sx={{ overflow: 'auto', flex: 1, px: 1.5, pb: 1.5 }}>
-        {changes && files.size === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 2 }}>Chaski has not edited any files in this session. Changes made by commands are not tracked here.</Typography>}
+        {changes && files.size === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 2 }}>No file changes recorded in this session yet.</Typography>}
         <Box sx={segmented}>{[...files].map(([path, list]) => <FileRow key={path} path={path} changes={list} session={session} onUndo={undo} />)}</Box>
       </Box>
     </Drawer>

@@ -42,12 +42,23 @@ const KIND_LABEL: Record<string, string> = {
   'user/message': 'You', 'assistant/message': 'Chaski', 'tool/call': 'Tool call', 'tool/result': 'Tool output', 'compaction/summary': 'Summary',
 };
 
+function cleanSnippet(part: string): string {
+  return part
+    .replace(/\|?[\s:]*-{3,}[\s:]*(\|[\s:]*-{3,}[\s:]*)*\|?/g, ' ')
+    .replace(/\s*\|\s*/g, ' · ')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/(?:\s*·\s*){2,}/g, ' · ')
+    .replace(/^\s*·\s*|\s*·\s*$/g, '')
+    .trim();
+}
+
 /** Renders ts_headline output as text: only its <b> markers become elements, everything else stays escaped. */
 function Snippet({ text }: { text: string }) {
   return (
     <>
       {text.split(/<b>(.*?)<\/b>/gs).map((part, i) =>
-        i % 2 ? <Box key={i} component="mark" sx={{ color: m3Tokens.onAccent, bgcolor: m3Tokens.accent, borderRadius: 1, px: 0.25 }}>{part}</Box> : part)}
+        i % 2 ? <Box key={i} component="mark" sx={{ color: m3Tokens.onAccent, bgcolor: m3Tokens.accent, borderRadius: 1, px: 0.25 }}>{cleanSnippet(part)}</Box> : cleanSnippet(part))}
     </>
   );
 }
@@ -128,7 +139,9 @@ function Palette({ commands, sessions, currentId, onClose, onSelect }: Omit<Prop
     .map((s) => ({ id: `session-${s.id}`, group: query ? 'Sessions' : 'Recent sessions', content: <Row Icon={ChatIcon} label={s.title} />, run: () => onSelect(s.id) }));
   // Message results arrive last and stay below the rest, so the highlighted row never moves under the user.
   const fresh = result?.q === query ? result : null;
-  const hitItems: Item[] = (fresh?.hits ?? []).map((h) => ({ id: `hit-${h.session_id}-${h.seq}`, group: 'Messages', content: <Hit hit={h} />, run: () => onSelect(h.session_id, h.seq) }));
+  const hitItems: Item[] = (fresh?.hits ?? [])
+    .filter((h) => h.kind !== 'tool/call')
+    .map((h) => ({ id: `hit-${h.session_id}-${h.seq}`, group: 'Messages', content: <Hit hit={h} />, run: () => onSelect(h.session_id, h.seq) }));
   const items = query ? [...commandItems, ...settingItems, ...sessionItems, ...hitItems] : [...sessionItems, ...commandItems];
   const active = Math.min(cursor, items.length - 1);
 

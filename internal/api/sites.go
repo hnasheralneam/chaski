@@ -602,7 +602,11 @@ func serveSiteFiles(w http.ResponseWriter, r *http.Request, site store.Site, res
 		raw, err := io.ReadAll(io.LimitReader(f, maxHTMLInject+1))
 		if err == nil && int64(len(raw)) <= maxHTMLInject {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write(injectBaseTag(raw, baseHref))
+			out := injectBaseTag(raw, baseHref)
+			if strings.HasPrefix(baseHref, "/s/") {
+				out = injectPreviewStorageShim(out)
+			}
+			_, _ = w.Write(out)
 			return
 		}
 	}
@@ -622,6 +626,21 @@ func injectBaseTag(html []byte, baseHref string) []byte {
 		return out
 	}
 	return append(tag, html...)
+}
+
+// previewStorageShim keeps sandboxed /s/ previews (opaque origin, no allow-same-origin) from throwing
+// SecurityError when app scripts access localStorage or sessionStorage.
+var previewStorageShim = []byte(`<script>(function(){function make(){var m=Object.create(null);return{get length(){return Object.keys(m).length},key:function(i){return Object.keys(m)[i]??null},getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[String(k)]=String(v)},removeItem:function(k){delete m[String(k)]},clear:function(){m=Object.create(null)}}}["localStorage","sessionStorage"].forEach(function(n){try{var s=window[n];s.getItem("__chaski_probe__")}catch(e){try{Object.defineProperty(window,n,{value:make(),configurable:true})}catch(_){}}})})();</script>`)
+
+func injectPreviewStorageShim(html []byte) []byte {
+	if loc := headTagRe.FindIndex(html); loc != nil {
+		out := make([]byte, 0, len(html)+len(previewStorageShim))
+		out = append(out, html[:loc[1]]...)
+		out = append(out, previewStorageShim...)
+		out = append(out, html[loc[1]:]...)
+		return out
+	}
+	return append(append([]byte(nil), previewStorageShim...), html...)
 }
 
 func (s *Server) serveProxySite(w http.ResponseWriter, r *http.Request, site store.Site, rest string) {

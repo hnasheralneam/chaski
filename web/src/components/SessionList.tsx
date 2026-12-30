@@ -27,8 +27,6 @@ interface Props {
   actions: SessionActions;
   /** Custom pixel width when docked on desktop. */
   width?: number;
-  /** Render inside a floating rounded container (desktop). */
-  docked?: boolean;
 }
 
 const toggle = { minHeight: 36, width: 36, p: 0, borderRadius: '18px', '&:not(.Mui-selected)': { bgcolor: 'transparent' } };
@@ -39,7 +37,7 @@ function savedGrouping(): Grouping {
   try { return localStorage.getItem(GROUPING) === 'project' ? 'project' : 'day'; } catch { return 'day'; }
 }
 
-export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions, width, docked }: Props) {
+export function SessionList({ sessions, approvals, loaded, activeId, showArchived, onToggleArchived, onSelect, actions, width }: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; session: Session } | null>(null);
 
   const [grouping, setGrouping] = useState(savedGrouping);
@@ -58,15 +56,9 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
       sx={{
         width: width ?? 280,
         maxWidth: width !== undefined ? 'min(520px, calc(100vw - 420px))' : undefined,
-        height: docked ? 'calc(100% - 24px)' : '100%',
+        height: '100%',
         minHeight: 0,
         flexShrink: { xs: 1, md: 0 },
-        ...(docked && {
-          my: 1.5,
-          borderRadius: '28px',
-          bgcolor: m3Tokens.surfaceContainerLow,
-          overflow: 'hidden',
-        }),
       }}
     >
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ pl: 2.5, pr: 1.5, height: 76, flexShrink: 0 }}>
@@ -93,7 +85,7 @@ export function SessionList({ sessions, approvals, loaded, activeId, showArchive
         {groups.map((g) => (
           <Box component="li" key={g.key} sx={{ listStyle: 'none', pb: 1 }}>
             <Box component="ul" sx={{ p: 0 }}>
-              <ListSubheader title={g.hint} sx={{ bgcolor: m3Tokens.surfaceContainerLow, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
+              <ListSubheader title={g.hint} sx={{ bgcolor: m3Tokens.canvas, color: 'text.secondary', lineHeight: '32px', px: 1.5, fontSize: 13, fontWeight: 600, ...rounded }}>
                 {g.label}
               </ListSubheader>
               {g.items.map((s) => (

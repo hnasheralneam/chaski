@@ -40,7 +40,7 @@ function nearestEffort(want: string, offered: Choice[]): string {
 }
 
 const APPROVALS: Choice[] = [
-  { value: 'ask', label: 'Ask first', hint: 'Pushes, deletions, secrets and more need your approval' },
+  { value: 'ask', label: 'Ask first', hint: 'Workspace edits run automatically; pushes, deletions, secrets and more ask first' },
   { value: 'plan', label: 'Plan mode', hint: 'Read-only exploration; writes and commands stay off until you approve a plan' },
   { value: 'full', label: 'Full access', hint: 'Nothing is asked; rules that deny still apply' },
 ];

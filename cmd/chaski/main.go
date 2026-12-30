@@ -186,7 +186,6 @@ func main() {
 		}
 	}
 	bl := blobs.New(filepath.Join(cfg.Workspace.Path, ".chaski", "blobs"), st)
-	bl.DeleteUnused(w)
 	llmClient.Images, llmClient.Endpoints = bl.DataURL, cfg.Endpoint
 	watchContextLimits(ctx, cfg, st)
 	reg := tools.NewRegistry(cfg, st, w, bl)

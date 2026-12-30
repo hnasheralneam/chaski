@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Box, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import UsageIcon from '@mui/icons-material/BarChart';
 import { api } from '../api';
 import { useViewActive } from '../hooks/useViewActive';
@@ -21,10 +21,10 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Grid({ head, rows, onRow }: { head: string[]; rows: ReactNode[][]; onRow?: (index: number) => void }) {
+function Grid({ head, tips, rows, onRow }: { head: string[]; tips?: Record<string, string>; rows: ReactNode[][]; onRow?: (index: number) => void }) {
   return (
     <Table size="small" sx={{ '& td, & th': { px: 1, borderColor: m3Tokens.outlineVariant, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }, '& th': { color: 'text.secondary', fontSize: 12 }, '& tr:last-child td': { borderBottom: 0 }, '& td:first-of-type': { maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' } }}>
-      <TableHead><TableRow>{head.map((h, i) => <TableCell key={h} align={i ? 'right' : 'left'}>{h}</TableCell>)}</TableRow></TableHead>
+      <TableHead><TableRow>{head.map((h, i) => <TableCell key={h} align={i ? 'right' : 'left'}>{tips?.[h] ? <Tooltip title={tips[h]}><span>{h}</span></Tooltip> : h}</TableCell>)}</TableRow></TableHead>
       <TableBody>
         {rows.map((cells, r) => (
           <TableRow key={r} hover={Boolean(onRow)} tabIndex={onRow ? 0 : undefined} onClick={onRow && (() => onRow(r))} onKeyDown={(e) => e.key === 'Enter' && onRow?.(r)} sx={{ cursor: onRow ? 'pointer' : undefined }}>
@@ -59,12 +59,20 @@ export function UsageView({ modelNames, onOpen, onError }: Props) {
   const sum = (key: 'calls' | 'prompt_tokens' | 'cached_tokens' | 'completion_tokens') => models.reduce((n, m) => n + m[key], 0);
   const totals = { prompt_tokens: sum('prompt_tokens'), cached_tokens: sum('cached_tokens') };
   const plain = [m3Tokens.surfaceContainerLow, m3Tokens.onSurface];
-  const tiles: [string, string, string[]][] = [
-    ['Tokens read', compactNumber(totals.prompt_tokens), [m3Tokens.primaryContainer, m3Tokens.onPrimaryContainer]],
-    ['From cache', cached(totals), [m3Tokens.secondaryContainer, m3Tokens.onSecondaryContainer]],
-    ['Tokens written', compactNumber(sum('completion_tokens')), plain],
-    ['Model calls', sum('calls').toLocaleString(), plain],
+  const tiles: [string, string, string, string[]][] = [
+    ['Tokens read', compactNumber(totals.prompt_tokens), 'Words and context sent to AI models', [m3Tokens.primaryContainer, m3Tokens.onPrimaryContainer]],
+    ['From cache', cached(totals), 'Reused context (faster replies)', [m3Tokens.secondaryContainer, m3Tokens.onSecondaryContainer]],
+    ['Tokens written', compactNumber(sum('completion_tokens')), 'Words generated in replies', plain],
+    ['Model calls', sum('calls').toLocaleString(), 'Total requests across chats', plain],
   ];
+  const speedTips: Record<string, string> = {
+    'First token': 'Time until the reply started appearing',
+    Read: 'Words and context sent to the model',
+    Reading: 'How fast the model read your prompt (tokens per second)',
+    Written: 'Words generated in the reply',
+    Writing: 'How fast the model generated the reply (tokens per second)',
+    Cached: 'Share of prompt context reused from an earlier turn',
+  };
 
   return (
     <Page
@@ -75,14 +83,18 @@ export function UsageView({ modelNames, onOpen, onError }: Props) {
         </ToggleButtonGroup>
       )}
     >
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        A summary of AI activity and response speed across your chats. A{' '}<strong>token</strong>{' '}is roughly three-quarters of a word. Chaski does not calculate billing here — check your model provider for any charges, or ignore cost if you run local models.
+      </Typography>
       {usage && models.length === 0 && <EmptyState icon={<UsageIcon />} title="Nothing to count yet">No model calls in the last {days} days.</EmptyState>}
       {usage && models.length > 0 && (
         <>
           <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
-            {tiles.map(([label, value, [bg, ink]]) => (
+            {tiles.map(([label, value, hint, [bg, ink]]) => (
               <Box key={label} sx={{ px: 2.5, py: 2, borderRadius: 6, bgcolor: bg, color: ink }}>
-                <Typography variant="body2">{label}</Typography>
+                <Typography variant="body2" fontWeight={500}>{label}</Typography>
                 <Typography sx={{ fontSize: { xs: 30, md: 38 }, fontWeight: 650, lineHeight: 1.2, ...rounded }}>{value}</Typography>
+                <Typography variant="caption" sx={{ opacity: 0.78, display: 'block', mt: 0.25 }}>{hint}</Typography>
               </Box>
             ))}
           </Box>
@@ -90,12 +102,25 @@ export function UsageView({ modelNames, onOpen, onError }: Props) {
           <Card title="Models, with median speeds">
             <Grid
               head={['Model', 'Calls', 'Read', 'Cached', 'Written', 'First token', 'Reading', 'Writing']}
-              rows={models.map((m) => [m.model, m.calls.toLocaleString(), compactNumber(m.prompt_tokens), cached(m), compactNumber(m.completion_tokens), duration(m.ttft_ms), `${compactNumber(Math.round(m.prefill_tps))} tok/s`, `${Math.round(m.decode_tps)} tok/s`])}
+              tips={speedTips}
+              rows={models.map((m) => [
+                m.model && m.model !== 'unknown'
+                  ? m.model
+                  : <Tooltip title="Recorded without a model name (for example, from an older version or unlabelled backend)"><span>Unknown / legacy</span></Tooltip>,
+                m.calls.toLocaleString(),
+                compactNumber(m.prompt_tokens),
+                cached(m),
+                compactNumber(m.completion_tokens),
+                duration(m.ttft_ms),
+                `${compactNumber(Math.round(m.prefill_tps))} tok/s`,
+                `${Math.round(m.decode_tps)} tok/s`,
+              ])}
             />
           </Card>
           <Card title="Slowest calls">
             <Grid
               head={['Session', 'Total', 'First token', 'Read', 'Cached', 'Written', 'When']}
+              tips={speedTips}
               rows={(usage.slowest ?? []).map((c) => [c.title, duration(c.total_ms), duration(c.ttft_ms), compactNumber(c.prompt_tokens), cached(c), compactNumber(c.completion_tokens), clock(c.created_at)])}
               onRow={(i) => { const c = usage.slowest![i]; onOpen(c.session_id, c.seq); }}
             />
@@ -103,6 +128,7 @@ export function UsageView({ modelNames, onOpen, onError }: Props) {
           <Card title="Largest sessions">
             <Grid
               head={['Session', 'Calls', 'Read', 'Cached', 'Written']}
+              tips={speedTips}
               rows={(usage.sessions ?? []).map((s) => [s.title, s.calls, compactNumber(s.prompt_tokens), cached(s), compactNumber(s.completion_tokens)])}
               onRow={(i) => onOpen(usage.sessions![i].session_id)}
             />

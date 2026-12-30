@@ -27,7 +27,7 @@ function cells(table: HTMLTableElement | null): string {
 export function MarkdownTable({ children }: { children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   return (
-    <Box sx={{ mt: 2, mb: 0.5, '& .copy': { opacity: 0 }, '&:hover .copy, & .copy:focus-within': { opacity: 1 }, '@media (hover: none)': { '& .copy': { opacity: 1 } } }}>
+    <Box sx={{ mt: 2, mb: 0.5, '& .copy': { opacity: 0.6, transition: 'opacity 150ms' }, '&:hover .copy, & .copy:focus-within': { opacity: 1 }, '@media (hover: none)': { '& .copy': { opacity: 1 } } }}>
       <Box ref={box} tabIndex={0} role="region" aria-label="Table" sx={styles}><table>{children}</table></Box>
       <Box className="copy" sx={{ display: 'flex', justifyContent: 'flex-end', height: 28 }}>
         <CopyButton label="Copy table" text={() => cells(box.current?.querySelector('table') ?? null)} />

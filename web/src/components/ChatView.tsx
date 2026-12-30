@@ -421,13 +421,13 @@ export function ChatView({ detail, events, live, focusSeq, showThinking, models,
         </Stack>
       </Box>
       <QuestionRail questions={questions} current={current} onJump={jumpToQuestion} />
-      <Box sx={{ position: 'absolute', bottom: 12, left: 0, right: 0, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+      <Box sx={{ position: 'absolute', bottom: 12, right: 12, display: 'flex', justifyContent: 'flex-end', pointerEvents: 'none', zIndex: 2 }}>
         <Zoom in={showJump} unmountOnExit>
           <Fab
             size="small"
             aria-label="Jump to latest"
             onClick={() => jumpTo({ key: 'end' })}
-            sx={{ pointerEvents: showJump ? 'auto' : 'none', width: 56, borderRadius: '20px', bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer }, '&:active': { borderRadius: '10px' } }}
+            sx={{ pointerEvents: showJump ? 'auto' : 'none', width: 38, height: 38, borderRadius: '14px', boxShadow: 2, bgcolor: m3Tokens.secondaryContainer, color: m3Tokens.onSecondaryContainer, '&:hover': { bgcolor: m3Tokens.secondaryContainer }, '&:active': { borderRadius: '10px' } }}
           >
             <DownIcon fontSize="small" />
           </Fab>

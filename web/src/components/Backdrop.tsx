@@ -65,8 +65,8 @@ export function Backdrop({ source, children }: { source: Exclude<BackdropSource,
       )}
       {/* Darkens the middle enough for white text, even over snow. */}
       {picture && <Box aria-hidden sx={{ position: 'absolute', inset: 0, zIndex: -1, background: 'radial-gradient(ellipse at 50% 42%, rgba(0,0,0,.5) 0%, rgba(0,0,0,.46) 45%, rgba(0,0,0,.12) 100%)' }} />}
-      {children}
-      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ position: 'absolute', right: 12, bottom: 12, maxWidth: 'calc(100% - 24px)', minHeight: 40, pl: caption ? 2 : 0.5, pr: 0.5, borderRadius: '20px', bgcolor: m3Tokens.surfaceContainerHigh, color: m3Tokens.onSurfaceVariant }}>
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>{children}</Box>
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ flexShrink: 0, alignSelf: 'flex-end', mr: 1.5, mb: 1.25, mt: 0.5, maxWidth: 'calc(100% - 24px)', minHeight: 36, pl: caption ? 2 : 0.5, pr: 0.5, borderRadius: '18px', bgcolor: m3Tokens.surfaceContainerHigh, color: m3Tokens.onSurfaceVariant }}>
         {caption && (
           <Typography variant="caption" noWrap role={state === 'failed' ? 'status' : undefined} title={picture && state !== 'failed' ? `${picture.title}\n${picture.credit}` : undefined} sx={{ minWidth: 0 }}>
             {picture?.link && state !== 'failed' ? <Link href={picture.link} target="_blank" rel="noreferrer" color="inherit" underline="hover">{caption}</Link> : caption}

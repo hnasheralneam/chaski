@@ -26,7 +26,7 @@ const KEY = 'chaski-appearance';
 const HEX = /^#[0-9a-f]{6}$/i;
 /** The built-in marigold: what a style starts from until a color is chosen. */
 export const BASE_COLOR = '#F0BF5A';
-const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR, hidden: [] };
+const DEFAULTS: Appearance = { color: 'chaski', style: 'soft', backdrop: 'off', daily: false, pictureColor: BASE_COLOR, hidden: ['usage'] };
 
 function normalize(raw: Partial<Appearance & { picture_color?: string }>): Appearance {
   const a: Appearance = {

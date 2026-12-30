@@ -128,7 +128,13 @@ export const ToolStepRow = memo(function ToolStepRow({ step, running, live, work
           sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1, px: 1.25, height: 38, borderRadius: '19px', transition: `border-radius ${motion.fast}`, '&:hover, &.Mui-focusVisible': { bgcolor: m3Tokens.surfaceContainerLow }, '&:active': { borderRadius: '10px' } }}
         >
           <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0 }}>
-            {isDeveloper ? step.name : (FRIENDLY_TOOL_NAMES[step.name] ?? step.name.replace(/_/g, ' '))}
+            {isDeveloper
+              ? step.name
+              : step.name === 'execute' && asking
+                ? 'Wants to run a command'
+                : step.name === 'execute' && pending
+                  ? 'Running a command'
+                  : (FRIENDLY_TOOL_NAMES[step.name] ?? step.name.replace(/_/g, ' '))}
           </Typography>
           <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'left', fontFamily: mono, fontSize: 12.5, color: 'text.secondary' }}>
             {summarizeArgs(step.args, workspace)}

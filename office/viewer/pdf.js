@@ -7,7 +7,14 @@ import { h } from './dom.js';
 globalThis.pdfjsWorker = worker;
 GlobalWorkerOptions.workerSrc = 'inline';
 
-const MAX_PIXELS = 16e6;
+const MAX_PIXELS = 6e6;
+
+function releaseCanvases(el) {
+  for (const c of el.querySelectorAll('canvas')) {
+    c.width = 0;
+    c.height = 0;
+  }
+}
 
 /** Shows a PDF. Pages are drawn when they come near the window, and let go when they are far away. */
 export async function showPdf(root, bytes, ui, keep) {
@@ -58,17 +65,19 @@ export async function showPdf(root, bytes, ui, keep) {
     const base = page.getViewport({ scale: 1 });
     if (base.width !== p.size.width || base.height !== p.size.height) { p.size = base; layout(); }
     const viewport = page.getViewport({ scale: scale() });
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (viewport.width * viewport.height)));
+    const ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(MAX_PIXELS / (viewport.width * viewport.height)));
     const canvas = h('canvas', { width: Math.floor(viewport.width * ratio), height: Math.floor(viewport.height * ratio), role: 'img', 'aria-label': `${Unit} ${p.n}` });
     const layer = h('div', { class: 'textLayer' });
     p.render?.cancel();
     p.render = page.render({ canvas, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
-    try { await p.render.promise; } catch { if (p.state === wanted) p.state = ''; return; }
-    if (closed || p.state !== wanted) return;
+    try { await p.render.promise; } catch { canvas.width = 0; canvas.height = 0; if (p.state === wanted) p.state = ''; return; }
+    if (closed || p.state !== wanted) { canvas.width = 0; canvas.height = 0; return; }
+    releaseCanvases(p.el);
     p.el.replaceChildren(canvas, layer);
     setLayerDimensions(layer, viewport);
     const text = new TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport });
-    await text.render();
+    try { await text.render(); } catch { return; }
+    if (closed || p.state !== wanted) return;
     if (query) {
       for (const d of text.textDivs) {
         if (d.textContent.toLowerCase().includes(query)) d.classList.add('hit');
@@ -81,7 +90,7 @@ export async function showPdf(root, bytes, ui, keep) {
       const p = pages[Number(e.target.dataset.page) - 1];
       p.near = e.isIntersecting;
       if (p.near) void draw(p);
-      else { p.render?.cancel(); p.state = ''; p.el.replaceChildren(); }
+      else { p.render?.cancel(); p.state = ''; releaseCanvases(p.el); p.el.replaceChildren(); }
     }
   }, { root: scroll, rootMargin: '100% 0px' });
 
@@ -375,6 +384,20 @@ export async function showPdf(root, bytes, ui, keep) {
       return { where: `${unit} ${current}`, quote: picked };
     },
     keep: () => ({ page: current, top: scroll.scrollTop, zoom, side: showSide }),
-    close: () => { closed = true; unbind(); unbindPinch(); near.disconnect(); small.disconnect(); resized.disconnect(); void task.destroy(); },
+    close: () => {
+      closed = true;
+      unbind();
+      unbindPinch();
+      near.disconnect();
+      small.disconnect();
+      resized.disconnect();
+      for (const p of pages) {
+        p.render?.cancel();
+        releaseCanvases(p.el);
+      }
+      releaseCanvases(thumbs);
+      try { void doc.cleanup(); } catch { /* ignore */ }
+      void task.destroy();
+    },
   };
 }

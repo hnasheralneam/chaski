@@ -132,14 +132,18 @@ function RailItem({ label, Icon, selected, badge = 0, mark, onClick }: { label: 
       aria-label={markedLabel(label, mark)}
       title={mark && mark[0].toUpperCase() + mark.slice(1)}
       sx={{
-        flexDirection: 'column', gap: 0.5, width: 76, py: 0.5, borderRadius: 3,
+        flexDirection: 'column', gap: 0.25, width: 76, py: 0.35, borderRadius: 3,
         color: selected ? m3Tokens.onSurface : m3Tokens.onSurfaceVariant,
         '&:hover .pill, &.Mui-focusVisible .pill': { bgcolor: selected ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainerHighest },
         '&:active .pill': { borderRadius: '10px' },
       }}
     >
-      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 34, borderRadius: '17px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
-        <Badge variant={mark ? 'dot' : 'standard'} badgeContent={mark ? 1 : badge} color="primary"><Icon sx={{ fontSize: 22 }} /></Badge>
+      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 30, borderRadius: '15px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
+        {mark || badge > 0 ? (
+          <Badge variant={mark ? 'dot' : 'standard'} badgeContent={mark ? 1 : badge} color="primary"><Icon sx={{ fontSize: 21 }} /></Badge>
+        ) : (
+          <Icon sx={{ fontSize: 21 }} />
+        )}
       </Box>
       <Typography variant="caption" fontWeight={selected ? 700 : 500} sx={rounded}>{label}</Typography>
     </ButtonBase>
@@ -153,9 +157,9 @@ export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, 
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} mark={markFor(d.view, { needsAttention, updateReady })} onClick={() => onNavigate(d.view)} />
   ));
   return (
-    <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 2, gap: 1.25, overflowY: 'auto', scrollbarWidth: 'none' }}>
+    <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 1.25, gap: 0.5, overflowY: 'auto', scrollbarWidth: 'thin' }}>
       <Tooltip title="New session" placement="right">
-        <Fab color="primary" aria-label="New session" onClick={onNew} sx={{ flexShrink: 0, borderRadius: '18px', mb: 1.5, '&:hover': { borderRadius: '28px' }, '&:active': { borderRadius: '12px' }, '& svg': { transition: `transform ${motion.spatial}` }, '&:hover svg': { transform: 'rotate(90deg)' } }}>
+        <Fab color="primary" aria-label="New session" onClick={onNew} sx={{ flexShrink: 0, borderRadius: '18px', mb: 0.75, '&:hover': { borderRadius: '28px' }, '&:active': { borderRadius: '12px' }, '& svg': { transition: `transform ${motion.spatial}` }, '&:hover svg': { transform: 'rotate(90deg)' } }}>
           <AddIcon />
         </Fab>
       </Tooltip>

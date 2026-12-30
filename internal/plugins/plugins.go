@@ -56,7 +56,7 @@ type loaded struct {
 
 var (
 	idPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
-	extPattern      = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
+	extPattern      = regexp.MustCompile(`^\.[a-z0-9]{1,10}(\.[a-z0-9]{1,10})?$`)
 	toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 

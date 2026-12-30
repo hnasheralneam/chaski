@@ -42,8 +42,6 @@ type Store struct {
 	pool *pgxpool.Pool
 	dsn  string
 	logs logCache
-	// unlinked hears which stored files a removal may have left unused.
-	unlinked func(context.Context, FileRefs)
 }
 
 // SessionMeta is a session without its request header, which is large and only a model request needs.
@@ -392,25 +390,15 @@ func (s *Store) UpdateSessionHeader(ctx context.Context, id uuid.UUID, header *c
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
-	var refs FileRefs
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// The lock keeps new events out between reading what the session mentions and deleting it.
-		if err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE id = $1 FOR UPDATE`, id).Scan(&id); err != nil {
-			return err
-		}
-		var err error
-		if refs, err = sessionFileRefs(ctx, tx, id); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id)
-		return err
-	})
+	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
 	s.logs.forget(id)
 	s.notify(ctx, "session_deleted", id)
-	s.reportUnlinked(ctx, refs)
 	return nil
 }
 

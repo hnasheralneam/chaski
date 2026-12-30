@@ -267,4 +267,6 @@ async function draw() {
 
 const equal = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+window.addEventListener('pagehide', () => { shown?.view.close(); shown = null; });
+
 if (chaski.file) { chaski.onFile(() => void draw()); void draw(); } else welcome();

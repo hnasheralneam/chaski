@@ -144,7 +144,7 @@ export function App() {
     [boot],
   );
   const live = useSessions(auth === 'ready', sessionId, showArchived, onError, initialSessions, focus?.id === sessionId ? focus.seq : undefined);
-  const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail } = live;
+  const { sessions, approvals, loaded, detail, connected, refreshSessions, refreshDetail, deleteSession } = live;
 
   const { notices, unread, refresh: refreshNotices, markRead, dismiss: dismissNotices, restore: restoreNotices } = useNotices(auth === 'ready', live.noticesVersion, view === 'chat' ? sessionId : null, onError, boot?.notices ?? null);
 
@@ -285,10 +285,9 @@ export function App() {
     const s = deleting;
     setDeleting(null);
     if (!s) return;
-    await api.deleteSession(s.id);
     clearDraft(s.id);
     if (s.id === sessionId) navigate('chat', null);
-    await refreshSessions();
+    await deleteSession(s.id);
   });
 
   const confirmRename = () => attempt(async () => {
@@ -489,7 +488,7 @@ export function App() {
   const sessionSidebar = useSidebarWidth(SESSION_SIDEBAR_KEY, SESSION_SIDEBAR_MIN, SESSION_SIDEBAR_MAX);
   const sessionWidth = sessionSidebar.width ?? SESSION_SIDEBAR_DEFAULT;
   const list = (
-    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} width={isMobile ? undefined : sessionWidth} docked={!isMobile} />
+    <SessionList sessions={sessions} approvals={approvals} loaded={loaded} activeId={sessionId} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} onSelect={(id) => openSession(id)} actions={actions} width={isMobile ? undefined : sessionWidth} />
   );
   const shownEvents = useMemo(() => activeEvents(detail?.events ?? []), [detail?.events]);
   const { models, labels: modelLabels, hints: modelHints } = useMemo(() => modelChoices(config?.settings, config?.endpoints ?? []), [config]);

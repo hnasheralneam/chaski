@@ -4,10 +4,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
+
+func hasExtension(name string, exts []string) bool {
+	lower := strings.ToLower(name)
+	for _, ext := range exts {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
 
 // maxScanEntries and maxScanTime bound the search for documents in a large workspace.
 const (
@@ -44,7 +53,7 @@ func (r *Registry) writtenDocument(root string, since time.Time) string {
 				dirs = append(dirs, path)
 				continue
 			}
-			if e.Type()&fs.ModeType != 0 || !slices.Contains(exts, strings.ToLower(filepath.Ext(name))) {
+			if e.Type()&fs.ModeType != 0 || !hasExtension(name, exts) {
 				continue
 			}
 			if info, err := e.Info(); err == nil && !info.ModTime().Before(since) {
