@@ -398,6 +398,10 @@ func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Mode == "agent" {
 		if err := s.peers.InstructAgent(r.Context(), id, body); err != nil {
+			if strings.Contains(err.Error(), "no rows in result set") {
+				writeErr(w, http.StatusNotFound, errors.New("channel not found"))
+				return
+			}
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -405,6 +409,10 @@ func (s *Server) handlePeerSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.peers.SendHumanMessage(r.Context(), id, body, req.Attachments...); err != nil {
+		if strings.Contains(err.Error(), "no rows in result set") {
+			writeErr(w, http.StatusNotFound, errors.New("channel not found"))
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -485,6 +493,10 @@ func (s *Server) handlePeerUploadAttachment(w http.ResponseWriter, r *http.Reque
 	data, err := io.ReadAll(io.LimitReader(f, (10<<20)+1))
 	if err != nil || len(data) > 10<<20 {
 		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file exceeds 10 MiB limit"))
+		return
+	}
+	if len(data) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("file is empty"))
 		return
 	}
 	ct := hdr.Header.Get("Content-Type")

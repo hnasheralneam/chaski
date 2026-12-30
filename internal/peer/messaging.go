@@ -156,12 +156,50 @@ func (m *Manager) CreateChannel(ctx context.Context, serverID uuid.UUID, name st
 	})
 }
 
+func (m *Manager) sendAndAwaitChannelSync(ctx context.Context, serverID uuid.UUID, frame proto.Frame) error {
+	m.mu.Lock()
+	sc := m.conns[serverID]
+	m.mu.Unlock()
+	if sc == nil {
+		return errors.New("server is not connected")
+	}
+	w := sc.addWaiter()
+	defer sc.removeWaiter(w)
+	select {
+	case sc.sendCh <- frame:
+	default:
+		return errors.New("server send queue is full")
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case res := <-w:
+			if res.err != nil {
+				switch res.code {
+				case proto.CodeForbidden, proto.CodeBadChannel, "conflict", "rate_limited", proto.CodeRevoked:
+					return res.err
+				default:
+					continue
+				}
+			}
+			if res.synced {
+				return nil
+			}
+		case <-timer.C:
+			return errors.New("timed out waiting for server response")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (m *Manager) RenameChannel(ctx context.Context, channelID uuid.UUID, name string) error {
 	ch, err := m.store.GetPeerChannel(ctx, channelID)
 	if err != nil {
 		return err
 	}
-	return m.SendFrame(ch.ServerID, proto.Frame{Type: "channel.rename", ChannelID: ch.RemoteID, Name: name})
+	return m.sendAndAwaitChannelSync(ctx, ch.ServerID, proto.Frame{Type: "channel.rename", ChannelID: ch.RemoteID, Name: name})
 }
 
 func (m *Manager) DeleteChannel(ctx context.Context, channelID uuid.UUID) error {
@@ -169,7 +207,7 @@ func (m *Manager) DeleteChannel(ctx context.Context, channelID uuid.UUID) error 
 	if err != nil {
 		return err
 	}
-	return m.SendFrame(ch.ServerID, proto.Frame{Type: "channel.delete", ChannelID: ch.RemoteID})
+	return m.sendAndAwaitChannelSync(ctx, ch.ServerID, proto.Frame{Type: "channel.delete", ChannelID: ch.RemoteID})
 }
 
 func (m *Manager) OpenDM(ctx context.Context, serverID uuid.UUID, peerMemberID string) (store.PeerChannel, error) {

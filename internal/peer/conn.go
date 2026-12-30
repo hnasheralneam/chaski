@@ -24,9 +24,10 @@ import (
 const maxPeerWSMessage = 12 << 20 // matches relay attachment/message limits
 
 type channelResult struct {
-	ch   *store.PeerChannel
-	code string
-	err  error
+	ch     *store.PeerChannel
+	synced bool
+	code   string
+	err    error
 }
 
 type sendLimiter struct {
@@ -410,6 +411,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 			if msg == "" {
 				msg = f.Code
 			}
+			log.Printf("peer (%s): relay error (%s): %s", srv.Name, f.Code, msg)
 			sc.notifyWaiters(channelResult{code: f.Code, err: errors.New(msg)})
 			m.emit("peer_error", map[string]any{"server_id": srv.ID, "code": f.Code, "error": msg})
 			if f.Code == proto.CodeRevoked {
@@ -445,6 +447,7 @@ func (m *Manager) pumpConn(ctx context.Context, srv store.PeerServer, sc *server
 				})
 			}
 			_ = m.store.PrunePeerChannels(ctx, srv.ID, keepIDs)
+			sc.notifyWaiters(channelResult{synced: true})
 			m.emit("peer_status", map[string]any{"server_id": srv.ID})
 		case proto.FrameMemberNew:
 			if f.Member != nil {
