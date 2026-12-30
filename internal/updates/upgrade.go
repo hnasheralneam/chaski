@@ -163,7 +163,7 @@ func (c *Checker) StartUpgrade(target string, interrupt bool) (Status, error) {
 		defer close(done)
 		defer cancel()
 		if mode == "container" {
-			c.runContainerUpgrade(ctx, target, interruptCh, upgradeCmd)
+			c.runContainerUpgrade(ctx, target, interruptCh)
 			return
 		}
 		c.runDirectUpgrade(ctx, repo, target, interruptCh)
@@ -375,7 +375,7 @@ func (c *Checker) runDirectUpgrade(ctx context.Context, repo, target string, int
 	}
 }
 
-func (c *Checker) runContainerUpgrade(ctx context.Context, target string, interruptCh <-chan struct{}, upgradeCmd string) {
+func (c *Checker) runContainerUpgrade(ctx context.Context, target string, interruptCh <-chan struct{}) {
 	interrupted := c.isInterrupted(interruptCh)
 	if err := c.writeUpdateRequest(target, interrupted); err != nil {
 		c.setUpgradeStatus(&UpgradeStatus{
@@ -386,7 +386,7 @@ func (c *Checker) runContainerUpgrade(ctx context.Context, target string, interr
 		return
 	}
 
-	interrupted, cancelled := c.waitForSessions(ctx, target, interruptCh, "Update request written for "+target)
+	interrupted, cancelled := c.waitForSessions(ctx, target, interruptCh, "Preparing update to "+target)
 	if cancelled {
 		_ = os.Remove(filepath.Join(c.home, ".update-request"))
 		c.setUpgradeStatus(&UpgradeStatus{State: "idle"})
@@ -396,12 +396,17 @@ func (c *Checker) runContainerUpgrade(ctx context.Context, target string, interr
 		_ = c.writeUpdateRequest(target, true)
 	}
 
+	msg := "Update to " + target + " is queued and will install shortly"
+	if !c.hostUpdater {
+		msg = "Update to " + target + " is ready. Run the command below on your host to finish upgrading."
+	}
+
 	c.setUpgradeStatus(&UpgradeStatus{
 		State:          "restarting",
 		Target:         target,
 		ActiveSessions: c.activeCount(),
 		Interrupt:      interrupted,
-		Message:        "Upgrade request saved to .update-request. The host updater can pick it up, or run: " + upgradeCmd,
+		Message:        msg,
 	})
 }
 

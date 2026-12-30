@@ -54,6 +54,8 @@ export interface Settings {
   firecrawl_url: string;
   approvals: ApprovalRule[];
   auto_memory: boolean;
+  /** Enable Sites (publish, preview, and share web apps). */
+  sites_enabled: boolean;
   /** Continue sessions whose last turn was stopped by a restart. */
   auto_resume: boolean;
   show_thinking: boolean;
@@ -149,6 +151,7 @@ export interface Draft {
   firecrawl: string;
   approvals: ApprovalRule[];
   autoMemory: boolean;
+  sitesEnabled: boolean;
   autoResume: boolean;
   showThinking: boolean;
 }
@@ -172,6 +175,7 @@ export const toDraft = (s: Settings): Draft => ({
   firecrawl: s.firecrawl_url,
   approvals: s.approvals,
   autoMemory: s.auto_memory,
+  sitesEnabled: s.sites_enabled ?? true,
   autoResume: s.auto_resume,
   showThinking: s.show_thinking,
 });
@@ -218,6 +222,7 @@ export function toSettings(d: Draft): Settings {
     firecrawl_url: d.firecrawl.trim(),
     approvals: d.approvals.map((r) => ({ ...r, tool: r.tool.trim() })),
     auto_memory: d.autoMemory,
+    sites_enabled: d.sitesEnabled,
     auto_resume: d.autoResume,
     show_thinking: d.showThinking,
   };

@@ -37,6 +37,22 @@ let asBefore = false;
 let turn = 0;
 let previewing = false;
 let lastTools = [];
+let capsPromise = null;
+
+function getCapabilities() {
+  if (!capsPromise) {
+    capsPromise = chaski.call('office_capabilities').catch(() => null);
+  }
+  return capsPromise;
+}
+
+function warnMissing(caps, need) {
+  if (!caps || !Array.isArray(caps.missing) || !caps.missing.length) return;
+  const hit = caps.missing.filter((m) => !need || need.includes(m.id));
+  if (!hit.length) return;
+  const msg = hit.map((m) => `${m.name} is not installed (${m.reason}; install: ${m.install})`).join(' · ');
+  note(msg);
+}
 
 const note = (text, error = false) => { $('note').textContent = text; $('note').hidden = !text; $('note').classList.toggle('error', error); };
 const typeOf = (file) => {
@@ -131,6 +147,7 @@ function welcome() {
       ))),
     )),
   );
+  void getCapabilities().then((caps) => warnMissing(caps));
 }
 
 function ask() {
@@ -256,6 +273,11 @@ async function draw() {
               : await showConverted(root, asBefore ? before : bytes, ui, kept);
     if (mine !== turn) { view.close(); return; }
     shown = { view, bytes, file };
+    if (type === 'deck.html') {
+      void getCapabilities().then((caps) => { if (mine === turn && $('note').hidden) warnMissing(caps, ['chrome']); });
+    } else if (['pptx', 'docx', 'odp', 'otp', 'odt', 'ott', 'ods', 'ots', 'odg', 'odf'].includes(type)) {
+      void getCapabilities().then((caps) => { if (mine === turn && $('note').hidden) warnMissing(caps, ['libreoffice']); });
+    }
   } catch (e) {
     if (mine !== turn) return;
     previewing = false;

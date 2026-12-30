@@ -136,6 +136,12 @@ func (c *Config) UnavailableTools() map[string]string {
 	if !lookPathCached(c.Browser.Binary) {
 		out["browser"] = "agent-browser is not installed (npm install -g agent-browser && agent-browser install)"
 	}
+	if !c.SitesEnabled() {
+		const reason = "Sites are disabled in Settings"
+		for _, name := range []string{"site_publish", "site_list", "site_versions", "site_delete"} {
+			out[name] = reason
+		}
+	}
 	return out
 }
 

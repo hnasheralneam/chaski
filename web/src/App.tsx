@@ -453,10 +453,12 @@ export function App() {
       onError(e);
     }
   }, [config?.system.managed, config?.system.enterprise_url, config?.system.relay_url, onError]);
+  const sitesEnabled = config?.settings.sites_enabled ?? true;
   const commands = useCommands({
     view,
     pluginId,
     plugins,
+    sitesEnabled,
     session: view === 'chat' && detail?.session.id === sessionId ? detail?.session ?? null : null,
     actions,
     onNew: startNew,
@@ -499,7 +501,7 @@ export function App() {
   return (
     <>
       <Stack direction="row" sx={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh', overflow: 'hidden', bgcolor: m3Tokens.canvas, ...(isMobile && { pt: 'env(safe-area-inset-top, 0px)' }) }}>
-        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
+        {!isMobile && <NavRail view={view} pluginId={pluginId} plugins={plugins} sitesEnabled={sitesEnabled} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} />}
         {!isMobile && view === 'chat' && (
           <>
             {list}
@@ -611,16 +613,26 @@ export function App() {
                   )}
                   {visitedViews.has('sites') && (
                     <ViewSlot active={view === 'sites'} freezeOnHide>
-                      <Suspense fallback={<ViewFallback />}>
-                        <SitesView
-                          isMobile={isMobile}
-                          version={live.sitesVersion}
-                          onOpenChat={openSiteChat}
-                          onDraft={draftChat}
-                          onToast={setToast}
-                          onError={onError}
-                        />
-                      </Suspense>
+                      {sitesEnabled ? (
+                        <Suspense fallback={<ViewFallback />}>
+                          <SitesView
+                            isMobile={isMobile}
+                            version={live.sitesVersion}
+                            onOpenChat={openSiteChat}
+                            onDraft={draftChat}
+                            onToast={setToast}
+                            onError={onError}
+                          />
+                        </Suspense>
+                      ) : (
+                        <Stack alignItems="center" justifyContent="center" spacing={1.5} sx={{ height: '100%', px: 3, textAlign: 'center' }}>
+                          <Typography variant="h6">Sites are disabled</Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            Turn Sites back on in Settings to view, preview, or share your web apps.
+                          </Typography>
+                          <Button variant="outlined" onClick={() => openSetting('Sessions')}>Open Settings</Button>
+                        </Stack>
+                      )}
                     </ViewSlot>
                   )}
                   {visitedViews.has('tasks') && (
@@ -677,7 +689,7 @@ export function App() {
               )}
             </>
           )}
-          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
+          {isMobile && <BottomBar view={view} pluginId={pluginId} plugins={plugins} sitesEnabled={sitesEnabled} onNavigate={(v, id) => navigate(v, id)} onNew={startNew} onSearch={() => setPaletteOpen(true)} unread={unread} groupsUnread={groupsUnread} needsAttention={needsAttention} updateReady={Boolean(availableBuild)} onNotices={openNotices} onLogout={canLogout ? logout : undefined} relayUrl={relayUrl} team={team} onUpgradeWorkspace={upgrading ? undefined : upgradeWorkspace} onOpenSessions={() => setDrawerOpen(true)} />}
         </Stack>
       </Stack>
 

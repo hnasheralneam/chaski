@@ -75,11 +75,15 @@ func open(ctx context.Context) error {
 		return err
 	}
 	defer screen.close()
+	updater := newUpdateManager(nil)
+	screen.updater = updater
+	go func() { _ = updater.check(ctx) }()
 	if len(os.Args) > 1 {
 		screen.invite = parsePairURI(os.Args[1])
 	}
 
 	browserCtx, cancelBrowser := context.WithCancel(ctx)
+	updater.quitFn = cancelBrowser
 	window := exec.CommandContext(browserCtx, browser, "--app="+screen.address(), "--user-data-dir="+profile, "--window-size=1200,820", "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
 	if err := window.Start(); err != nil {
 		cancelBrowser()
@@ -98,6 +102,19 @@ func open(ctx context.Context) error {
 		return nil
 	}
 	screen.close() // the server's own pages have no business here
+	go func() {
+		u := updater.check(ctx)
+		if u == nil || u.Updating || u.Done {
+			return
+		}
+		if _, err := dialog(ctx, "question", fmt.Sprintf("Chaski %s is available. Update now?", u.Version)); err == nil && ctx.Err() == nil {
+			if err := updater.startApply(ctx); err != nil {
+				_, _ = dialog(ctx, "info", err.Error())
+			}
+		} else {
+			updater.skip()
+		}
+	}()
 	name, _ := os.Hostname()
 	isTrusted := func() bool { return recall().isTrusted(chosen.origin) }
 	onTrust := func() { setServerTrusted(chosen.origin, true) }

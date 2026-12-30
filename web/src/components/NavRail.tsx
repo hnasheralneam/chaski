@@ -44,16 +44,19 @@ const pluginKey = (id: string) => `plugin:${id}`;
 const withPage = (plugins: PluginSummary[]) => plugins.filter((p) => p.enabled && p.has_ui);
 
 /** What Settings offers to hide. Sessions is home, and Settings is the way to bring items back. */
-export const hideable = (plugins: PluginSummary[]) => [
-  ...DESTINATIONS.filter((d) => d.view !== 'chat' && d.view !== 'settings').map((d) => ({ key: d.view as string, label: d.label })),
+export const hideable = (plugins: PluginSummary[], sitesEnabled = true) => [
+  ...DESTINATIONS.filter((d) => d.view !== 'chat' && d.view !== 'settings' && (sitesEnabled || d.view !== 'sites')).map((d) => ({ key: d.view as string, label: d.label })),
   ...withPage(plugins).map((p) => ({ key: pluginKey(p.id), label: p.nav || p.name })),
 ];
 
 /** The items to show. A hidden page that is open, say from the command palette, shows until it is left. */
-function useShown(view: View, pluginId: string | null, plugins: PluginSummary[]) {
+function useShown(view: View, pluginId: string | null, plugins: PluginSummary[], sitesEnabled = true) {
   const { hidden } = useAppearance();
   return {
-    shows: (v: View) => v === 'chat' || v === 'settings' || v === view || !hidden.includes(v),
+    shows: (v: View) => {
+      if (v === 'sites' && !sitesEnabled) return false;
+      return v === 'chat' || v === 'settings' || v === view || !hidden.includes(v);
+    },
     uiPlugins: withPage(plugins).filter((p) => (view === 'plugin' && pluginId === p.id) || !hidden.includes(pluginKey(p.id))),
   };
 }
@@ -64,6 +67,7 @@ interface RailProps {
   view: View;
   pluginId: string | null;
   plugins: PluginSummary[];
+  sitesEnabled?: boolean;
   onNavigate: (view: View, id?: string | null) => void;
   onNew: () => void;
   onSearch: () => void;
@@ -150,9 +154,9 @@ function RailItem({ label, Icon, selected, badge = 0, mark, onClick }: { label: 
   );
 }
 
-export function NavRail({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace }: RailProps) {
+export function NavRail({ view, pluginId, plugins, sitesEnabled = true, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace }: RailProps) {
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
-  const { shows, uiPlugins } = useShown(view, pluginId, plugins);
+  const { shows, uiPlugins } = useShown(view, pluginId, plugins, sitesEnabled);
   const items = (group: typeof DESTINATIONS) => group.filter((d) => shows(d.view)).map((d) => (
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} mark={markFor(d.view, { needsAttention, updateReady })} onClick={() => onNavigate(d.view)} />
   ));
@@ -239,9 +243,9 @@ interface BarProps extends RailProps {
   onOpenSessions: () => void;
 }
 
-export function BottomBar({ view, pluginId, plugins, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace, onOpenSessions }: BarProps) {
+export function BottomBar({ view, pluginId, plugins, sitesEnabled = true, onNavigate, onNew, onSearch, unread, groupsUnread = 0, needsAttention, updateReady, onNotices, onLogout, relayUrl, team, onUpgradeWorkspace, onOpenSessions }: BarProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const { shows, uiPlugins } = useShown(view, pluginId, plugins);
+  const { shows, uiPlugins } = useShown(view, pluginId, plugins, sitesEnabled);
   const marks = { needsAttention, updateReady };
   const chatMark = markFor('chat', marks);
   const inMore = view === 'plugin' || MORE.some((d) => d.view === view);

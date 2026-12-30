@@ -11,7 +11,7 @@ import { convert, convertCached, soffice } from './soffice.mjs';
 import { readPptx } from './deck.mjs';
 import { editSlides } from './slides.mjs';
 import { editDeckHtml, inlineLocalAssets, isDeckHtml, readDeckHtml } from './deck-html.mjs';
-import { checkDeck, exportDeckPdf, exportDeckPptx } from './deck-render.mjs';
+import { checkDeck, exportDeckPdf, exportDeckPptx, findChrome } from './deck-render.mjs';
 import { docxFromMarkdown, readDocx, replaceInDocx } from './word.mjs';
 import { editOds, editOdp, newOdsWorkbook, odtFromMarkdown, readOdfFormula, readOdg, readOdp, readOdt, replaceInOdt } from './odf.mjs';
 
@@ -354,8 +354,32 @@ async function exportCopy({ path: p, format = 'pdf' }) {
   return JSON.stringify({ name: outName, mime, data: Buffer.from(outBytes).toString('base64') });
 }
 
+async function capabilities() {
+  const chrome = Boolean(findChrome());
+  const libreoffice = Boolean(soffice());
+  const missing = [];
+  if (!chrome) {
+    missing.push({
+      id: 'chrome',
+      name: 'Chrome/Chromium',
+      reason: 'Required for HTML deck visual QA (deck_check) and PDF/PPTX export',
+      install: 'apt install chromium (or set CHASKI_CHROME)',
+    });
+  }
+  if (!libreoffice) {
+    missing.push({
+      id: 'libreoffice',
+      name: 'LibreOffice',
+      reason: 'Required for legacy Office formats (.doc/.xls/.ppt), conversions, and full-fidelity previews',
+      install: 'apt install libreoffice',
+    });
+  }
+  return JSON.stringify({ chrome, libreoffice, missing });
+}
+
 const COMMANDS = {
   read,
+  capabilities,
   sheet: async (a) => describe(await editSheet(sheetRequest(a))),
   word: editWord,
   slides: changeSlides,

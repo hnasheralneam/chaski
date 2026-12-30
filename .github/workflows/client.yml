@@ -113,7 +113,7 @@ jobs:
           go-version-file: go.mod
       - run: go test ./cmd/chaski-client ./internal/device
       - name: Build the program
-        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o build/chaski-client.exe ./cmd/chaski-client
+        run: go build -trimpath -ldflags="-s -w -H windowsgui -X main.version=$env:VERSION" -o build/chaski-client.exe ./cmd/chaski-client
       - name: Sign the program
         if: env.SIGN == 'true'
         uses: azure/artifact-signing-action@v2

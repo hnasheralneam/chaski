@@ -30,6 +30,10 @@ const STANDALONE_SCRIPT = `(() => {
 
   function fit() {
     if (!stage || document.documentElement.classList.contains('chaski-pdf')) return;
+    if (document.documentElement.classList.contains('chaski-embedded')) {
+      stage.style.transform = 'none';
+      return;
+    }
     const vw = window.innerWidth, vh = window.innerHeight;
     const scale = Math.min(vw / 1920, vh / 1080);
     stage.style.transform = 'scale(' + scale + ')';

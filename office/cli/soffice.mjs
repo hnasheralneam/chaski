@@ -18,7 +18,7 @@ const PROFILE = `<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="htt
 
 export async function convert(bytes, from, to) {
   const bin = soffice();
-  if (!bin) throw new Error('LibreOffice is not installed on the server');
+  if (!bin) throw new Error('LibreOffice is not installed on the server. Install it to convert Office/OpenDocument files and render full-fidelity previews (e.g. apt install libreoffice, dnf install libreoffice, or brew install --cask libreoffice).');
   const dir = await mkdtemp(join(tmpdir(), 'chaski-office-'));
   try {
     await mkdir(join(dir, 'profile/user'), { recursive: true });

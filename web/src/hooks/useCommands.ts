@@ -29,6 +29,7 @@ interface Options {
   view: View;
   pluginId: string | null;
   plugins: PluginSummary[];
+  sitesEnabled?: boolean;
   /** The session on screen, if any. */
   session: Session | null;
   actions: SessionActions;
@@ -56,11 +57,12 @@ function download(url: string) {
 }
 
 /** What the command palette can run right now. */
-export function useCommands({ view, pluginId, plugins, session, actions, onNew, onNavigate, onOpenSetting, showUpdates, onStop, onLogout, enterpriseUrl, byokAllowed }: Options): Command[] {
+export function useCommands({ view, pluginId, plugins, sitesEnabled = true, session, actions, onNew, onNavigate, onOpenSetting, showUpdates, onStop, onLogout, enterpriseUrl, byokAllowed }: Options): Command[] {
   const { mode, setMode } = useColorScheme();
   const commands: Command[] = [{ id: 'new', group: 'Go to', label: 'New session', keywords: 'chat create start', Icon: AddIcon, run: onNew }];
 
   for (const d of DESTINATIONS) {
+    if (d.view === 'sites' && !sitesEnabled) continue;
     if (d.view !== view) commands.push({ id: `go-${d.view}`, group: 'Go to', label: d.label, keywords: `go to open ${d.keywords}`, Icon: d.Icon, run: () => onNavigate(d.view) });
   }
   for (const p of plugins) {

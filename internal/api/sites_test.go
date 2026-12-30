@@ -31,6 +31,26 @@ func TestValidateSiteConfig(t *testing.T) {
 	if _, err := validateSiteConfig("static", "", 0); err == nil {
 		t.Fatal("expected empty root_dir to be rejected for static site")
 	}
+
+	ws := t.TempDir()
+	outside := t.TempDir()
+	inside := filepath.Join(ws, "my-app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateSiteConfig("static", inside, 0, ws); err != nil {
+		t.Fatalf("expected dir inside workspace to be valid: %v", err)
+	}
+	if _, err := validateSiteConfig("static", outside, 0, ws); err == nil {
+		t.Fatal("expected dir outside workspace to be rejected")
+	}
+	link := filepath.Join(ws, "escape-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateSiteConfig("static", link, 0, ws); err == nil {
+		t.Fatal("expected symlink escaping workspace to be rejected")
+	}
 }
 
 func TestInjectBaseTag(t *testing.T) {

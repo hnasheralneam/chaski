@@ -201,6 +201,7 @@ export function SettingsView({ updates, plugins, version, focusSection, onSaved,
               <SwitchRow title="Remember lasting facts about me" hint="After a session goes quiet, Chaski may add a line to the wiki page “user”. Most sessions add nothing." checked={draft.autoMemory} onChange={(autoMemory) => set({ autoMemory })}>
                 <Link variant="body2" href="#/wiki/user">What Chaski remembers</Link>
               </SwitchRow>
+              <SwitchRow title="Sites" hint="Publish, preview, and share web apps built in sessions. Existing sites stay on disk when off." checked={draft.sitesEnabled} onChange={(sitesEnabled) => set({ sitesEnabled })} />
             </SettingGroup>
             <SettingGroup label="Long work">
               <SettingRow wide title="During long runs" hint="Chaski always pauses when it keeps repeating itself." control={(ids) => <Pick {...ids} value={draft.stepCheck} options={STEP_CHECKS} placeholder="Choose" onChange={(v) => set({ stepCheck: v as Draft['stepCheck'] })} />} />

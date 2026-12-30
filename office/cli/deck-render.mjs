@@ -31,7 +31,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function withChrome(htmlPath, fn) {
   const chrome = findChrome();
   if (!chrome) {
-    throw new Error('Headless Chrome/Chromium is not installed on this server (set CHASKI_CHROME or install google-chrome / chromium).');
+    throw new Error('Headless Chrome/Chromium is not installed on the server. Install it for visual QA (deck_check) and PDF/PPTX export (e.g. apt install chromium, dnf install chromium, or set CHASKI_CHROME).');
   }
   const userDataDir = await mkdtemp(join(tmpdir(), 'chaski-deck-chrome-'));
   const args = [

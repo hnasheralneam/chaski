@@ -126,11 +126,12 @@ type welcome struct {
 	mu         sync.Mutex
 	key        string // opens the page once, since other users can see it among the arguments of the browser
 	secret     string // the cookie the key is exchanged for
-	busy       bool // a connection is being made, or was
+	busy       bool   // a connection is being made, or was
 	installing bool
 	problem    string // why the last installation failed
 	installed  bool   // the last installation finished
 	invite     *pairInvite
+	updater    *updateManager
 }
 
 func newWelcome(ctx context.Context) (*welcome, error) {
@@ -146,6 +147,8 @@ func newWelcome(ctx context.Context) (*welcome, error) {
 	mux.HandleFunc("POST /pair", w.pair)
 	mux.HandleFunc("POST /local", w.local)
 	mux.HandleFunc("POST /install", w.install)
+	mux.HandleFunc("POST /update", w.applyUpdate)
+	mux.HandleFunc("POST /update/skip", w.skipUpdate)
 	w.server = &http.Server{Handler: w.guard(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = w.server.Serve(listener) }()
 	return w, nil
@@ -222,7 +225,12 @@ func (w *welcome) state(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Unlock()
 	last := recall()
 	hasToken := last.Choice == "server" && loadToken(r.Context(), last.URL) != ""
-	out := map[string]any{"os": runtime.GOOS, "last": last, "hasToken": hasToken, "missing": missing(), "installing": installing, "installed": installed, "problem": problem}
+	out := map[string]any{"os": runtime.GOOS, "version": version, "last": last, "hasToken": hasToken, "missing": missing(), "installing": installing, "installed": installed, "problem": problem}
+	if w.updater != nil {
+		if u := w.updater.view(); u != nil {
+			out["update"] = u
+		}
+	}
 	if invite != nil {
 		out["invite"] = invite
 	}
@@ -395,6 +403,25 @@ func (w *welcome) install(rw http.ResponseWriter, _ *http.Request) {
 		}()
 	}
 	reply(rw, answer{})
+}
+
+func (w *welcome) applyUpdate(rw http.ResponseWriter, _ *http.Request) {
+	if w.updater == nil {
+		reply(rw, answer{Error: "Updates are not available."})
+		return
+	}
+	if err := w.updater.startApply(w.ctx); err != nil {
+		reply(rw, answer{Error: err.Error()})
+		return
+	}
+	reply(rw, map[string]any{"update": w.updater.view()})
+}
+
+func (w *welcome) skipUpdate(rw http.ResponseWriter, _ *http.Request) {
+	if w.updater != nil {
+		w.updater.skip()
+	}
+	reply(rw, map[string]any{})
 }
 
 // status asks a server whether it is Chaski, and whether it wants a token.

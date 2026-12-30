@@ -237,3 +237,29 @@ func (m *Manager) saveSite(ctx context.Context, ch store.PeerChannel, sites []st
 	_, err := m.Sites.Save(ctx, site, "Before changes from "+ch.Name)
 	return err
 }
+
+// finishSiteEdits snapshots each site modified during a peer turn, bumps updated_at, and notifies open UIs.
+func (m *Manager) finishSiteEdits(ctx context.Context, ch store.PeerChannel, editSites []store.Site, saved map[string]bool) {
+	if len(saved) == 0 {
+		return
+	}
+	// Detach from cancellation so post-edit snapshots are still recorded if the turn ended right after writing.
+	bg := context.WithoutCancel(ctx)
+	changed := false
+	for id := range saved {
+		site, ok := findGrantedSite(editSites, id)
+		if !ok {
+			continue
+		}
+		if m.Sites != nil && site.Kind == "static" {
+			_, _ = m.Sites.Save(bg, site, "Changes from "+ch.Name)
+		}
+		if m.store != nil {
+			_ = m.store.TouchSite(bg, site.ID)
+		}
+		changed = true
+	}
+	if changed {
+		m.emit("sites_updated", nil)
+	}
+}

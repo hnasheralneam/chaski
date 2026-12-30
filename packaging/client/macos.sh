@@ -12,7 +12,7 @@ app="$work/dmg/Chaski.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" "$work/chaski.iconset"
 
 for arch in amd64 arm64; do
-  CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$work/$arch" ./cmd/chaski-client
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=v$VERSION" -o "$work/$arch" ./cmd/chaski-client
 done
 lipo -create -output "$app/MacOS/chaski-client" "$work/amd64" "$work/arm64"
 

@@ -39,7 +39,7 @@ func TestCommandsShowTheDocumentTheyWrote(t *testing.T) {
 		"cat old.pdf": "",
 		"mkdir -p .cache node_modules && echo x > .cache/a.pdf && echo x > node_modules/a.pdf && echo x > notes.txt": "",
 		"mkdir -p out && echo x > out/Book.XLSX": filepath.Join(ec.Workspace, "out", "Book.XLSX"),
-		"echo x > pitch.deck.html": filepath.Join(ec.Workspace, "pitch.deck.html"),
+		"echo x > pitch.deck.html":               filepath.Join(ec.Workspace, "pitch.deck.html"),
 	} {
 		time.Sleep(20 * time.Millisecond)
 		if got := run(command); got != want {

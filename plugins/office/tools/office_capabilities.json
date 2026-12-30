@@ -1,0 +1,16 @@
+{
+  "name": "office_capabilities",
+  "description": "Reports whether core rendering dependencies (LibreOffice, headless Chrome/Chromium) are installed on the server.",
+  "handler": "exec",
+  "command": [
+    "./bin/office.mjs",
+    "capabilities"
+  ],
+  "timeout_sec": 10,
+  "ui_only": true,
+  "read_only": true,
+  "parameters": {
+    "type": "object",
+    "properties": {}
+  }
+}

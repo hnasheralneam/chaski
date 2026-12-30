@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 export VERSION ARCH BINARY
 for ARCH in amd64 arm64; do
   BINARY="$work/chaski-client-$ARCH"
-  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$BINARY" ./cmd/chaski-client
+  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags="-s -w -X main.version=v$VERSION" -o "$BINARY" ./cmd/chaski-client
   for kind in deb rpm; do
     nfpm package --config packaging/client/nfpm.yaml --packager "$kind" --target "$out/Chaski-linux-$ARCH.$kind"
   done

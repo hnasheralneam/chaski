@@ -21,6 +21,13 @@ func (r *Registry) registerSiteTools() {
 	r.Register("site_delete", Typed(r.runSiteDelete))
 }
 
+func (r *Registry) checkSitesEnabled() error {
+	if r.cfg != nil && !r.cfg.SitesEnabled() {
+		return errors.New("sites are disabled in Settings")
+	}
+	return nil
+}
+
 func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
@@ -32,6 +39,9 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 	Visibility  string `json:"visibility"`
 	Note        string `json:"note"`
 }) (Output, error) {
+	if err := r.checkSitesEnabled(); err != nil {
+		return Output{}, err
+	}
 	if r.store == nil {
 		return Output{}, errors.New("site store is unavailable")
 	}
@@ -54,6 +64,9 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 		abs, err := filepath.Abs(rootDir)
 		if err != nil {
 			return Output{}, err
+		}
+		if !isWithinSiteRoots(abs, ec.Workspace, r.cfg.Workspace.Path, "/projects") {
+			return Output{}, errors.New("root_dir must be inside the workspace or /projects")
 		}
 		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
 			return Output{}, fmt.Errorf("root_dir %q does not exist or is not a directory", abs)
@@ -115,6 +128,9 @@ func (r *Registry) runSitePublish(ctx context.Context, ec ExecContext, a struct 
 }
 
 func (r *Registry) runSiteList(ctx context.Context, _ ExecContext, _ struct{}) (Output, error) {
+	if err := r.checkSitesEnabled(); err != nil {
+		return Output{}, err
+	}
 	if r.store == nil {
 		return Output{}, errors.New("site store is unavailable")
 	}
@@ -131,6 +147,9 @@ func (r *Registry) runSiteVersions(ctx context.Context, _ ExecContext, a struct 
 	ID      string `json:"id"`
 	Restore int    `json:"restore"`
 }) (Output, error) {
+	if err := r.checkSitesEnabled(); err != nil {
+		return Output{}, err
+	}
 	if r.store == nil {
 		return Output{}, errors.New("site store is unavailable")
 	}
@@ -159,6 +178,9 @@ func (r *Registry) runSiteVersions(ctx context.Context, _ ExecContext, a struct 
 func (r *Registry) runSiteDelete(ctx context.Context, _ ExecContext, a struct {
 	ID string `json:"id"`
 }) (Output, error) {
+	if err := r.checkSitesEnabled(); err != nil {
+		return Output{}, err
+	}
 	if r.store == nil {
 		return Output{}, errors.New("site store is unavailable")
 	}
@@ -170,4 +192,37 @@ func (r *Registry) runSiteDelete(ctx context.Context, _ ExecContext, a struct {
 		r.OnSitesChanged()
 	}
 	return Output{Text: fmt.Sprintf("Deleted site %q", a.ID)}, nil
+}
+
+func isWithinSiteRoots(target string, roots ...string) bool {
+	resolved := evalSitePath(target)
+	hasRoot := false
+	for _, base := range roots {
+		base = strings.TrimSpace(base)
+		if base == "" {
+			continue
+		}
+		absBase, err := filepath.Abs(base)
+		if err != nil {
+			continue
+		}
+		hasRoot = true
+		baseResolved := evalSitePath(absBase)
+		rel, err := filepath.Rel(baseResolved, resolved)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return !hasRoot
+}
+
+func evalSitePath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(evalSitePath(dir), filepath.Base(p))
 }

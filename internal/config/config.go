@@ -32,6 +32,7 @@ type Config struct {
 	Discord               DiscordConfig    `yaml:"discord"`
 	Browser               BrowserConfig    `yaml:"browser"`
 	Memory                MemoryConfig     `yaml:"memory"`
+	Sites                 SitesConfig      `yaml:"sites"`
 	UI                    UIConfig         `yaml:"ui"`
 	// Approvals replaces DefaultApprovals when the key is present, even if the list is empty.
 	Approvals *[]ApprovalRule `yaml:"approvals"`
@@ -190,6 +191,18 @@ type BinaryConfig struct {
 type MemoryConfig struct {
 	// Off stops Chaski from checking quiet sessions for facts worth keeping in the wiki.
 	Off bool `yaml:"off"`
+}
+
+type SitesConfig struct {
+	// Off disables sites: hides the Sites page, strips site tools from new sessions, and rejects site API/preview requests.
+	Off bool `yaml:"off"`
+}
+
+// SitesEnabled reports whether sites are enabled.
+func (c *Config) SitesEnabled() bool {
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
+	return !c.Sites.Off
 }
 
 type AppearanceConfig struct {

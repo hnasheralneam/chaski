@@ -4,21 +4,48 @@ import { h } from './dom.js';
 
 const DECK_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
-/** Inject a strict offline CSP and embedded-mode flag into a deck document before mounting it in a sandboxed iframe. */
-function sandboxedDeckDoc(rawHtml) {
+/** Inject a strict offline CSP, fixed 1920x1080 embedded stage style, and universal slide-sync bridge. */
+function sandboxedDeckDoc(rawHtml, initialIndex = 0) {
   const cspTag = `<meta http-equiv="Content-Security-Policy" content="${DECK_CSP}">`;
+  const embedStyle = `<style id="chaski-embed-fix">html.chaski-embedded,html.chaski-embedded body{width:1920px!important;height:1080px!important;margin:0!important;padding:0!important;overflow:hidden!important;}html.chaski-embedded .standalone-hud,html.chaski-embedded .deck-hint,html.chaski-embedded .deck-hud,html.chaski-embedded .hint,html.chaski-embedded #hint,html.chaski-embedded #notes{display:none!important;}</style>`;
   const embedScript = `<script>document.documentElement.classList.add('chaski-embedded');</script>`;
-  if (/<head\b[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${cspTag}${embedScript}`);
+  const bridge = `<script>(function(){
+    var idx=${Number(initialIndex) || 0};
+    function apply(next){
+      var slides=Array.from(document.querySelectorAll('section.slide'));
+      if(!slides.length)return;
+      idx=Math.max(0,Math.min(slides.length-1,Number(next)||0));
+      if(window.__chaskiDeck&&typeof window.__chaskiDeck.show==='function'){
+        window.__chaskiDeck.show(idx);
+      }else{
+        slides.forEach(function(s,i){s.classList.toggle('active',i===idx);s.setAttribute('aria-hidden',i===idx?'false':'true');});
+      }
+      var st=document.getElementById('deck-stage');
+      if(st)st.style.transform='none';
+    }
+    window.addEventListener('message',function(e){
+      var d=e.data;
+      if(!d||typeof d!=='object')return;
+      if(d.type==='chaski-deck-go')apply(d.index);
+      else if(d.type==='chaski-deck-mode'){document.documentElement.classList.add('chaski-embedded');apply(idx);}
+    });
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){apply(idx);});
+    else apply(idx);
+  })();</script>`;
+  let out = rawHtml;
+  if (/<head\b[^>]*>/i.test(out)) {
+    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}${cspTag}${embedStyle}${embedScript}`);
+  } else {
+    out = `<!doctype html><html><head><meta charset="utf-8">${cspTag}${embedStyle}${embedScript}</head><body>${out}</body></html>`;
   }
-  return `<!doctype html><html><head><meta charset="utf-8">${cspTag}${embedScript}</head><body>${rawHtml}</body></html>`;
+  return /<\/body>/i.test(out) ? out.replace(/<\/body>/i, `${bridge}</body>`) : `${out}${bridge}`;
 }
 
 /** Build a lightweight static single-slide preview document for thumbnails / Next Slide HUD. */
 function singleSlideDoc(rawHtml, slideIndex) {
-  const html = sandboxedDeckDoc(rawHtml);
-  const jump = `<script>window.addEventListener('DOMContentLoaded',function(){var s=document.querySelectorAll('section.slide');s.forEach(function(el,i){el.style.transition='none';el.classList.toggle('active',i===${slideIndex});});});</script>`;
-  return html.replace(/<\/body>/i, `${jump}</body>`).replace(/^<!doctype html>/i, '<!doctype html>');
+  const html = sandboxedDeckDoc(rawHtml, slideIndex);
+  const jump = `<script>window.addEventListener('DOMContentLoaded',function(){var s=document.querySelectorAll('section.slide');s.forEach(function(el,i){el.style.transition='none';el.classList.toggle('active',i===${slideIndex});el.setAttribute('aria-hidden',i===${slideIndex}?'false':'true');});});</script>`;
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${jump}</body>`) : `${html}${jump}`;
 }
 
 const stripHtml = (s) => String(s ?? '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -40,7 +67,7 @@ export async function showDeckHtml(root, bytes, ui, keep) {
   const count = parsed.slides.length;
   if (!count) throw new Error('This deck has no <section class="slide"> slides.');
 
-  const notes = parsed.slides.map((s) => s.notes || '');
+  const notes = parsed.slides.map((s) => stripHtml(s.notes || ''));
   const titles = parsed.slides.map((s, i) => {
     if (s.title) return s.title;
     const m = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(s.html || '');
@@ -57,12 +84,12 @@ export async function showDeckHtml(root, bytes, ui, keep) {
   let timerSec = 0;
   let timerHandle = null;
 
-  // Main sandboxed stage iframe
+  // Main sandboxed stage iframe — always rendered at canonical 1920x1080 and CSS-scaled.
   const mainFrame = h('iframe', {
     class: 'deck-iframe',
     title: parsed.title || 'Slide deck',
     sandbox: 'allow-scripts',
-    srcdoc: sandboxedDeckDoc(rawHtml),
+    srcdoc: sandboxedDeckDoc(rawHtml, current - 1),
   });
   const stageBox = h('div', { class: 'deck-stage-box' }, mainFrame);
   const stageWrap = h('div', { class: 'deck-stage-wrap', tabindex: '0', 'aria-label': 'Slide stage' }, stageBox);
@@ -88,7 +115,7 @@ export async function showDeckHtml(root, bytes, ui, keep) {
       'aria-label': `Go to slide ${i + 1}: ${titles[i]}`,
       onclick: () => go(i + 1),
     }, thumbBox, h('div', { class: 'deck-thumb-meta' }, num, label));
-    return { btn, preview };
+    return { btn, preview, thumbBox };
   });
   if (count > 1) thumbs.append(...thumbButtons.map((t) => t.btn));
 
@@ -170,6 +197,13 @@ export async function showDeckHtml(root, bytes, ui, keep) {
     const s = scale();
     stageBox.style.width = `${Math.round(1920 * s)}px`;
     stageBox.style.height = `${Math.round(1080 * s)}px`;
+    mainFrame.style.transform = `scale(${s})`;
+    for (const item of thumbButtons) {
+      const tw = item.thumbBox.clientWidth;
+      if (tw > 0) item.preview.style.transform = `scale(${tw / 1920})`;
+    }
+    const nw = nextBox.clientWidth;
+    if (nw > 0) nextFrame.style.transform = `scale(${nw / 1920})`;
     zoomUI.update(s, !zoom);
   };
 

@@ -36,6 +36,7 @@ type Settings struct {
 	FirecrawlURL          string                  `json:"firecrawl_url"`
 	Approvals             []ApprovalRule          `json:"approvals"`
 	AutoMemory            bool                    `json:"auto_memory"`
+	SitesEnabled          bool                    `json:"sites_enabled"`
 	AutoResume            bool                    `json:"auto_resume"`
 	ShowThinking          bool                    `json:"show_thinking"`
 	Appearance            *AppearanceConfig       `json:"appearance,omitempty"`
@@ -197,6 +198,7 @@ func (c *Config) settingsLocked() Settings {
 		FirecrawlURL:          c.Search.FirecrawlURL,
 		Approvals:             append([]ApprovalRule{}, c.approvalsLocked()...),
 		AutoMemory:            !c.Memory.Off,
+		SitesEnabled:          !c.Sites.Off,
 		AutoResume:            !c.Sessions.ResumeOff,
 		ShowThinking:          c.UI.ShowThinking,
 		Appearance:            cloneAppearance(c.UI.Appearance),
@@ -282,6 +284,7 @@ func (c *Config) applyLocked(old, next Settings) error {
 		c.Approvals = &next.Approvals
 	}
 	c.Memory.Off = !next.AutoMemory
+	c.Sites.Off = !next.SitesEnabled
 	c.Sessions.ResumeOff = !next.AutoResume
 	c.UI.ShowThinking = next.ShowThinking
 	c.UI.Appearance = cloneAppearance(next.Appearance)
@@ -472,6 +475,7 @@ func (c *Config) saveSettings(old, next Settings, models map[string]ModelConfig)
 		{old.SearXNGURL != next.SearXNGURL, "search", "searxng_url", next.SearXNGURL},
 		{old.FirecrawlURL != next.FirecrawlURL, "search", "firecrawl_url", next.FirecrawlURL},
 		{old.AutoMemory != next.AutoMemory, "memory", "off", !next.AutoMemory},
+		{old.SitesEnabled != next.SitesEnabled, "sites", "off", !next.SitesEnabled},
 		{old.AutoResume != next.AutoResume, "sessions", "resume_off", !next.AutoResume},
 		{old.ShowThinking != next.ShowThinking, "ui", "show_thinking", next.ShowThinking},
 		{!appearanceEqual(old.Appearance, next.Appearance), "ui", "appearance", next.Appearance},

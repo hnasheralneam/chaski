@@ -51,6 +51,17 @@ type siteConfigCache struct {
 
 var cachedSiteCfg siteConfigCache
 
+// requireSites returns 404 when sites are turned off in Settings or config.yaml.
+func (s *Server) requireSites(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg != nil && !s.cfg.SitesEnabled() {
+			writeErr(w, http.StatusNotFound, errors.New("sites are disabled in Settings"))
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (s *Server) getSiteCloudConfig(ctx context.Context) cloudSiteConfig {
 	// Self-hosted override via environment variable.
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv("CHASKI_PUBLIC_SITE_BASE")), "/"); base != "" {
@@ -149,7 +160,60 @@ func siteStatus(site store.Site) string {
 	return "running"
 }
 
-func validateSiteConfig(kind, rootDir string, port int) (string, error) {
+// validateSiteRoot checks that a site's root_dir stays within one of the allowed base directories
+// (workspace or /projects), resolving symlinks so symlinked parents cannot bypass the boundary.
+func validateSiteRoot(raw string, allowedRoots ...string) (string, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("invalid root_dir: %w", err)
+	}
+	resolved := evalPathBestEffort(abs)
+	if len(allowedRoots) == 0 {
+		return resolved, nil
+	}
+	hasRoot := false
+	for _, base := range allowedRoots {
+		base = strings.TrimSpace(base)
+		if base == "" {
+			continue
+		}
+		baseAbs, err := filepath.Abs(base)
+		if err != nil {
+			continue
+		}
+		hasRoot = true
+		baseResolved := evalPathBestEffort(baseAbs)
+		rel, err := filepath.Rel(baseResolved, resolved)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return resolved, nil
+		}
+	}
+	if !hasRoot {
+		return resolved, nil
+	}
+	return "", errors.New("root_dir must be inside the workspace or /projects")
+}
+
+func evalPathBestEffort(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(evalPathBestEffort(dir), filepath.Base(p))
+}
+
+func (s *Server) allowedSiteRoots() []string {
+	roots := []string{"/projects"}
+	if s.cfg != nil && s.cfg.Workspace.Path != "" {
+		roots = append(roots, s.cfg.Workspace.Path)
+	}
+	return roots
+}
+
+func validateSiteConfig(kind, rootDir string, port int, allowedRoots ...string) (string, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	switch kind {
 	case "static":
@@ -157,11 +221,7 @@ func validateSiteConfig(kind, rootDir string, port int) (string, error) {
 		if rootDir == "" {
 			return "", errors.New("root_dir is required for static sites")
 		}
-		abs, err := filepath.Abs(rootDir)
-		if err != nil {
-			return "", fmt.Errorf("invalid root_dir: %w", err)
-		}
-		return abs, nil
+		return validateSiteRoot(rootDir, allowedRoots...)
 	case "server":
 		if port < 1024 || port > 65535 {
 			return "", errors.New("port must be between 1024 and 65535")
@@ -169,7 +229,11 @@ func validateSiteConfig(kind, rootDir string, port int) (string, error) {
 		if port == 8085 || port == 5432 {
 			return "", fmt.Errorf("port %d is reserved by Chaski", port)
 		}
-		return strings.TrimSpace(rootDir), nil
+		rootDir = strings.TrimSpace(rootDir)
+		if rootDir != "" {
+			return validateSiteRoot(rootDir, allowedRoots...)
+		}
+		return "", nil
 	default:
 		return "", errors.New("kind must be static or server")
 	}
@@ -230,7 +294,7 @@ func (s *Server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	rootDir, err := validateSiteConfig(req.Kind, req.RootDir, req.Port)
+	rootDir, err := validateSiteConfig(req.Kind, req.RootDir, req.Port, s.allowedSiteRoots()...)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -355,6 +419,9 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Members view the site at its public address, so sharing publishes it. Without hosting there is no such address.
+	// Remember prior visibility and grant so we can roll back if posting the Relay message fails.
+	prevVisibility := site.Visibility
+	visibilityChanged := false
 	if hosted && site.Visibility != "public" {
 		pub := "public"
 		updated, err := s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &pub, nil)
@@ -363,10 +430,21 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		site = updated
+		visibilityChanged = true
 	}
 	scopeType, scopeID := "channel", ch.RemoteID
 	if ch.Kind == "dm" && ch.PeerMemberID != "" {
 		scopeType, scopeID = "user", ch.PeerMemberID
+	}
+	var prevGrant *store.SitePeerGrant
+	if existing, err := s.store.ListSitePeerGrants(r.Context(), site.ID); err == nil {
+		for _, g := range existing {
+			if g.ServerID == ch.ServerID && g.ScopeType == scopeType && g.ScopeID == scopeID {
+				cp := g
+				prevGrant = &cp
+				break
+			}
+		}
 	}
 	grant, err := s.store.UpsertSitePeerGrant(r.Context(), store.SitePeerGrant{
 		SiteID:    site.ID,
@@ -376,10 +454,12 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		Mode:      mode,
 	})
 	if err != nil {
+		if visibilityChanged {
+			_, _ = s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &prevVisibility, nil)
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	s.sitesChanged()
 	shareURL := ""
 	if hosted {
 		shareURL = cc.BaseURL + "/" + site.ID + "/"
@@ -397,9 +477,19 @@ func (s *Server) handleShareSitePeer(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&msg, "\n\n%s", note)
 	}
 	if err := s.peers.SendHumanMessage(r.Context(), ch.ID, msg.String()); err != nil {
+		// Roll back grant and visibility so a failed share leaves no dangling public exposure or edit access.
+		if prevGrant != nil {
+			_, _ = s.store.UpsertSitePeerGrant(r.Context(), *prevGrant)
+		} else {
+			_ = s.store.DeleteSitePeerGrant(r.Context(), site.ID, grant.ID)
+		}
+		if visibilityChanged {
+			_, _ = s.store.UpdateSiteMeta(r.Context(), site.ID, nil, nil, &prevVisibility, nil)
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.sitesChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
 		"url":   shareURL,
