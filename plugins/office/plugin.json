@@ -1,7 +1,7 @@
 {
   "name": "Office",
   "description": "Open PDF, Excel, Word, PowerPoint, OpenDocument (ODT, ODS, ODP, ODG, ODF), and interactive HTML slide decks beside the chat, and let Chaski read, edit, and create them.",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "icon": "description",
   "nav": "Office",
   "ui": "ui/index.html",
