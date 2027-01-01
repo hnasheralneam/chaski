@@ -228,7 +228,7 @@ export function SitesView({ isMobile, version, onOpenChat, onDraft, onToast, onE
           </Stack>
         )}
         {sites?.length === 0 && (
-          <EmptyState icon={<WebAssetIcon />} title="No sites yet" action={build}>Describe a page or app in a chat, and Chaski builds it and shows it here.</EmptyState>
+          <EmptyState icon={<WebAssetIcon />} title="No sites yet" action={build}><Box component="span" sx={{ textWrap: 'balance', display: 'inline-block' }}>Describe a page or app in a chat, and Chaski builds it and shows it here.</Box></EmptyState>
         )}
         {searchable && (
           <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5} sx={{ mb: 2 }}>

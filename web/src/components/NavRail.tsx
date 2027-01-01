@@ -136,13 +136,13 @@ function RailItem({ label, Icon, selected, badge = 0, mark, onClick }: { label: 
       aria-label={markedLabel(label, mark)}
       title={mark && mark[0].toUpperCase() + mark.slice(1)}
       sx={{
-        flexDirection: 'column', gap: 0.25, width: 76, py: 0.35, borderRadius: 3,
+        flexDirection: 'column', gap: 0.1, width: 76, py: 0.15, borderRadius: 3,
         color: selected ? m3Tokens.onSurface : m3Tokens.onSurfaceVariant,
         '&:hover .pill, &.Mui-focusVisible .pill': { bgcolor: selected ? m3Tokens.secondaryContainer : m3Tokens.surfaceContainerHighest },
         '&:active .pill': { borderRadius: '10px' },
       }}
     >
-      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 60 : 48, height: 30, borderRadius: '15px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
+      <Box className="pill" sx={{ display: 'grid', placeItems: 'center', width: selected ? 58 : 46, height: 26, borderRadius: '13px', bgcolor: selected ? m3Tokens.secondaryContainer : 'transparent', color: selected ? m3Tokens.onSecondaryContainer : 'inherit', transition: `width ${motion.fast}, border-radius ${motion.fast}, background-color ${motion.effects}` }}>
         {mark || badge > 0 ? (
           <Badge variant={mark ? 'dot' : 'standard'} badgeContent={mark ? 1 : badge} color="primary"><Icon sx={{ fontSize: 21 }} /></Badge>
         ) : (
@@ -161,9 +161,9 @@ export function NavRail({ view, pluginId, plugins, sitesEnabled = true, onNaviga
     <RailItem key={d.view} label={d.label} Icon={d.Icon} selected={view === d.view} badge={d.view === 'groups' ? groupsUnread : 0} mark={markFor(d.view, { needsAttention, updateReady })} onClick={() => onNavigate(d.view)} />
   ));
   return (
-    <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 1.25, gap: 0.5, overflowY: 'auto', scrollbarWidth: 'thin' }}>
+    <Stack component="nav" alignItems="center" sx={{ width: 96, flexShrink: 0, py: 0.75, gap: 0.2, overflowY: 'auto', scrollbarWidth: 'thin' }}>
       <Tooltip title="New session" placement="right">
-        <Fab color="primary" aria-label="New session" onClick={onNew} sx={{ flexShrink: 0, borderRadius: '18px', mb: 0.75, '&:hover': { borderRadius: '28px' }, '&:active': { borderRadius: '12px' }, '& svg': { transition: `transform ${motion.spatial}` }, '&:hover svg': { transform: 'rotate(90deg)' } }}>
+        <Fab size="medium" color="primary" aria-label="New session" onClick={onNew} sx={{ flexShrink: 0, borderRadius: '16px', mb: 0.25, '&:hover': { borderRadius: '24px' }, '&:active': { borderRadius: '12px' }, '& svg': { transition: `transform ${motion.spatial}` }, '&:hover svg': { transform: 'rotate(90deg)' } }}>
           <AddIcon />
         </Fab>
       </Tooltip>

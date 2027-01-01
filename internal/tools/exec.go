@@ -61,6 +61,10 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 		return Output{}, err
 	}
 	started := time.Now()
+	var beforeDocs docSnapshot
+	if a.Machine == "" && !a.RunInBackground {
+		beforeDocs = r.snapshotDocuments(ec.Workspace)
+	}
 	var job *Job
 	if a.Machine != "" {
 		session := ec.deviceSession()
@@ -105,12 +109,29 @@ func (r *Registry) runExecute(ctx context.Context, ec ExecContext, a executeArgs
 	var change *FileChange
 	if shown != "" {
 		if data, readErr := os.ReadFile(shown); readErr == nil {
-			change = &FileChange{Path: shown}
-			change.describe(nil, data)
-			change.After = ""
-			if r.blobs != nil {
-				if sha, putErr := r.blobs.Put(ctx, data, "application/octet-stream"); putErr == nil {
-					change.After = sha
+			before, hadBytes := beforeDocs.data[shown]
+			existed := beforeDocs.existed[shown]
+			// Never record an empty Before for a file that already existed (or Undo would delete it).
+			if !existed || hadBytes {
+				change = &FileChange{Path: shown}
+				if hadBytes && r.blobs != nil {
+					if sha, putErr := r.blobs.Put(ctx, before, "application/octet-stream"); putErr == nil {
+						change.Before = sha
+					} else {
+						change = nil
+					}
+				}
+				if change != nil {
+					change.describe(before, data)
+					change.After = ""
+					if r.blobs != nil {
+						if sha, putErr := r.blobs.Put(ctx, data, "application/octet-stream"); putErr == nil {
+							change.After = sha
+						}
+					}
+					if change.Before != "" && change.Before == change.After {
+						change = nil
+					}
 				}
 			}
 		}

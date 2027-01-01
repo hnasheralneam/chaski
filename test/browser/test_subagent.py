@@ -31,7 +31,7 @@ def test_working_subagents_show_time_and_turns(browser, stacks):
 
     # Turns taken while its transcript is open show as soon as the reader is back.
     background.click()
-    expect(page.get_by_text("Subagent in ")).to_be_visible(timeout=10000)
+    expect(page.get_by_text("Subagent · ")).to_be_visible(timeout=10000)
     expect(page.get_by_text("sleep 2; echo 2").first).to_be_visible(timeout=10000)
     page.get_by_role("button", name="Main session", exact=True).click()
     expect(background).to_contain_text("3 turns", timeout=1500)

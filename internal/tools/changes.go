@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -57,8 +58,18 @@ func (r *Registry) commitChange(ctx context.Context, ec ExecContext, full string
 	return change, nil
 }
 
+func isBinaryPath(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".pdf", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt",
+		".odt", ".ods", ".odp", ".odg", ".zip", ".gz", ".tar",
+		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico":
+		return true
+	}
+	return false
+}
+
 func (c *FileChange) describe(before, after []byte) {
-	if len(before)+len(after) > maxDiffInput || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0 {
+	if isBinaryPath(c.Path) || len(before)+len(after) > maxDiffInput || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0 {
 		c.Diff = notText
 		return
 	}

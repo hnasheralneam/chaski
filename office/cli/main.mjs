@@ -1,6 +1,6 @@
 // The tools of the Office plugin. Arguments come as JSON on standard input.
 import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import * as XLSX from 'xlsx';
 import { cellName, parseRange } from './cells.mjs';
@@ -26,7 +26,18 @@ const ODF_TEXT = ['odt', 'ott'];
 const ODF_SLIDES = ['odp', 'otp'];
 const ODF_OTHER = ['odg', 'odf'];
 
-const full = (p) => { if (!p) throw new Error('path is required'); return resolve(p.replace(/^~(?=\/|$)/, homedir())); };
+const full = (p) => {
+  if (!p) throw new Error('path is required');
+  const raw = String(p).replace(/^~(?=\/|$)/, homedir());
+  const target = resolve(raw);
+  if (!isAbsolute(raw)) {
+    const rel = relative(process.cwd(), target);
+    if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\')) {
+      throw new Error(`path "${p}" escapes the workspace directory`);
+    }
+  }
+  return target;
+};
 const ext = (p) => {
   const lower = p.toLowerCase();
   if (lower.endsWith('.deck.html')) return 'deck.html';
@@ -56,6 +67,9 @@ async function save(path, bytes) {
 }
 
 function readSheets(bytes, type, { sheet, range }) {
+  if (!['csv', 'tsv'].includes(type) && bytes.length === 0) {
+    throw new Error('the file is empty, damaged, or not a valid spreadsheet');
+  }
   const book = XLSX.read(['csv', 'tsv'].includes(type) ? new TextDecoder().decode(bytes) : bytes, { type: ['csv', 'tsv'].includes(type) ? 'string' : 'array', cellFormula: true, cellNF: true, sheetStubs: true, raw: ['csv', 'tsv'].includes(type) });
   const size = (n) => book.Sheets[n]['!ref'] ?? 'empty';
   const name = sheet ? book.SheetNames.find((n) => n.toLowerCase() === sheet.toLowerCase()) : book.SheetNames.find((n) => book.Sheets[n]['!ref']) ?? book.SheetNames[0];
@@ -100,7 +114,7 @@ async function read(args) {
   if (type === 'odg') return readOdg(bytes);
   if (type === 'odf') return readOdfFormula(bytes);
   if (type === 'ppt') return readPptx(await convert(bytes, type, 'pptx'));
-  throw new Error(`.${type} files cannot be read with this tool`);
+  throw new Error(type ? `.${type} files cannot be read with this tool` : 'files without an extension cannot be read with this tool');
 }
 
 const known = (what, o, names) => {

@@ -74,31 +74,43 @@ func (s *Server) getSiteCloudConfig(ctx context.Context) cloudSiteConfig {
 	}
 
 	cachedSiteCfg.mu.Lock()
-	if time.Since(cachedSiteCfg.fetched) < 15*time.Second {
+	ttl := 15 * time.Second
+	if !cachedSiteCfg.cfg.Enabled && cachedSiteCfg.cfg.Plan == "" {
+		ttl = 10 * time.Second
+	}
+	if !cachedSiteCfg.fetched.IsZero() && time.Since(cachedSiteCfg.fetched) < ttl {
 		cfg := cachedSiteCfg.cfg
 		cachedSiteCfg.mu.Unlock()
 		return cfg
 	}
 	cachedSiteCfg.mu.Unlock()
 
+	markFailed := func() cloudSiteConfig {
+		cachedSiteCfg.mu.Lock()
+		cachedSiteCfg.cfg = cloudSiteConfig{}
+		cachedSiteCfg.fetched = time.Now()
+		cachedSiteCfg.mu.Unlock()
+		return cloudSiteConfig{}
+	}
+
 	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, gw+"/site-config", nil)
 	if err != nil {
-		return cloudSiteConfig{}
+		return markFailed()
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return cloudSiteConfig{}
+		return markFailed()
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return cloudSiteConfig{}
+		return markFailed()
 	}
 	var cfg cloudSiteConfig
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&cfg); err != nil {
-		return cloudSiteConfig{}
+		return markFailed()
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
@@ -185,6 +197,9 @@ func validateSiteRoot(raw string, allowedRoots ...string) (string, error) {
 		baseResolved := evalPathBestEffort(baseAbs)
 		rel, err := filepath.Rel(baseResolved, resolved)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if rel == "." {
+				return "", errors.New("root_dir must be a subfolder inside the workspace or /projects, not the root itself")
+			}
 			return resolved, nil
 		}
 	}
@@ -295,15 +310,23 @@ func (s *Server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rootDir, err := validateSiteConfig(req.Kind, req.RootDir, req.Port, s.allowedSiteRoots()...)
+	if err == nil && strings.EqualFold(strings.TrimSpace(req.Kind), "server") {
+		if s.isReservedPort(req.Port) {
+			err = fmt.Errorf("port %d is reserved by Chaski", req.Port)
+		}
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	var sessionID *uuid.UUID
 	if req.SessionID != "" {
-		if parsed, err := uuid.Parse(req.SessionID); err == nil {
-			sessionID = &parsed
+		parsed, parseErr := uuid.Parse(req.SessionID)
+		if parseErr != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("session_id must be a valid UUID"))
+			return
 		}
+		sessionID = &parsed
 	}
 	spa := true
 	if req.SPAFallback != nil {
@@ -657,6 +680,35 @@ func (s *Server) serveStaticSite(w http.ResponseWriter, r *http.Request, site st
 	})
 }
 
+func hasHiddenSegment(clean string) bool {
+	for seg := range strings.SplitSeq(strings.ReplaceAll(clean, "\\", "/"), "/") {
+		if strings.HasPrefix(seg, ".") && seg != "." && seg != ".well-known" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isReservedPort(port int) bool {
+	if port == 8085 || port == 5432 {
+		return true
+	}
+	if s.cfg == nil {
+		return false
+	}
+	if _, p, err := net.SplitHostPort(s.cfg.Server.ListenAddr); err == nil {
+		if n, err := strconv.Atoi(p); err == nil && n == port {
+			return true
+		}
+	}
+	if u, err := url.Parse(s.cfg.Database.DSN); err == nil && u.Port() != "" {
+		if n, err := strconv.Atoi(u.Port()); err == nil && n == port {
+			return true
+		}
+	}
+	return false
+}
+
 // serveSiteFiles answers with a file of a static site. open also returns the path of the file it found, which is the
 // index.html of a folder.
 func serveSiteFiles(w http.ResponseWriter, r *http.Request, site store.Site, rest, baseHref string, open func(name string) (*os.File, string, error)) {
@@ -664,7 +716,7 @@ func serveSiteFiles(w http.ResponseWriter, r *http.Request, site store.Site, res
 	if clean == "" {
 		clean = "index.html"
 	}
-	if strings.Contains(clean, "..") || filepath.IsAbs(clean) || strings.HasPrefix(clean, "\\") {
+	if strings.Contains(clean, "..") || filepath.IsAbs(clean) || strings.HasPrefix(clean, "\\") || hasHiddenSegment(clean) {
 		http.NotFound(w, r)
 		return
 	}

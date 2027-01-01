@@ -21,6 +21,8 @@ import (
 const (
 	defaultSessionsLimit = 100
 	maxSessionsLimit     = 500
+	maxSessionBodyBytes  = 64 << 10
+	maxSessionTitleRunes = 500
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -45,14 +47,20 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title      string `json:"title"`
-		ModelAlias string `json:"model_alias"`
-		Workspace  string `json:"workspace_path"`
-		Effort     string `json:"effort"`
-		Approval   string `json:"approval"`
+		Title        string              `json:"title"`
+		ModelAlias   string              `json:"model_alias"`
+		Workspace    string              `json:"workspace_path"`
+		Effort       string              `json:"effort"`
+		Approval     string              `json:"approval"`
+		LocalFolders []store.LocalFolder `json:"local_folders"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSessionBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len([]rune(body.Title)) > maxSessionTitleRunes {
+		writeErr(w, http.StatusBadRequest, errors.New("title must be 500 characters or fewer"))
 		return
 	}
 	alias, _, err := s.cfg.ResolveModel(body.ModelAlias)
@@ -75,6 +83,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := s.store.CreateSession(r.Context(), store.NewSession{
 		Title: body.Title, ModelAlias: alias, WorkspacePath: workspace, Header: header, Effort: body.Effort, Approval: body.Approval,
+		LocalFolders: normalizeLocalFolders(body.LocalFolders),
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
