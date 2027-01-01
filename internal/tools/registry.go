@@ -52,10 +52,11 @@ type ExecContext struct {
 	// RootID is the visible parent session for a subagent. Device grants use it,
 	// just as approval grants do; SessionID still identifies the child's jobs.
 	RootID    uuid.UUID
-	CallID    string
-	Workspace string
-	Observer  *FileObserver
-	OnOutput  func(string)
+	CallID       string
+	Workspace    string
+	LocalFolders []store.LocalFolder
+	Observer     *FileObserver
+	OnOutput     func(string)
 }
 
 func (ec ExecContext) deviceSession() string {

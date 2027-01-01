@@ -1,15 +1,19 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"chaski/internal/device"
+	"chaski/internal/store"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
@@ -129,6 +133,7 @@ func (s *Server) connectDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	autoGrant := r.URL.Query().Get("auto_grant") == "1"
 	preApproved := autoGrant && r.URL.Query().Get("trusted") == "1"
+	folders := r.URL.Query().Get("folders") == "1"
 	hub := s.agent.Computers()
 	if hub.Closed() {
 		http.Error(w, "desktop server shutting down", http.StatusServiceUnavailable)
@@ -137,7 +142,7 @@ func (s *Server) connectDevice(w http.ResponseWriter, r *http.Request) {
 	var upgrade websocket.Upgrader
 	conn, err := upgrade.Upgrade(w, r, nil)
 	if err == nil {
-		hub.ServeClient(device.New(conn), name, clientID, autoGrant, preApproved)
+		hub.ServeClientWithFolders(device.New(conn), name, clientID, autoGrant, preApproved, folders)
 	}
 }
 
@@ -174,4 +179,191 @@ func (s *Server) sessionDevices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, hub.List(deviceSession))
+}
+
+func (s *Server) deviceForFolderRequest(w http.ResponseWriter, r *http.Request) *device.Computer {
+	ref := strings.TrimSpace(r.PathValue("device"))
+	hub := s.agent.Computers()
+	c := hub.Find(ref)
+	if c == nil {
+		c = hub.FindByClientID(ref)
+	}
+	if c == nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "that computer is not connected right now"})
+		return nil
+	}
+	if !c.SupportsFolders() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "update the Chaski desktop app to open folders on this computer"})
+		return nil
+	}
+	return c
+}
+
+func (s *Server) pickDeviceFolder(w http.ResponseWriter, r *http.Request) {
+	c := s.deviceForFolderRequest(w, r)
+	if c == nil {
+		return
+	}
+	var in struct {
+		Initial string `json:"initial"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in)
+	}
+	res, err := c.PickFolder(r.Context(), strings.TrimSpace(in.Initial))
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if res.Cancelled || strings.TrimSpace(res.Path) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cancelled":     false,
+		"path":          device.CleanRemotePath(res.Path),
+		"client_id":     c.ClientID,
+		"computer_name": c.Name,
+		"device_id":     c.ID,
+	})
+}
+
+func (s *Server) listDeviceDir(w http.ResponseWriter, r *http.Request) {
+	c := s.deviceForFolderRequest(w, r)
+	if c == nil {
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if !device.IsAbsPath(path) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "an absolute folder path is required"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	listing, err := c.ListDir(ctx, path)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, listing)
+}
+
+func (s *Server) readDeviceFile(w http.ResponseWriter, r *http.Request) {
+	c := s.deviceForFolderRequest(w, r)
+	if c == nil {
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if !device.IsAbsPath(path) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "an absolute file path is required"})
+		return
+	}
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := c.ReadFile(ctx, device.FileReadRequest{Path: path, Offset: offset, Limit: limit})
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, http.StatusOK, res)
+}
+
+func normalizeLocalFolders(in []store.LocalFolder) []store.LocalFolder {
+	if len(in) == 0 {
+		return nil
+	}
+	var out []store.LocalFolder
+	for _, f := range in {
+		f.ClientID = strings.TrimSpace(f.ClientID)
+		f.ComputerName = strings.TrimSpace(f.ComputerName)
+		f.Path = device.CleanRemotePath(f.Path)
+		if f.ClientID == "" || !device.IsAbsPath(f.Path) {
+			continue
+		}
+		exists := slices.ContainsFunc(out, func(existing store.LocalFolder) bool {
+			return existing.ClientID == f.ClientID && device.WithinFolder(existing.Path, f.Path) && device.WithinFolder(f.Path, existing.Path)
+		})
+		if !exists {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (s *Server) addSessionFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in store.LocalFolder
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	in.ClientID = strings.TrimSpace(in.ClientID)
+	in.ComputerName = strings.TrimSpace(in.ComputerName)
+	in.Path = device.CleanRemotePath(in.Path)
+	if in.ClientID == "" || !device.IsAbsPath(in.Path) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_id and an absolute folder path are required"})
+		return
+	}
+	if in.ComputerName == "" {
+		if c := s.agent.Computers().FindByClientID(in.ClientID); c != nil {
+			in.ComputerName = c.Name
+		}
+	}
+	sess, err := s.store.GetSessionMeta(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	next := normalizeLocalFolders(append(slices.Clone(sess.LocalFolders), in))
+	if err := s.store.UpdateSessionLocalFolders(r.Context(), id, next); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	updated, err := s.store.GetSession(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) removeSessionFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
+	target := device.CleanRemotePath(r.URL.Query().Get("path"))
+	if clientID == "" || target == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_id and path are required"})
+		return
+	}
+	sess, err := s.store.GetSessionMeta(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	var next []store.LocalFolder
+	for _, f := range sess.LocalFolders {
+		if f.ClientID == clientID && device.WithinFolder(f.Path, target) && device.WithinFolder(target, f.Path) {
+			continue
+		}
+		next = append(next, f)
+	}
+	if err := s.store.UpdateSessionLocalFolders(r.Context(), id, next); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	updated, err := s.store.GetSession(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }

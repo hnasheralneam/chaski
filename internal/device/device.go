@@ -3,6 +3,7 @@ package device
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ type Message struct {
 	Text    string
 	Cwd     string
 	Env     []string
+	Data    string `json:"Data,omitempty"`
 }
 
 type Link struct {
@@ -79,6 +81,7 @@ type Computer struct {
 	Name      string
 	ClientID  string
 	autoGrant bool
+	folders   bool
 	mu        sync.Mutex
 	trusted   bool
 	grants    map[string]string
@@ -109,12 +112,18 @@ func (h *Hub) Serve(link *Link, name string) {
 // immediately. When autoGrant is true, the client accepts "grant" messages for
 // auto-approved sessions.
 func (h *Hub) ServeClient(link *Link, name, clientID string, autoGrant, preApproved bool) {
+	h.ServeClientWithFolders(link, name, clientID, autoGrant, preApproved, false)
+}
+
+// ServeClientWithFolders is like ServeClient and records whether the desktop app supports folder/file operations.
+func (h *Hub) ServeClientWithFolders(link *Link, name, clientID string, autoGrant, preApproved, folders bool) {
 	c := &Computer{
 		Link:      link,
 		ID:        uuid.NewString(),
 		Name:      name,
 		ClientID:  clientID,
 		autoGrant: autoGrant,
+		folders:   folders,
 		grants:    map[string]string{},
 		requests:  map[string]string{},
 		denied:    map[string]bool{},
@@ -211,10 +220,12 @@ func (h *Hub) RevokeSession(session string) {
 }
 
 type Target struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Machine string `json:"machine"`
-	Trusted bool   `json:"trusted,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Machine  string `json:"machine"`
+	ClientID string `json:"client_id,omitempty"`
+	Trusted  bool   `json:"trusted,omitempty"`
+	Folders  bool   `json:"folders,omitempty"`
 }
 
 // Connected lists all currently connected computers regardless of session.
@@ -224,10 +235,37 @@ func (h *Hub) Connected() []Target {
 	out := []Target{}
 	for _, c := range h.computers {
 		c.mu.Lock()
-		out = append(out, Target{ID: c.ID, Name: c.Name, Trusted: c.trusted})
+		out = append(out, Target{ID: c.ID, Name: c.Name, ClientID: c.ClientID, Trusted: c.trusted, Folders: c.folders})
 		c.mu.Unlock()
 	}
 	return out
+}
+
+// Find returns the connected computer with the given connection ID, or nil.
+func (h *Hub) Find(id string) *Computer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.computers[id]
+}
+
+// FindByClientID returns a connected computer matching the stable clientID, or nil.
+func (h *Hub) FindByClientID(clientID string) *Computer {
+	if clientID == "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.computers {
+		if c.ClientID == clientID {
+			return c
+		}
+	}
+	return nil
+}
+
+// SupportsFolders reports whether this desktop connection supports folder/file RPCs.
+func (c *Computer) SupportsFolders() bool {
+	return c != nil && c.folders
 }
 
 func (h *Hub) List(session string) []Target {
@@ -248,7 +286,7 @@ func (h *Hub) List(session string) []Target {
 			c.grants[session] = key
 			toSend = append(toSend, pendingGrant{computer: c, key: key})
 		}
-		out = append(out, Target{ID: c.ID, Name: c.Name, Machine: key, Trusted: c.trusted})
+		out = append(out, Target{ID: c.ID, Name: c.Name, Machine: key, ClientID: c.ClientID, Trusted: c.trusted, Folders: c.folders})
 		c.mu.Unlock()
 	}
 	h.mu.Unlock()
@@ -363,6 +401,11 @@ func (c *Computer) Run(ctx context.Context, session, key, cmd, cwd string, env [
 }
 
 func (c *Computer) call(ctx context.Context, m Message, out io.Writer) error {
+	_, err := c.callReply(ctx, m, out)
+	return err
+}
+
+func (c *Computer) callReply(ctx context.Context, m Message, out io.Writer) (Message, error) {
 	m.ID = uuid.NewString()
 	ch := make(chan Message, 64)
 	c.mu.Lock()
@@ -370,25 +413,88 @@ func (c *Computer) call(ctx context.Context, m Message, out io.Writer) error {
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, m.ID); c.mu.Unlock() }()
 	if err := c.Send(m); err != nil {
-		return err
+		return Message{}, err
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			_ = c.Send(Message{Type: "cancel", ID: m.ID})
-			return ctx.Err()
+			return Message{}, ctx.Err()
 		case <-c.Done:
-			return errUnavailable
+			return Message{}, errUnavailable
 		case reply := <-ch:
 			switch reply.Type {
 			case "output":
 				_, _ = io.WriteString(out, reply.Text)
 			case "done":
 				if reply.Text != "" {
-					return fmt.Errorf("%s", reply.Text)
+					return reply, fmt.Errorf("%s", reply.Text)
 				}
-				return nil
+				return reply, nil
 			}
 		}
 	}
+}
+
+func (c *Computer) callJSON(ctx context.Context, kind, text string, req, resp any) error {
+	if c == nil || !c.folders {
+		return errors.New("update the Chaski desktop app to open folders on this computer")
+	}
+	var data string
+	if req != nil {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		data = string(raw)
+	}
+	reply, err := c.callReply(ctx, Message{Type: kind, Text: text, Data: data}, io.Discard)
+	if err != nil {
+		return err
+	}
+	if resp != nil && reply.Data != "" {
+		if err := json.Unmarshal([]byte(reply.Data), resp); err != nil {
+			return fmt.Errorf("invalid computer response: %w", err)
+		}
+	}
+	return nil
+}
+
+// PickFolder opens the native OS folder dialog on this computer.
+func (c *Computer) PickFolder(ctx context.Context, initial string) (FolderPickResult, error) {
+	var res FolderPickResult
+	err := c.callJSON(ctx, "pick_folder", initial, nil, &res)
+	return res, err
+}
+
+// ListDir lists entries in a previously shared folder on this computer.
+func (c *Computer) ListDir(ctx context.Context, path string) (DirListing, error) {
+	var res DirListing
+	err := c.callJSON(ctx, "list_dir", path, nil, &res)
+	return res, err
+}
+
+// ReadFile reads text lines from a file inside a shared folder on this computer.
+func (c *Computer) ReadFile(ctx context.Context, req FileReadRequest) (FileReadResult, error) {
+	var res FileReadResult
+	err := c.callJSON(ctx, "read_file", "", req, &res)
+	return res, err
+}
+
+// Glob finds files matching pattern inside a shared folder on this computer.
+func (c *Computer) Glob(ctx context.Context, req SearchRequest) (string, error) {
+	var res struct {
+		Text string `json:"text"`
+	}
+	err := c.callJSON(ctx, "glob_files", "", req, &res)
+	return res.Text, err
+}
+
+// Grep searches file contents inside a shared folder on this computer.
+func (c *Computer) Grep(ctx context.Context, req SearchRequest) (string, error) {
+	var res struct {
+		Text string `json:"text"`
+	}
+	err := c.callJSON(ctx, "grep_files", "", req, &res)
+	return res.Text, err
 }

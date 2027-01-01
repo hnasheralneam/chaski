@@ -58,10 +58,32 @@ func parsePairURI(raw string) *pairInvite {
 
 // remembered is kept between launches. Tokens are stored in the OS keyring.
 type remembered struct {
-	Choice         string          `json:"choice"` // server or local
-	URL            string          `json:"url,omitempty"`
-	ClientID       string          `json:"client_id,omitempty"`
-	TrustedServers map[string]bool `json:"trusted_servers,omitempty"`
+	Choice         string              `json:"choice"` // server or local
+	URL            string              `json:"url,omitempty"`
+	ClientID       string              `json:"client_id,omitempty"`
+	TrustedServers map[string]bool     `json:"trusted_servers,omitempty"`
+	SharedFolders  map[string][]string `json:"shared_folders,omitempty"`
+}
+
+func getSharedFolders(origin string) []string {
+	r := recall()
+	if r.SharedFolders == nil {
+		return nil
+	}
+	return r.SharedFolders[origin]
+}
+
+func setSharedFolders(origin string, paths []string) {
+	r := recall()
+	if r.SharedFolders == nil {
+		r.SharedFolders = map[string][]string{}
+	}
+	if len(paths) == 0 {
+		delete(r.SharedFolders, origin)
+	} else {
+		r.SharedFolders[origin] = paths
+	}
+	r.save()
 }
 
 func (r remembered) isTrusted(origin string) bool {
@@ -374,10 +396,11 @@ func (w *welcome) finish(rw http.ResponseWriter, r *http.Request, u *url.URL, to
 		reply(rw, answer{Error: err.Error(), Field: field, URL: u.String()})
 		return
 	}
-	// Preserve client ID and trusted servers when updating last choice.
+	// Preserve client ID, trusted servers, and shared folders when updating last choice.
 	prev := recall()
 	keep.ClientID = prev.ClientID
 	keep.TrustedServers = prev.TrustedServers
+	keep.SharedFolders = prev.SharedFolders
 	keep.save()
 	if keep.Choice == "server" {
 		saveToken(r.Context(), u.String(), token)
@@ -463,6 +486,7 @@ func dial(ctx context.Context, u *url.URL, token string) (*websocket.Conn, strin
 		"name":       {name + " · " + runtime.GOOS},
 		"client_id":  {clientID},
 		"auto_grant": {"1"},
+		"folders":    {"1"},
 	}
 	if recall().isTrusted(u.String()) {
 		q.Set("trusted", "1")

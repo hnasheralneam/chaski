@@ -106,14 +106,23 @@ func (r *Registry) registerFileTools() {
 	r.Register("write", Typed(r.runWrite))
 	r.Register("edit", Typed(r.runEdit))
 	r.Register("glob", Typed(func(ctx context.Context, ec ExecContext, a searchArgs) (Output, error) {
+		if f, root, ok := matchLocalFolder(ec, a.Path, true); ok {
+			return Text(r.globLocalFolder(ctx, f, root, a.Pattern))
+		}
 		return Text(runGlob(ctx, ec.Workspace, a.Pattern, a.Path))
 	}))
 	r.Register("grep", Typed(func(ctx context.Context, ec ExecContext, a searchArgs) (Output, error) {
+		if f, root, ok := matchLocalFolder(ec, a.Path, true); ok {
+			return Text(r.grepLocalFolder(ctx, f, root, a.Pattern, a.Glob))
+		}
 		return Text(runGrep(ctx, ec.Workspace, a.Pattern, a.Path, a.Glob))
 	}))
 }
 
 func (r *Registry) runRead(ctx context.Context, ec ExecContext, a readArgs) (Output, error) {
+	if f, remotePath, ok := matchLocalFolder(ec, a.Path, true); ok {
+		return r.readLocalFolderFile(ctx, f, remotePath, a.Offset, a.Limit)
+	}
 	full := resolvePath(ec.Workspace, a.Path)
 	unlock := r.files.lock(full)
 	data, info, err := readRegular(full)

@@ -23,7 +23,7 @@ const NotifyChannel = "chaski_events"
 const DefaultTitle = "New Session"
 
 const sessionFields = `last_seq, status, archived_at, created_at, updated_at,
-	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal, last_outcome`
+	effort, approval, hidden, parent_id, parent_call_id, branch_seq, memory_seq, seen_at, pinned_at, goal, last_outcome, local_folders`
 
 // Both column lists share their order, and the header comes last, so that the two reads scan into the same targets.
 const metaColumns = `id, title, model_alias, workspace_path, discord_msg_id, discord_thread_id, ` + sessionFields
@@ -42,6 +42,13 @@ type Store struct {
 	pool *pgxpool.Pool
 	dsn  string
 	logs logCache
+}
+
+// LocalFolder is a folder on the user's computer opened in a session via the desktop app.
+type LocalFolder struct {
+	ClientID     string `json:"client_id"`
+	ComputerName string `json:"computer_name"`
+	Path         string `json:"path"`
 }
 
 // SessionMeta is a session without its request header, which is large and only a model request needs.
@@ -78,11 +85,14 @@ type SessionMeta struct {
 	Goal     *Goal      `json:"goal,omitempty"`
 	// LastOutcome records how the session's last finished turn ended: ok, failed, paused, or stopped.
 	LastOutcome string `json:"last_outcome,omitempty"`
+	// LocalFolders lists folders on the user's computer opened in this session.
+	LocalFolders []LocalFolder `json:"local_folders,omitempty"`
 	// HeaderHash names the request header the session was frozen with, and HasHeader says one is there at all.
 	HeaderHash string `json:"-"`
 	HasHeader  bool   `json:"-"`
 
-	rawGoal []byte
+	rawGoal         []byte
+	rawLocalFolders []byte
 }
 
 type Session struct {
@@ -98,6 +108,7 @@ type NewSession struct {
 	Header        *config.RequestHeader
 	Effort        string
 	Approval      string
+	LocalFolders  []LocalFolder
 	Hidden        bool
 	ParentID      *uuid.UUID
 	ParentCallID  string
@@ -164,12 +175,19 @@ func (s *Store) CreateSession(ctx context.Context, n NewSession) (*Session, erro
 	if err != nil {
 		return nil, err
 	}
+	var foldersJSON []byte
+	if len(n.LocalFolders) > 0 {
+		foldersJSON, err = json.Marshal(n.LocalFolders)
+		if err != nil {
+			return nil, err
+		}
+	}
 	sess, err := s.scanSession(s.pool.QueryRow(ctx, `
 		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, hidden, parent_id, parent_call_id,
-			discord_msg_id, discord_thread_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''))
+			discord_msg_id, discord_thread_id, local_folders)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''), $12)
 		RETURNING `+sessionColumns, cleanText(n.Title), n.ModelAlias, n.WorkspacePath, headerJSON,
-		n.Effort, n.Approval, n.Hidden, n.ParentID, n.ParentCallID, n.DiscordMsgID, n.DiscordThreadID))
+		n.Effort, n.Approval, n.Hidden, n.ParentID, n.ParentCallID, n.DiscordMsgID, n.DiscordThreadID, foldersJSON))
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +337,27 @@ func (s *Store) UpdateSessionOptions(ctx context.Context, id uuid.UUID, modelAli
 	return err
 }
 
+// UpdateSessionLocalFolders replaces the list of computer folders opened in a session.
+func (s *Store) UpdateSessionLocalFolders(ctx context.Context, id uuid.UUID, folders []LocalFolder) error {
+	var raw []byte
+	var err error
+	if len(folders) > 0 {
+		raw, err = json.Marshal(folders)
+		if err != nil {
+			return err
+		}
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET local_folders = $2, updated_at = now() WHERE id = $1`, id, raw)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	s.notify(ctx, "session_updated", id)
+	return nil
+}
+
 // ShowSession lists a hidden top-level session, once the user has joined it.
 func (s *Store) ShowSession(ctx context.Context, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET hidden = false WHERE id = $1 AND hidden AND parent_id IS NULL`, id)
@@ -446,13 +485,20 @@ func (m *SessionMeta) targets() []any {
 	return []any{
 		&m.ID, &m.Title, &m.ModelAlias, &m.WorkspacePath, &m.DiscordMsgID, &m.DiscordThreadID,
 		&m.LastSeq, &m.Status, &m.ArchivedAt, &m.CreatedAt, &m.UpdatedAt,
-		&m.Effort, &m.Approval, &m.Hidden, &m.ParentID, &m.ParentCallID, &m.BranchSeq, &m.MemorySeq, &m.SeenAt, &m.PinnedAt, &m.rawGoal, &m.LastOutcome,
+		&m.Effort, &m.Approval, &m.Hidden, &m.ParentID, &m.ParentCallID, &m.BranchSeq, &m.MemorySeq, &m.SeenAt, &m.PinnedAt, &m.rawGoal, &m.LastOutcome, &m.rawLocalFolders,
 	}
 }
 
 func (m *SessionMeta) decodeGoal() error {
-	if m.rawGoal == nil {
-		return nil
+	if m.rawGoal != nil {
+		if err := json.Unmarshal(m.rawGoal, &m.Goal); err != nil {
+			return err
+		}
 	}
-	return json.Unmarshal(m.rawGoal, &m.Goal)
+	if m.rawLocalFolders != nil {
+		if err := json.Unmarshal(m.rawLocalFolders, &m.LocalFolders); err != nil {
+			return err
+		}
+	}
+	return nil
 }

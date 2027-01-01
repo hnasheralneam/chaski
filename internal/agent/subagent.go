@@ -46,7 +46,7 @@ func (m *Manager) RunSubagent(ctx context.Context, ec tools.ExecContext, a subag
 	}
 	child, err := m.store.CreateSession(ctx, store.NewSession{
 		Title: cleanTitle(cmp.Or(a.Description, a.Task)), ModelAlias: alias, WorkspacePath: parent.WorkspacePath, Header: header,
-		Effort: parent.Effort, Approval: parent.Approval, Hidden: true, ParentID: &parent.ID, ParentCallID: ec.CallID,
+		Effort: parent.Effort, Approval: parent.Approval, LocalFolders: parent.LocalFolders, Hidden: true, ParentID: &parent.ID, ParentCallID: ec.CallID,
 	})
 	if err != nil {
 		return tools.Output{}, err

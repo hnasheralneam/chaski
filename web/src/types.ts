@@ -27,11 +27,50 @@ export interface Goal {
   note?: string;
 }
 
+export interface LocalFolder {
+  client_id: string;
+  computer_name: string;
+  path: string;
+}
+
+export interface ConnectedDevice {
+  id: string;
+  name: string;
+  client_id?: string;
+  trusted?: boolean;
+  folders?: boolean;
+}
+
+export interface DeviceDirEntry {
+  name: string;
+  path: string;
+  is_dir?: boolean;
+  size?: number;
+}
+
+export interface DeviceDirListing {
+  path: string;
+  parent: string;
+  entries: DeviceDirEntry[];
+  truncated?: boolean;
+}
+
+export interface DeviceFileRead {
+  path: string;
+  text?: string;
+  size: number;
+  start_line?: number;
+  total_lines?: number;
+  binary?: boolean;
+  truncated?: boolean;
+}
+
 export interface Session {
   id: string;
   title: string;
   model_alias: string;
   workspace_path: string;
+  local_folders?: LocalFolder[];
   discord_thread_id?: string;
   /** Only present when a single session is loaded. */
   request_header?: RequestHeader;

@@ -78,10 +78,17 @@ func (s *Store) Branch(ctx context.Context, id uuid.UUID, seq int64) (*Session, 
 	if err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE id = $1 FOR KEY SHARE`, id).Scan(&id); err != nil {
 		return nil, err
 	}
+	var foldersJSON []byte
+	if len(src.LocalFolders) > 0 {
+		foldersJSON, err = json.Marshal(src.LocalFolders)
+		if err != nil {
+			return nil, err
+		}
+	}
 	sess, err := s.scanSession(tx.QueryRow(ctx, `
-		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, last_seq, branch_seq, memory_seq)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7)
-		RETURNING `+sessionColumns, Truncate(src.Title, 90)+" (branch)", src.ModelAlias, src.WorkspacePath, headerJSON, src.Effort, src.Approval, seq))
+		INSERT INTO sessions (title, model_alias, workspace_path, request_header, effort, approval, last_seq, branch_seq, memory_seq, local_folders)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7, $8)
+		RETURNING `+sessionColumns, Truncate(src.Title, 90)+" (branch)", src.ModelAlias, src.WorkspacePath, headerJSON, src.Effort, src.Approval, seq, foldersJSON))
 	if err != nil {
 		return nil, err
 	}

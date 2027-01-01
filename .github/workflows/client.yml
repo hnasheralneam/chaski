@@ -4,10 +4,10 @@ name: Desktop app
 on:
   push:
     branches: ["main"]
-    paths: ["cmd/chaski-client/**", "internal/device/**", "packaging/client/**", ".github/workflows/client.yml"]
+    paths: ["cmd/chaski-client/**", "internal/device/**", "internal/folderpick/**", "packaging/client/**", ".github/workflows/client.yml"]
   pull_request:
     branches: ["main"]
-    paths: ["cmd/chaski-client/**", "internal/device/**", "packaging/client/**", ".github/workflows/client.yml"]
+    paths: ["cmd/chaski-client/**", "internal/device/**", "internal/folderpick/**", "packaging/client/**", ".github/workflows/client.yml"]
   workflow_dispatch:
   workflow_call:
 

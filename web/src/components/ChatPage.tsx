@@ -1,5 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Stack, Typography, useMediaQuery } from '@mui/material';
+import { Box, Button, Chip, Stack, Typography, useMediaQuery } from '@mui/material';
+import FolderOpenIcon from '@mui/icons-material/FolderOpenOutlined';
 import { api, type NewSession } from '../api';
 import type { useSessions } from '../hooks/useSessions';
 import { usePending } from '../hooks/usePending';
@@ -16,7 +17,7 @@ import { parseCommand } from '../lib/commands';
 import { isWorking } from '../lib/projects';
 import { activeEvents, currentTodos } from '../lib/turns';
 import { m3Tokens, segmented } from '../theme/m3';
-import type { Attachment, PluginSummary, Session, SessionDetail, SessionEvent } from '../types';
+import type { Attachment, ConnectedDevice, LocalFolder, PluginSummary, Session, SessionDetail, SessionEvent } from '../types';
 import { ApprovalCard } from './ApprovalCard';
 import type { AsideQuestion } from './AsideCard';
 import { CredentialCard } from './CredentialCard';
@@ -128,7 +129,13 @@ const CachedChatSlot = memo(
 );
 const AsideCard = lazy(() => import('./AsideCard').then((m) => ({ default: m.AsideCard })));
 const FilesPanel = lazy(() => import('./FilesPanel').then((m) => ({ default: m.FilesPanel })));
+const ComputerFoldersPanel = lazy(() => import('./ComputerFoldersPanel').then((m) => ({ default: m.ComputerFoldersPanel })));
 const UserMessage = lazy(() => import('./UserMessage').then((m) => ({ default: m.UserMessage })));
+
+function folderLabel(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || path;
+}
 
 const NO_EVENTS: SessionEvent[] = [];
 
@@ -138,6 +145,10 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const [chosen, setChosen] = useState<Partial<Options>>({});
   const { backdrop } = useAppearance();
   const [filesOpen, setFilesOpen] = useState(false);
+  const [foldersOpen, setFoldersOpen] = useState(false);
+  const [draftFolders, setDraftFolders] = useState<LocalFolder[]>([]);
+  const [devices, setDevices] = useState<ConnectedDevice[]>([]);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
   const [desktopOpen, setDesktopOpen] = useState(false);
@@ -175,6 +186,75 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
   const todos = useMemo(() => currentTodos(events), [events]);
   const session: Session | undefined = detail?.session;
   const id = session?.id;
+  const openFolders = sessionId ? (session?.local_folders ?? []) : draftFolders;
+  const folderDevices = useMemo(() => devices.filter((d) => d.folders), [devices]);
+
+  // Poll connected computers so folder opening works immediately when the desktop app connects.
+  useEffect(() => {
+    if (!offerComputerApp && openFolders.length === 0 && !foldersOpen) return;
+    let disposed = false;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      try {
+        const list = await api.devices();
+        if (!disposed && !controller.signal.aborted) setDevices(list ?? []);
+      } catch {
+        // Ignore transient polling failures.
+      } finally {
+        if (!disposed && !controller.signal.aborted) {
+          timer = setTimeout(() => void poll(), 4000);
+        }
+      }
+    }
+    const onFocus = () => { void poll(); };
+    window.addEventListener('focus', onFocus);
+    void poll();
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', onFocus);
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [offerComputerApp, openFolders.length, foldersOpen]);
+
+  const pickComputerFolder = useCallback(async (deviceId: string) => {
+    if (pickingFolder) return;
+    setPickingFolder(true);
+    try {
+      const res = await api.pickDeviceFolder(deviceId);
+      if (res.cancelled || !res.path || !res.client_id) return;
+      const picked: LocalFolder = {
+        client_id: res.client_id,
+        computer_name: res.computer_name ?? '',
+        path: res.path,
+      };
+      if (sessionId) {
+        await api.addSessionFolder(sessionId, picked);
+        await refreshDetail();
+      } else {
+        setDraftFolders((prev) => (prev.some((f) => f.client_id === picked.client_id && f.path === picked.path) ? prev : [...prev, picked]));
+      }
+      setFilesOpen(false);
+      setFoldersOpen(true);
+      onToast(`Opened ${folderLabel(picked.path)}`);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setPickingFolder(false);
+    }
+  }, [pickingFolder, sessionId, refreshDetail, onToast, onError]);
+
+  const removeComputerFolder = useCallback(async (folder: LocalFolder) => {
+    if (sessionId) {
+      await attempt(async () => {
+        await api.removeSessionFolder(sessionId, folder);
+        await refreshDetail();
+      });
+    } else {
+      setDraftFolders((prev) => prev.filter((f) => !(f.client_id === folder.client_id && f.path === folder.path)));
+    }
+  }, [sessionId, attempt, refreshDetail]);
 
   const canShowDesktop = Boolean(desktopPlugin && desktop.used && id);
 
@@ -190,6 +270,7 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
     setShownDocument(panel?.kind === 'document' ? panel.document : null);
     setShownPlugin(panel?.kind === 'plugin' ? panel.id : null);
     setFilesOpen(false);
+    setFoldersOpen(false);
     // In a session seen before, only what happens from now on opens a panel.
     const seenIn = returning.current ? null : sessionId;
     lastSeenDesktopRef.current = { sessionId: seenIn, seq: 0 };
@@ -361,7 +442,12 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
       if (!target) {
         if (goal && /^(pause|resume|clear)$/i.test(goal)) throw new Error('No goal is set yet. Type /goal and what to achieve.');
         // A session is created with its first message, so opening the start screen leaves no empty rows.
-        target = (await api.createSession(options satisfies NewSession)).id;
+        const created = await api.createSession({
+          ...options,
+          ...(draftFolders.length > 0 ? { local_folders: draftFolders } : {}),
+        } satisfies NewSession);
+        target = created.id;
+        setDraftFolders([]);
         message?.in(target);
         onOpen(target);
       }
@@ -503,18 +589,40 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           {busy && id && <Button size="small" color="error" onClick={() => stop(id)}>Stop subagent</Button>}
         </Stack>
       ) : (
-        <Composer
-          key={sessionId ?? NEW_SESSION}
-          draftId={sessionId ?? NEW_SESSION}
-          busy={busy}
-          locked={!sessionId && Boolean(pending)}
-          focusTick={focusTick}
-          onSend={send}
-          onStop={() => sessionId && stop(sessionId)}
-          onAside={ask}
-          onError={onError}
-          options={<SessionOptions sessionId={sessionId} offerComputerApp={offerComputerApp && !isMobile} options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
-        />
+        <>
+          {openFolders.length > 0 && (
+            <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1, px: 0.5 }}>
+              {openFolders.map((f) => {
+                const online = devices.some((d) => d.client_id && d.client_id === f.client_id);
+                return (
+                  <Chip
+                    key={`${f.client_id}:${f.path}`}
+                    size="small"
+                    icon={<FolderOpenIcon />}
+                    label={`${folderLabel(f.path)} · ${f.computer_name || 'your computer'}${online ? '' : ' (offline)'}`}
+                    title={`On your computer (${f.computer_name || 'desktop app'}): ${f.path}${online ? '' : ' — currently offline'}`}
+                    color={online ? 'primary' : 'default'}
+                    variant="outlined"
+                    onClick={() => { setFilesOpen(false); setFoldersOpen(true); }}
+                    onDelete={() => void removeComputerFolder(f)}
+                  />
+                );
+              })}
+            </Stack>
+          )}
+          <Composer
+            key={sessionId ?? NEW_SESSION}
+            draftId={sessionId ?? NEW_SESSION}
+            busy={busy}
+            locked={!sessionId && Boolean(pending)}
+            focusTick={focusTick}
+            onSend={send}
+            onStop={() => sessionId && stop(sessionId)}
+            onAside={ask}
+            onError={onError}
+            options={<SessionOptions sessionId={sessionId} offerComputerApp={offerComputerApp && !isMobile} folderDevices={folderDevices} onPickComputerFolder={(did) => void pickComputerFolder(did)} options={options} models={models} modelLabels={modelLabels} modelHints={modelHints} effortLevels={detail && sessionId ? detail.effort_levels : effortLevels[options.model_alias]} folders={sessionId ? undefined : recent} onChange={change} />}
+          />
+        </>
       )}
     </Box>
   );
@@ -646,7 +754,9 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
           isMobile={isMobile}
           actions={actions}
           onOpenDrawer={onOpenDrawer}
-          onOpenFiles={() => setFilesOpen(true)}
+          onOpenFiles={() => { setFoldersOpen(false); setFilesOpen(true); }}
+          onOpenComputerFolders={(folderDevices.length > 0 || openFolders.length > 0) ? () => { setFilesOpen(false); setFoldersOpen(true); } : undefined}
+          computerFolderCount={openFolders.length}
           onOpenParent={onOpen}
           onToggleDesktop={canShowDesktop ? () => { setSiteOpen(false); setDesktopOpen((v) => !v); } : undefined}
           desktopOpen={desktopOpen}
@@ -720,6 +830,24 @@ export function ChatPage({ sessionId, live, models, modelLabels, modelHints, def
         {showingChat && dock}
         {showingChat && detail && filesOpen && (
           <Suspense fallback={null}><FilesPanel key={detail.session.id} open={filesOpen} session={detail.session} onClose={() => setFilesOpen(false)} onError={onError} /></Suspense>
+        )}
+        {foldersOpen && (
+          <Suspense fallback={null}>
+            <ComputerFoldersPanel
+              open={foldersOpen}
+              folders={openFolders}
+              devices={devices}
+              picking={pickingFolder}
+              onClose={() => setFoldersOpen(false)}
+              onPickFolder={(did) => void pickComputerFolder(did)}
+              onRemoveFolder={(f) => void removeComputerFolder(f)}
+              onAsk={(prompt) => {
+                appendDraft(sessionId ?? NEW_SESSION, prompt);
+                setFocusTick((t) => t + 1);
+                if (isMobile) setFoldersOpen(false);
+              }}
+            />
+          </Suspense>
         )}
       </Stack>
       {desktopPanel}

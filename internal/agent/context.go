@@ -96,6 +96,17 @@ func (a *SessionActor) volatileContext(sess *store.Session) string {
 	if sess.Approval == store.ApprovalPlan {
 		line += "\n[Mode: plan (read-only) — Explore with read, search, browser, and question tools. File writes, edits, and command execution are disabled. End your turn with a clear, actionable plan for the user to review before switching to execution mode.]"
 	}
+	if len(sess.LocalFolders) > 0 {
+		line += "\n[Folders open on the user's computer:"
+		for _, f := range sess.LocalFolders {
+			status := "offline"
+			if a.mgr.tools != nil && a.mgr.Computers().FindByClientID(f.ClientID) != nil {
+				status = "connected"
+			}
+			line += fmt.Sprintf("\n- %q: %s (%s)", f.ComputerName, f.Path, status)
+		}
+		line += "\nPass these full folder paths (or paths inside them) to read, glob, and grep to inspect files on the user's computer.]"
+	}
 	if a.mgr.tools != nil {
 		for _, computer := range a.mgr.Computers().List(rootOf(sess).String()) {
 			if computer.Machine != "" {

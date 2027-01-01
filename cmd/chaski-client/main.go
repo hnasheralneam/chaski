@@ -106,6 +106,9 @@ func open(ctx context.Context) error {
 	name, _ := os.Hostname()
 	isTrusted := func() bool { return recall().isTrusted(chosen.origin) }
 	onTrust := func() { setServerTrusted(chosen.origin, true) }
+	folders := newFolderStore(getSharedFolders(chosen.origin), func(paths []string) {
+		setSharedFolders(chosen.origin, paths)
+	})
 	u, _ := url.Parse(chosen.origin)
 	conn := chosen.conn
 	backoff := time.Second
@@ -114,7 +117,7 @@ func open(ctx context.Context) error {
 		finished := make(chan struct{})
 		go func() {
 			defer close(finished)
-			serveWithTrust(ctx, link, chosen.origin, name, dialog, isTrusted, onTrust)
+			serveWithFolders(ctx, link, chosen.origin, name, dialog, isTrusted, onTrust, folders)
 		}()
 		select {
 		case <-closed:
@@ -166,6 +169,10 @@ func serve(ctx context.Context, link *device.Link, origin, name string, prompt f
 }
 
 func serveWithTrust(ctx context.Context, link *device.Link, origin, name string, prompt func(context.Context, string, string) (string, error), isTrusted func() bool, onTrust func()) {
+	serveWithFolders(ctx, link, origin, name, prompt, isTrusted, onTrust, nil)
+}
+
+func serveWithFolders(ctx context.Context, link *device.Link, origin, name string, prompt func(context.Context, string, string) (string, error), isTrusted func() bool, onTrust func(), folders *folderStore) {
 	ctx, stop := context.WithCancel(ctx)
 	var mu sync.Mutex
 	grants := map[string]bool{}
@@ -174,23 +181,41 @@ func serveWithTrust(ctx context.Context, link *device.Link, origin, name string,
 	link.Read(func(m device.Message) {
 		mu.Lock()
 		defer mu.Unlock()
-		switch m.Type {
-		case "grant":
+		switch {
+		case m.Type == "grant":
 			if m.Session != "" && isTrusted != nil && isTrusted() {
 				grants[m.Session] = true
 			}
-		case "cancel":
+		case m.Type == "cancel":
 			if job, ok := jobs[m.ID]; ok {
 				job.cancel()
 			}
-		case "revoke":
+		case m.Type == "revoke":
 			delete(grants, m.Session)
 			for _, job := range jobs {
 				if job.key == m.Session {
 					job.cancel()
 				}
 			}
-		case "ask", "run":
+		case isFolderRPC(m.Type):
+			if _, exists := jobs[m.ID]; exists || m.ID == "" {
+				return
+			}
+			task, cancel := context.WithCancel(ctx)
+			jobs[m.ID] = active{"folder", cancel}
+			workers.Go(func() {
+				defer cancel()
+				data, err := handleFolderRPC(task, m, folders)
+				mu.Lock()
+				delete(jobs, m.ID)
+				mu.Unlock()
+				reply := device.Message{Type: "done", ID: m.ID, Data: data}
+				if err != nil {
+					reply.Text = err.Error()
+				}
+				_ = link.Send(reply)
+			})
+		case m.Type == "ask" || m.Type == "run":
 			if _, exists := jobs[m.ID]; exists || m.Session == "" {
 				return
 			}

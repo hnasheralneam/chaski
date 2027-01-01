@@ -1,7 +1,7 @@
 import type { Picture } from './theme/appearance';
 import type { DiscoveredModel } from './lib/models';
 import type { DiscordStatus, Endpoint, Settings, SettingsResponse } from './lib/settings';
-import type { Attachment, FileChange, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, ServerStats, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, Site, SiteListResponse, SitePeerGrant, SiteVersion, StreamEvent, Usage } from './types';
+import type { Attachment, ConnectedDevice, DeviceDirListing, DeviceFileRead, FileChange, LocalFolder, McpServer, McpStatus, Notice, PeerAttachment, PeerChannel, PeerGrant, PeerMember, PeerMessage, PeerRequest, PeerServer, PendingApproval, PluginCallResult, PluginCatalog, PluginGrant, PluginSummary, PluginUI, QuestionAnswer, SavedCredential, RequestHeader, Schedule, ScheduleRun, SearchHit, ServerProblem, ServerStats, Session, SessionDetail, SessionEvent, SharedPageInfo, SharedSpace, Site, SiteListResponse, SitePeerGrant, SiteVersion, StreamEvent, Usage } from './types';
 
 export interface BootstrapResponse {
   auth: { required: boolean; authorized: boolean };
@@ -48,6 +48,7 @@ export interface UpdateStatus {
 export interface NewSession {
   model_alias?: string;
   workspace_path?: string;
+  local_folders?: LocalFolder[];
   effort?: string;
   approval?: string;
 }
@@ -274,6 +275,25 @@ export const api = {
     req<{ available: boolean; path?: string; cancelled?: boolean }>('/api/folders/pick', {
       method: 'POST',
       body: JSON.stringify({ initial }),
+    }),
+  devices: () => req<ConnectedDevice[]>('/api/devices'),
+  pickDeviceFolder: (deviceId: string, initial = '') =>
+    req<{ cancelled: boolean; path?: string; client_id?: string; computer_name?: string; device_id?: string }>(`/api/devices/${encodeURIComponent(deviceId)}/pick-folder`, {
+      method: 'POST',
+      body: JSON.stringify({ initial }),
+    }),
+  listDeviceDir: (deviceId: string, path: string) =>
+    req<DeviceDirListing>(`/api/devices/${encodeURIComponent(deviceId)}/dir?path=${encodeURIComponent(path)}`),
+  readDeviceFile: (deviceId: string, path: string, offset = 1, limit = 400) =>
+    req<DeviceFileRead>(`/api/devices/${encodeURIComponent(deviceId)}/file?path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`),
+  addSessionFolder: (sessionId: string, folder: LocalFolder) =>
+    req<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/folders`, {
+      method: 'POST',
+      body: JSON.stringify(folder),
+    }),
+  removeSessionFolder: (sessionId: string, folder: LocalFolder) =>
+    req<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/folders?client_id=${encodeURIComponent(folder.client_id)}&path=${encodeURIComponent(folder.path)}`, {
+      method: 'DELETE',
     }),
 
   schedules: () => req<{ schedules: Schedule[] | null; time_zone: string }>('/api/schedules'),

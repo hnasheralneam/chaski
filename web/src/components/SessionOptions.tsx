@@ -2,12 +2,13 @@ import ComputerIcon from '@mui/icons-material/ComputerOutlined';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ListItemText, Menu, MenuItem, Tooltip } from '@mui/material';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
+import FolderOpenIcon from '@mui/icons-material/FolderOpenOutlined';
 import EffortIcon from '@mui/icons-material/PsychologyOutlined';
 import PlanIcon from '@mui/icons-material/AssignmentOutlined';
 import AskIcon from '@mui/icons-material/ShieldOutlined';
 import FullIcon from '@mui/icons-material/GppMaybeOutlined';
 import { m3Tokens } from '../theme/m3';
-import type { ApprovalMode } from '../types';
+import type { ApprovalMode, ConnectedDevice } from '../types';
 import { api } from '../api';
 import { ConnectComputerDialog, thisSystem } from './ConnectComputerDialog';
 import { FolderPicker } from './FolderPicker';
@@ -147,6 +148,9 @@ interface Props {
   sessionId?: string | null;
   /** Offers the desktop app while no computer is connected. */
   offerComputerApp?: boolean;
+  /** Connected desktop apps that support opening folders directly on the user's computer. */
+  folderDevices?: ConnectedDevice[];
+  onPickComputerFolder?: (deviceId: string) => void;
   options: Options;
   models: string[];
   modelLabels?: Record<string, string>;
@@ -159,7 +163,7 @@ interface Props {
   onChange: (change: Partial<Options>) => void;
 }
 
-export function SessionOptions({ sessionId, offerComputerApp = false, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
+export function SessionOptions({ sessionId, offerComputerApp = false, folderDevices = [], onPickComputerFolder, options, models, modelLabels = {}, modelHints = {}, effortLevels, folders, onChange }: Props) {
   const [browsing, setBrowsing] = useState(false);
   const pickingRef = useRef(false);
   const chooseFolder = async () => {
@@ -172,9 +176,13 @@ export function SessionOptions({ sessionId, offerComputerApp = false, options, m
         return;
       }
     } catch {
-      // Fall back to the built-in folder picker below.
+      // Fall back below.
     } finally {
       pickingRef.current = false;
+    }
+    if (folderDevices.length === 1 && onPickComputerFolder) {
+      onPickComputerFolder(folderDevices[0].id);
+      return;
     }
     setBrowsing(true);
   };
@@ -187,13 +195,24 @@ export function SessionOptions({ sessionId, offerComputerApp = false, options, m
   if (!modelChoices.some((c) => c.value === selectedModel) && selectedModel) {
     modelChoices.unshift({ value: selectedModel, label: currentModelLabel, hint: modelHints[selectedModel] });
   }
+  const computerChoices: Choice[] = onPickComputerFolder
+    ? folderDevices.map((d) => ({ value: `computer:${d.id}`, label: `Open folder on ${d.name}…`, hint: 'Your computer (separate from the server)' }))
+    : [];
   return (
     <>
       {folders && (
         <Picker
-          name="Project folder" icon={<FolderIcon />} value={options.workspace_path}
-          choices={[...known.map((p) => ({ value: p, label: p.split('/').pop() || p, hint: p })), { value: '…', label: 'Choose another folder…' }]}
-          onPick={(p) => (p === '…' ? void chooseFolder() : onChange({ workspace_path: p }))}
+          name="Project folder" icon={computerChoices.length > 0 ? <FolderOpenIcon /> : <FolderIcon />} value={options.workspace_path}
+          choices={[
+            ...computerChoices,
+            ...known.map((p) => ({ value: p, label: p.split('/').pop() || p, hint: `Server · ${p}` })),
+            { value: '…', label: 'Choose server folder…', hint: 'On the Chaski server, not this computer' },
+          ]}
+          onPick={(p) => {
+            if (p.startsWith('computer:') && onPickComputerFolder) onPickComputerFolder(p.slice('computer:'.length));
+            else if (p === '…') void chooseFolder();
+            else onChange({ workspace_path: p });
+          }}
         />
       )}
       <ModelPicker value={selectedModel} choices={modelChoices} onPick={(model_alias) => onChange({ model_alias })} />

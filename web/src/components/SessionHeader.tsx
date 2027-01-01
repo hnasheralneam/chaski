@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { Badge, Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import DesktopIcon from '@mui/icons-material/DesktopWindowsOutlined';
 import FilesIcon from '@mui/icons-material/DifferenceOutlined';
+import FolderOpenIcon from '@mui/icons-material/FolderOpenOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ExtensionIcon from '@mui/icons-material/ExtensionOutlined';
@@ -24,6 +25,8 @@ interface Props {
   actions: SessionActions;
   onOpenDrawer: () => void;
   onOpenFiles: () => void;
+  onOpenComputerFolders?: () => void;
+  computerFolderCount?: number;
   onOpenParent: (id: string) => void;
   /** Toggle for the side desktop VNC panel, shown when the session uses the desktop MCP. */
   onToggleDesktop?: () => void;
@@ -41,7 +44,7 @@ interface Props {
   onTogglePanel: (id: string) => void;
 }
 
-export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenParent, onToggleDesktop, desktopOpen, desktopActive, onToggleSite, siteOpen, sidePanel, panels, openPanel, onTogglePanel }: Props) {
+export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, onOpenFiles, onOpenComputerFolders, computerFolderCount = 0, onOpenParent, onToggleDesktop, desktopOpen, desktopActive, onToggleSite, siteOpen, sidePanel, panels, openPanel, onTogglePanel }: Props) {
   const [panelAnchor, setPanelAnchor] = useState<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { isDeveloper } = useExperience();
@@ -63,7 +66,11 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
       {session?.parent_id && <Button size="small" color="inherit" startIcon={<BackIcon />} onClick={() => onOpenParent(session.parent_id!)} sx={{ flexShrink: 0, color: 'text.secondary' }}>{isMobile ? 'Back' : 'Main session'}</Button>}
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography component="h1" variant="h6" title={session?.title ?? title} noWrap={!isMobile} sx={{ fontSize: { xs: 16, md: 20 }, lineHeight: { xs: 1.2, md: 1.3 }, ...(isMobile && { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }) }}>{session?.title ?? title}</Typography>
-        {session && <Typography variant="caption" color="text.secondary" noWrap title={session.workspace_path} sx={{ display: 'block', lineHeight: 1.2 }}>{session.parent_id ? 'Subagent in ' : ''}{session.workspace_path.split('/').slice(-2).join('/')}</Typography>}
+        {session && (
+          <Typography variant="caption" color="text.secondary" noWrap title={`Server workspace: ${session.workspace_path}`} sx={{ display: 'block', lineHeight: 1.2 }}>
+            {session.parent_id ? 'Subagent · ' : ''}Server: {session.workspace_path.split('/').slice(-2).join('/')}
+          </Typography>
+        )}
       </Box>
       {session?.archived_at && <Chip size="small" label="Archived" variant="outlined" />}
       {detail && used > 0 && isDeveloper && (!isMobile || pct > 70) && (
@@ -147,6 +154,15 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
           </IconButton>
         </Tooltip>
       )}
+      {session && onOpenComputerFolders && !isMobile && (
+        <Tooltip title={computerFolderCount > 0 ? `Computer folders (${computerFolderCount})` : 'Open folder on your computer'}>
+          <IconButton aria-label="Computer folders" color={computerFolderCount > 0 ? 'primary' : 'default'} onClick={onOpenComputerFolders}>
+            <Badge badgeContent={computerFolderCount > 0 ? computerFolderCount : undefined} color="primary">
+              <FolderOpenIcon sx={{ fontSize: 21 }} />
+            </Badge>
+          </IconButton>
+        </Tooltip>
+      )}
       {session && (!isMobile || session.parent_id) && <Tooltip title="Changed files"><IconButton aria-label="Changed files" onClick={onOpenFiles}><FilesIcon sx={{ fontSize: 21 }} /></IconButton></Tooltip>}
       {session && sidePanel && (
         <Tooltip title={sidePanel.open ? 'Hide side panel' : `Show ${sidePanel.name} again`}>
@@ -171,6 +187,12 @@ export function SessionHeader({ detail, title, isMobile, actions, onOpenDrawer, 
               <ListItemText primary={`${compactNumber(used)} of ${compactNumber(limit)} tokens used`} secondary={`${cache.toFixed(0)}% from cache`} slotProps={{ primary: { variant: 'body2' } }} />
             </MenuItem>,
             <Divider key="line" />,
+          ] : []),
+          ...(onOpenComputerFolders ? [
+            <MenuItem key="computer-folders" onClick={() => { setAnchor(null); onOpenComputerFolders(); }}>
+              <ListItemIcon><FolderOpenIcon fontSize="small" /></ListItemIcon>
+              <ListItemText>{computerFolderCount > 0 ? `Computer folders (${computerFolderCount})` : 'Computer folders'}</ListItemText>
+            </MenuItem>,
           ] : []),
           <MenuItem key="files" onClick={() => { setAnchor(null); onOpenFiles(); }}>
             <ListItemIcon><FilesIcon fontSize="small" /></ListItemIcon>

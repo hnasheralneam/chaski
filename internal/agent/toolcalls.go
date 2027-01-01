@@ -165,12 +165,13 @@ func (a *SessionActor) runToolCall(ctx context.Context, sess *store.Session, tc 
 		})
 	}
 	ec := tools.ExecContext{
-		SessionID: a.sessionID,
-		RootID:    rootOf(sess),
-		CallID:    tc.ID,
-		Workspace: sess.WorkspacePath,
-		Observer:  a.observer,
-		OnOutput:  func(chunk string) { show(shown.Next(chunk)) },
+		SessionID:    a.sessionID,
+		RootID:       rootOf(sess),
+		CallID:       tc.ID,
+		Workspace:    sess.WorkspacePath,
+		LocalFolders: sess.LocalFolders,
+		Observer:     a.observer,
+		OnOutput:     func(chunk string) { show(shown.Next(chunk)) },
 	}
 	var res tools.Result
 	spec, args, why, err := a.resolveCall(sess, tc)
