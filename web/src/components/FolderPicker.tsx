@@ -29,10 +29,10 @@ export function FolderPicker({ open, initial, onPick, onClose }: Props) {
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Choose a project folder</DialogTitle>
+      <DialogTitle>Choose a server folder</DialogTitle>
       <DialogContent sx={{ pb: 0 }}>
         <TextField
-          fullWidth size="small" value={typed} error={Boolean(error)} helperText={error || 'Commands start here.'} sx={{ mt: 0.5 }}
+          fullWidth size="small" value={typed} error={Boolean(error)} helperText={error || 'On the Chaski server, not this computer. Commands start here.'} sx={{ mt: 0.5 }}
           slotProps={{ htmlInput: { 'aria-label': 'Folder path' } }} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go(typed)}
         />
         <List dense sx={{ height: 280, overflow: 'auto', my: 1 }}>
